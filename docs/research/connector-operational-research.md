@@ -1,0 +1,90 @@
+# Connector operational research
+
+Status: Active
+
+Compares connection profiles, readiness evidence, execution limits, and offline test coverage for Qwen Code, Claude Code, Codex, Ollama, and LM Studio. It proposes what the Rust interface can promise across those transports and what each adapter must verify.
+
+## Connector profiles
+
+Use a named, caller-selected profile as the input to both preflight and execution. A prepared profile is a snapshot of the effective connector settings for a worker or request. Keep turn inputs such as prompt, output schema, and per-turn budget overrides on the request.
+
+| Profile component | CLI connectors | HTTP connectors |
+|-------------------|----------------|-----------------|
+| **Target and transport** | Provider, executable override or captured search path, headless or session transport, and allowed version range. Resolve overrides against an explicit launch directory and report a failed override directly. | Base URL, API flavor, model ID, and connection options. Prefer explicit endpoint selection and keep requests and credentials scoped to that endpoint. |
+| **Execution context** | Stable workspace, provider configuration directory, caller-selected environment inheritance, and persistence and tool policy. Keep the workspace, provider state, and connector scratch directory distinct. | Conversation ownership, request encoding, and optional model settings. A client-managed history store is distinct from server-side conversation IDs and loaded model instances. |
+| **Credential source** | Use the selected provider configuration or an explicitly supplied credential source. Report which source was selected when it can be observed. | Resolve credentials when preparing the request and avoid forwarding auth to another origin on redirect. Local and authenticated remote profiles can have different policies. |
+| **Constraints and identity** | Apply a version policy, supervisor limits, and provider-supported execution options. Bind saved handles to the relevant provider and profile context. | Apply transport deadlines, request and response size limits, and provider generation options. Bind server-side continuation IDs to API flavor and endpoint. |
+
+The GU prior art uses captured PATH, explicit executable precedence, `env_clear`, and separate probe and run limits. The provider config directories it passes are `QWEN_HOME`, `CLAUDE_CONFIG_DIR`, and `CODEX_HOME`. Those directories select configuration and state. Workspace settings, managed policy, hooks, and credentials may be resolved through additional provider-specific paths. Check effective policy separately when those paths matter. Rust's process documentation also recommends avoiding ambiguity between a relative executable and the child working directory. [Rust process environment and working directory](https://doc.rust-lang.org/std/process/struct.Command.html) · [Qwen settings](https://qwenlm.github.io/qwen-code-docs/en/users/configuration/settings/) · [Claude settings](https://code.claude.com/docs/en/settings) · [Codex configuration](https://learn.chatgpt.com/docs/config-file/config-reference)
+
+Profile IDs and revisions give the caller a way to associate cached probes and session handles with the settings that produced them. Reevaluate on a relevant configuration or binary change. Compare material changes such as endpoint, workspace, tool policy, transport, and credential source before reusing a live worker or resuming a native session. Keep secret values, prompts, and raw probe output out of serialized profiles and default diagnostics.
+
+## Readiness checks
+
+See [connector error handling](connector-error-handling-research.md) for how readiness and execution failures map to recovery hints.
+
+Return observations with their scope and freshness. Useful stages are local configuration, transport compatibility, authentication state, model selection, and inference. Each stage can pass, fail, be unknown, or be inapplicable. A default preflight can perform version or handshake checks and non-generating status and discovery calls. Make an inference check explicit because it sends input and can consume quota or load a model. A successful smoke check establishes that one request worked at the recorded time.
+
+| Connector | Candidate check | What it establishes |
+|-----------|-----------------|---------------------|
+| **Qwen Code** | Resolve and run `--version`. For ACP, initialize and read capabilities. Create a scratch session only when session initialization itself needs testing. | Version and handshake establish local compatibility. Initialization alone can succeed without usable auth. GU fixtures also record that an unknown model can fall back to the configured model in 0.26.4. Compare the effective model from init or generation metadata when available and surface a mismatch. [Qwen headless](https://qwenlm.github.io/qwen-code-docs/en/users/features/headless/) · [ACP initialization](https://agentclientprotocol.com/protocol/v1/initialization) |
+| **Claude Code** | Run `--version` and `claude auth status --json` under the selected profile. Use structured fields and the documented exit meaning together. | Observes configured auth. Recent releases report `configDirectory` and may report stored-login expiry. It takes a separate inference check to validate access to the requested model. [Claude CLI reference](https://code.claude.com/docs/en/cli-reference) |
+| **Codex** | For exec, run `--version` and `codex login status` when appropriate. For app-server, initialize and use `account/read` with `refreshToken: false`, then inspect `model/list` when relevant. | Account state can be provider-dependent. `requiresOpenaiAuth: false` can be valid with an empty account. A listed model and an initialized worker establish discovery and transport evidence. [Codex CLI reference](https://learn.chatgpt.com/docs/cli/reference) · [Codex App Server](https://learn.chatgpt.com/docs/app-server) |
+| **Ollama** | Probe `/api/version` and `/api/tags`. Use `/api/show` for model metadata and `/api/ps` to inspect residency. | Separates reachability, model discovery, and currently loaded models. An unloaded model may be usable after loading. The loopback API can also route to cloud models. [Version and model-detail route source](https://github.com/ollama/ollama/blob/main/server/routes.go) · [Running models](https://docs.ollama.com/api/ps) · [Auth and routing](https://docs.ollama.com/api/authentication) |
+| **LM Studio** | Probe the configured API flavor and call `GET /api/v1/models` on native v1 where supported, using a bearer token if the server requires it. | The native listing distinguishes model keys and loaded instance IDs. It reports model maximum context and per-instance settings where available. A successful listing is evidence for that route. Check chat or schema support separately where model capabilities are ambiguous. [LM Studio model list](https://lmstudio.ai/docs/developer/rest/list) · [Authentication](https://lmstudio.ai/docs/developer/core/authentication) |
+
+Return distinct reasons such as missing executable, version rejected, invalid profile, handshake failure, credential missing or rejected, endpoint unreachable, model unavailable, and probe timeout. Maps from provider text should be version-aware fallbacks behind structured codes. Separate probe answer from process integrity. A valid-looking answer from a timed-out or incompletely cleaned-up probe leaves the check failed or uncertain. Cache stable evidence such as version per resolved binary and give auth, model, and health observations their own freshness policy. Explicit refresh and actual run errors can invalidate cached observations.
+
+## Execution limits
+
+Distinguish library-enforced limits, provider-requested limits, and reported usage. A request that requires a specific enforcement guarantee needs a capability check before submission. A provider can accept a requested limit and still report a wider measurement scope or perform work before stopping.
+
+| Layer | Candidate limit | Enforcement |
+|-------|-----------------|-------------|
+| **Admission** | Queue length, queue wait, live workers, active turns per profile or endpoint, and one mutating operation per session. | Keep queue time separate from running time. A queued cancellation removes local work before dispatch. |
+| **Time** | Short preflight deadlines, startup or HTTP connect timeout, per-turn wall time, no-progress timeout where meaningful, and bounded cleanup grace. | Use monotonic deadlines. Distinguish any-byte activity from model or protocol progress so noisy logs and keepalives cannot extend a progress deadline. Wall time still applies during model loading or a silent tool call. |
+| **Transport and memory** | Request bytes, individual record or event bytes, total wire bytes, bounded pending events and stderr tail, and separate final-result bytes. | Enforce limits while reading and before buffering the next unit. Account for output files separately from stdout. Test slow consumers, including stderr backpressure for CLI children. |
+| **Generation and model work** | Requested output tokens, turn or tool-call limits, context policy, and supported spend limits. | Translate per transport and model. Surface unsupported, approximate, or differently scoped controls. A token cap and a byte cap protect different resources. |
+| **Shutdown** | Grace period for scoped cancellation or graceful exit, then bounded termination and drain where applicable. | CLI workers can use supervised process-group cleanup. HTTP clients can release local request resources. Server-side stop and model residency have separate evidence. [CLI cleanup research](cli-connector-runtime-research.md#session-lifecycle-and-cleanup) · [HTTP cancellation and cleanup](api-connector-research.md#candidate-rust-behavior) |
+
+- **Qwen Code** documents headless wall time, turn count, and top-level tool-call limits. The structured-output tool and nested tool work have special counting rules. The documented ACP-backed daemon path has different coverage. Retain the supervisor deadline on each transport. [Qwen run-level budgets](https://qwenlm.github.io/qwen-code-docs/en/users/features/headless/#run-level-budgets)
+- **Claude Code** documents print-mode `--max-turns` and `--max-budget-usd`. The latter uses a client-side spend estimate and can overshoot. Its stream and resume accounting have distinct scopes. Keep library time and byte limits as independent controls. [Claude CLI reference](https://code.claude.com/docs/en/cli-reference) · [Claude usage accounting](https://code.claude.com/docs/en/agent-sdk/cost-tracking)
+- **Codex** exposes permission and sandbox policy and context controls such as automatic compaction thresholds and tool output retained in history. Those settings govern particular runtime behaviors. Research evidence here supports using library deadlines and transport caps for portable execution bounds across exec and app-server. [Codex CLI reference](https://learn.chatgpt.com/docs/cli/reference) · [Codex context settings](https://learn.chatgpt.com/docs/config-file/config-reference)
+- **Ollama** accepts runtime options such as `num_predict` and `num_ctx`. Check supported ranges and behavior per model and server. Server queue limits and `keep_alive` govern admission and residency separately. [Ollama chat](https://docs.ollama.com/api/chat) · [Model parameters](https://docs.ollama.com/modelfile) · [Server FAQ](https://docs.ollama.com/faq)
+- **LM Studio** documents `max_output_tokens` for native chat and `max_tokens` on compatible chat completions. Model maximum context and loaded-instance context and parallelism are separate observations. An HTTP abort releases the client operation, with server-side stop subject to verification. [Native chat](https://lmstudio.ai/docs/developer/rest/chat) · [Chat completions](https://lmstudio.ai/docs/developer/openai-compat/chat-completions) · [Model list](https://lmstudio.ai/docs/developer/rest/list)
+
+## Performance metrics and delay logging
+
+For 1.0.0, record structured timings and outcomes for Qwen Code, Claude Code, Codex, and Ollama. Use a monotonic clock for durations. Record stages the connector can observe, and label provider-reported timings separately with their documented scope. Leave unobserved durations absent. Stages can overlap, so measure end-to-end duration directly.
+
+| Measurement | What to record |
+|-------------|----------------|
+| **Preparation and admission** | Time spent validating input and running preflight. Local queue wait runs from enqueue to dispatch or cancellation. |
+| **Startup and first output** | CLI spawn and protocol handshake or HTTP connection and response headers, where observable. Measure from dispatch to the first protocol event and to the first user-visible text separately. |
+| **Turn and stream** | Dispatch to confirmed terminal. Record observed periods without progress and any identifiable waiting stage, such as model loading, tool approval, or provider retry in progress. If the cause is unknown, record elapsed time and the last known stage. |
+| **Finalization and cleanup** | Terminal to result validation and delivery. Record cancellation request to terminal and resource cleanup durations where applicable. |
+| **End-to-end outcome** | Request receipt to final return, including a terminal outcome and whichever timings were available for success, failure, timeout, or cancellation. |
+
+Use operation and attempt IDs to correlate structured records. Include connector, transport, stage, and outcome, with stable units for durations. Keep prompt text, model output, credentials, and raw error bodies out of metrics logs. P1-M2 can select the Rust integration and log destination. Verify timing boundaries with fake peers and a controlled clock, including no text before failure, cancellation from the queue, and a long gap before the first output.
+
+Recording elapsed waits has no scheduling effect. The 1.0.0 connector still reports a confirmed rate-limit failure and ignores provider delay hints such as `Retry-After`. See [product scope](../product-scope.md).
+
+## Offline test fixtures
+
+GU already has versioned, redacted CLI recordings and a fake executable. Its supervisor coverage includes environment allowlisting, stdin closure, stderr flooding, frame and output limits, inactivity and wall deadlines, cancellation, process-group termination, and reaping. Build on that split with three levels of evidence.
+
+| Fixture layer | Approach | Cases to add |
+|---------------|----------|--------------|
+| **Recorded wire replay** | Store raw sanitized bytes and expected typed results per provider, version, and transport. Record the operation, exit status or HTTP status, relevant args and settings, expected terminal, and whether the trace is captured or synthetic. | CLI readiness replies and exit codes. ACP and app-server interleaved notifications and replies, Claude stream boundaries, Ollama NDJSON, and LM Studio SSE. Keep raw wire and expected results separate so new parser behavior is reviewable. |
+| **Scripted fake peer** | Spawn a local fake CLI with a temporary profile and workspace to exercise supervision. Inject a fake HTTP transport for chunking, deadlines, and aborts. Use a loopback fake server on an ephemeral port when testing HTTP client behavior where socket access is available. | Missing executable and bad override, path with spaces, ignored inherited environment, wrong profile, auth timeout, stale probe, HTTP 401/403/404/429/503, malformed framing, idle before first text, slow consumers, oversized final file, and cancellation interleaved with a terminal. |
+| **Application-facing contract tests** | Exercise public entry points against fake adapters and compare ordered events, terminal status, usage, and cleanup reports. Use a controlled clock or synchronization for timing and process tests where practical. | No model request during preflight, distinct unknown and unsupported outcomes, stricter per-request limits, one terminal per turn, queued cancellation without dispatch, scoped cancellation across two sessions, and state recovery after a lost terminal. |
+
+Two examples from GU show why fixture assertions need all relevant signals. Claude's captured unauthorized and model-rejected results have `subtype: "success"` alongside `is_error: true`. The Qwen exit-55 recording ends after partial output without a terminal result. Add synthetic failures for conflicting exit and protocol status, duplicate or late terminals, early EOF, schema validation failure, and errors after HTTP 200. Preserve framing and behavior when replacing IDs, paths, and payloads. Remove credentials, account IDs, real workspace contents, and private prompts before committing recordings. Give redacted IDs stable placeholders so correlation tests still work.
+
+Offline suites can run without vendor binaries, credentials, downloaded models, or external network access. Keep version-pinned live probes as a separate source of compatibility evidence. A replay establishes what the adapter does with known bytes. A version-aware live check can discover changed defaults, new frames, or changed provider behavior for future fixtures.
+
+## Evidence and architecture handoff
+
+Local help was checked for Qwen **0.26.4**, Claude **2.1.332**, and Codex **0.172.0**. With temporary empty provider directories, Claude auth status returned exit 1, `loggedIn: false`, and the selected config directory. Codex login status returned exit 1 and reported no login. Inspected the GU fixture records and supervisor tests at revision `02d5a9f`. HTTP limits and discovery behavior are documented findings. No generation calls were made, and no offline suites were added or executed for this research.
+
+P1-M2 can use this research to choose supported versions, profile identity, allowable configuration overrides, readiness freshness, and per-transport limit enforcement. A first verification slice can cover one successful and one failing preflight, a bounded streaming request, and cancellation with a cleanup report for each selected transport.

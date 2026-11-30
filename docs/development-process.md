@@ -32,7 +32,9 @@ Create a phase directory when planning that phase.
 | `docs/phase-N/phase-N.md` | Phase goal, exit criteria, and brief milestone entries. |
 | `docs/phase-N/milestone-NN-<theme>-overview.md` | Milestone goal, in/out scope, and completion checklist. |
 | `docs/phase-N/milestone-NN-<theme>-architecture.md` | Affected modules, interfaces, approach, and sequencing. |
+| `docs/phase-N/milestone-NN-<theme>-findings.md` | Findings tied to a numbered research milestone. |
 | `docs/phase-N/changelog.md` | Reverse-chronological decisions and plan changes not clear from commits. |
+| `docs/research/<topic>.md` | Topic research and exploratory proposals. |
 
 `N` is the phase number. `NN` is the zero-padded milestone number matching its ID; `<theme>` is kebab-case. Do not use a generic `phase.md` filename.
 
@@ -73,5 +75,5 @@ Status: Active
 ## Document lifecycle
 
 - Other docs use `Draft`, `Proposal`, `Active`, `Superseded by <link>`, or `Archived`. Proposals are not decisions.
-- Archive completed phase plans, superseded designs, and concluded research; fix their links in `docs/roadmap.md`.
+- Archive completed phase plans and superseded designs. Mark concluded research `Archived` in place. Update roadmap links when their targets move.
 - Record resolved product-wide decisions in [product-scope.md](product-scope.md) and resolved contributor workflow decisions under "Decided" in [AGENTS.md](../AGENTS.md).

@@ -9,6 +9,18 @@ This index lists the design and process docs, one line each. Read only the doc y
 | [product-scope.md](product-scope.md) | Product-wide decisions on the target platform, technical stack, and license. |
 | [roadmap.md](roadmap.md) | Phase order and status. |
 | [phase-1.md](phase-1/phase-1.md) | Phase 1 milestone themes and exit gate exemptions. |
+| [P1-M1 research overview](phase-1/milestone-01-research-overview.md) | Research scope, sequence, and completion checklist. |
+| [Feature brainstorm](research/feature-brainstorm.md) | Candidate features, priorities, and open product questions for the Rust package. |
+| [Additional connector feature research](research/additional-connector-feature-research.md) | Stream delivery, request preparation, result provenance, evaluation, residency, embeddings, and response reuse. |
+| [CLI connector runtime research](research/cli-connector-runtime-research.md) | Token use, streaming, concurrent sessions, turn interruption, and cleanup. |
+| [API-based connector research](research/api-connector-research.md) | HTTP interfaces, streaming, and history for first-version Ollama and deferred LM Studio. |
+| [Connector operational research](research/connector-operational-research.md) | Profiles, readiness evidence, execution limits, and offline fixtures across CLI and HTTP connectors. |
+| [Token savings and context management](research/token-and-context-research.md) | Context accounting, provider behavior, retention policies, and a savings and recall benchmark. |
+| [Connector compatibility research](research/connector-compatibility-research.md) | Installed CLI targets, version and protocol drift, endpoint flavors, and verification matrix. |
+| [Connector security research](research/connector-security-research.md) | Trust boundaries, provider permissions, credentials, HTTP data flow, and defensive tests. |
+| [Connector error handling research](research/connector-error-handling-research.md) | Provider failure evidence, typed outcomes, cancellation, retry, and reconciliation for 1.0.0. |
+| [Model discovery, attachments, and batching](research/model-discovery-attachments-and-batching.md) | Model and capability catalogs, media delivery, and client-scheduled and provider-hosted batch workflows. |
+| [P1-M1 research findings](phase-1/milestone-01-research-findings.md) | Prior art, provider interfaces, context lifecycle, and evidence for P1-M2. |
 | [Phase 1 changelog](phase-1/changelog.md) | Owner decisions and changes to the Phase 1 plan. |
 | [development-process.md](development-process.md) | Phases, milestones, IDs (`P1-M2`), definition of done, where plans live, and doc status values. |
 | [contribution-guide.md](contribution-guide.md) | Local setup, required validation, commit message style, and pull request conventions. |

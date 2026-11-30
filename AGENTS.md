@@ -51,12 +51,12 @@ Approved dependencies must have licenses compatible with Apache-2.0.
 
 ## Documentation
 
-- `README.md` is user-facing; `AGENTS.md` holds contributor rules; `docs/` holds plans and design; `docs/archive/` holds inactive docs.
+- `README.md` is user-facing. `AGENTS.md` holds contributor rules. Store topic research in `docs/research/` and numbered milestone documents with their phase.
 - Use lowercase kebab-case filenames. Start each doc with a title, `Status:` line, and one- to three-sentence summary.
 - Add every doc to [docs/README.md](docs/README.md). Follow [docs/development-process.md](docs/development-process.md) for phase and milestone plans.
 - Update affected docs with code. Update `README.md` for user-visible changes, [docs/product-scope.md](docs/product-scope.md) for product-wide decisions, and this file for contributor tooling, commands, or workflow decisions.
 - Link instead of copying facts.
-- Archive completed or superseded docs: update status, `git mv` them under `docs/archive/` (completed phase directories go under `docs/archive/phases/`), and fix links. Archived docs are not maintained.
+- Mark concluded research `Archived` in place. Move other completed or superseded docs to `docs/archive/` and completed phase directories to `docs/archive/phases/`, then fix links. Archived docs are not maintained.
 
 ## Token efficiency
 
