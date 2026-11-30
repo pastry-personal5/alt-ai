@@ -6,9 +6,7 @@ Instructions for contributors and AI coding agents. This is the single source of
 
 `alt-ai`: alt-ai is a Rust package that manages communication between applications and AI endpoints.
 
-Stack: Rust with Cargo.
-
-See [README.md](README.md) for the overview. Setup and contribution rules are in [docs/contribution-guide.md](docs/contribution-guide.md); other docs are indexed at [docs/README.md](docs/README.md).
+See [README.md](README.md) for the overview and [docs/product-scope.md](docs/product-scope.md) for product-wide decisions. Setup and contribution rules are in [docs/contribution-guide.md](docs/contribution-guide.md); other docs are indexed at [docs/README.md](docs/README.md).
 
 ## Agent workflow
 
@@ -20,8 +18,7 @@ See [README.md](README.md) for the overview. Setup and contribution rules are in
 
 ## Decided — ask before changing
 
-- **Technical stack:** Rust with Cargo.
-- **License:** Apache-2.0 for all project code.
+- **Product-wide decisions:** See [docs/product-scope.md](docs/product-scope.md).
 - **Process:** numbered phases contain numbered milestones; milestone numbering restarts per phase. IDs use `P1-M2`. See [docs/development-process.md](docs/development-process.md).
 
 ## Undecided — ask before inventing
@@ -57,7 +54,7 @@ Approved dependencies must have licenses compatible with Apache-2.0.
 - `README.md` is user-facing; `AGENTS.md` holds contributor rules; `docs/` holds plans and design; `docs/archive/` holds inactive docs.
 - Use lowercase kebab-case filenames. Start each doc with a title, `Status:` line, and one- to three-sentence summary.
 - Add every doc to [docs/README.md](docs/README.md). Follow [docs/development-process.md](docs/development-process.md) for phase and milestone plans.
-- Update affected docs with code. Update `README.md` for user-visible changes and this file for tooling, commands, or decisions.
+- Update affected docs with code. Update `README.md` for user-visible changes, [docs/product-scope.md](docs/product-scope.md) for product-wide decisions, and this file for contributor tooling, commands, or workflow decisions.
 - Link instead of copying facts.
 - Archive completed or superseded docs: update status, `git mv` them under `docs/archive/` (completed phase directories go under `docs/archive/phases/`), and fix links. Archived docs are not maintained.
 

@@ -74,4 +74,4 @@ Status: Active
 
 - Other docs use `Draft`, `Proposal`, `Active`, `Superseded by <link>`, or `Archived`. Proposals are not decisions.
 - Archive completed phase plans, superseded designs, and concluded research; fix their links in `docs/roadmap.md`.
-- Record resolved open questions under "Decided" in `AGENTS.md`.
+- Record resolved product-wide decisions in [product-scope.md](product-scope.md) and resolved contributor workflow decisions under "Decided" in [AGENTS.md](../AGENTS.md).
