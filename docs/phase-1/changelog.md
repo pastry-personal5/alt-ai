@@ -6,6 +6,11 @@ Records owner decisions and changes to the Phase 1 plan.
 
 ## Entries
 
+- 2026-12-01 — Project owner — Set Ollama's 1.0.0 reference model to `qwen3.6:35b-a3b` for connector testing and capability evidence.
+- 2026-12-01 — Project owner — Approved live smoke testing, the provider-neutral API baseline, the sanitized evidence index, and free adoption of compatible implementation dependencies when needed. Ollama uses the local endpoint on port `8186`.
+
+- 2026-12-01 — Project owner — Approved the async API shortlist, bounded streaming, result provenance, and the GU-then-BU adoption order. See [product scope](../product-scope.md#decided--ask-before-changing).
+- 2026-12-01 — Project owner — Chose one CLI transport per provider for P1-M2 and required live smoke evidence from all four connectors before completion. Dependency candidates are proposals for separate approval. See the [architecture overview](milestone-02-architecture-overview.md).
 - 2026-12-01 — Project owner — Added performance measurement and delay logging to the 1.0.0 target. See [product scope](../product-scope.md).
 - 2026-12-01 — Project owner — Deferred connector handling of rate-limit delays for Phase 1 and kept rate-limit errors visible to callers. See [product scope](../product-scope.md).
 - 2026-12-01 — Project owner — Set Phase 1's target to Rust package version `1.0.0`. See the [Phase 1 plan](phase-1.md).

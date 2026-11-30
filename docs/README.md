@@ -10,6 +10,10 @@ This index lists the design and process docs, one line each. Read only the doc y
 | [roadmap.md](roadmap.md) | Phase order and status. |
 | [phase-1.md](phase-1/phase-1.md) | Phase 1 milestone themes and exit gate exemptions. |
 | [P1-M1 research overview](phase-1/milestone-01-research-overview.md) | Research scope, sequence, and completion checklist. |
+| [P1-M2 architecture overview](phase-1/milestone-02-architecture-overview.md) | Architecture scope, sequence, live verification gate, and completion checklist. |
+| [P1-M2 architecture plan](phase-1/milestone-02-architecture-architecture.md) | Public API, runtime responsibilities, transport candidates, and handoff evidence. |
+| [Connector evidence index](phase-1/evidence/README.md) | Sanitized live probe records and offline fixture inventory for connector verification. |
+| [BU Ollama prior art](phase-1/evidence/ollama.md) | Relevant patterns reused from the existing local Ollama adapter. |
 | [Feature brainstorm](research/feature-brainstorm.md) | Candidate features, priorities, and open product questions for the Rust package. |
 | [Additional connector feature research](research/additional-connector-feature-research.md) | Stream delivery, request preparation, result provenance, evaluation, residency, embeddings, and response reuse. |
 | [CLI connector runtime research](research/cli-connector-runtime-research.md) | Token use, streaming, concurrent sessions, turn interruption, and cleanup. |

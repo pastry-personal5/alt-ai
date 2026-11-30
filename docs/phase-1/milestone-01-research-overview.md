@@ -1,6 +1,6 @@
 # P1-M1 — Research
 
-Status: Active
+Status: Done
 
 Research the [1.0.0 connectors](../product-scope.md) for Qwen Code, Claude Code, Codex, and Ollama. The HTTP comparison also includes LM Studio, which is deferred. Identify the capabilities and tradeoffs that shape P1-M2.
 
@@ -52,6 +52,6 @@ Connector implementation, dependency selection, and live account testing are out
 - [x] Document [model discovery, attachments, and batching](../research/model-discovery-attachments-and-batching.md).
 - [x] Document [connector error handling and recovery](../research/connector-error-handling-research.md).
 - [x] Record [additional feature candidates](../research/feature-brainstorm.md#additional-feature-candidates) and [source-backed tradeoffs and verification cases](../research/additional-connector-feature-research.md).
-- [ ] Review the shortlist with the project owner and record which features to carry into P1-M2.
+- [x] Review the shortlist with the project owner and record the [1.0.0 API decisions](../product-scope.md#decided--ask-before-changing) and [P1-M2 architecture plan](milestone-02-architecture-architecture.md).
 
 The [Phase 1 plan](phase-1.md) exempts P1-M1 from milestone exit gates.

@@ -1,0 +1,13 @@
+# Connector verification evidence
+
+Status: Active
+
+Sanitized records of connector versions, commands, observed protocol behavior, and implementation handoff requirements. These records contain no credentials, raw prompts, model output, or provider home contents.
+
+| Record | Connector | Result |
+|---|---|---|
+| [qwen-code.md](qwen-code.md) | Qwen Code | Blocked before dispatch: no non-interactive auth type configured |
+| [claude-code.md](claude-code.md) | Claude Code | Blocked before dispatch: not logged in |
+| [codex.md](codex.md) | Codex | One-shot passed; cancellation ended local process before terminal evidence |
+| [ollama.md](ollama.md) | Ollama HTTP | Endpoint reachable; terminal frames observed; text probe did not qualify |
+| [offline-fixtures.md](offline-fixtures.md) | Runtime fixtures | Required fixture inventory and acceptance tests |
