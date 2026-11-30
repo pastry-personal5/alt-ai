@@ -2,17 +2,21 @@
 
 Status: Active
 
-Live probe record for the local Ollama HTTP server supplied by the operator.
+Live verification of native `/api/chat` at the reference Mac's configured loopback endpoint, `http://127.0.0.1:8186`.
 
-- Client version: `0.40.3`
-- Endpoint: `http://127.0.0.1:8186`
-- Models observed: local model catalog included `gemma4:31b`, `gemma4:12b`, and `qwen3.6:35b-a3b`
-- Reference model for 1.0.0 testing: `qwen3.6:35b-a3b`; request option `think:false`; bounded `num_predict` values
-- Expected invariant: NDJSON chat terminal frame with `done: true`, stop reason, and synthetic text
-- One-shot observed: HTTP success; response contained `message.content: "SMOKE_OK"`, `done:true`, and `done_reason:"stop"`
-- Streaming observed: HTTP success; 24 NDJSON frames; provisional message deltas arrived before a terminal frame with `done:true` and `done_reason:"stop"`
-- Additional model evidence: `translategemma:12b`, `gemma4:12b`, and `gemma4:31b` also returned qualifying terminal text with bounded requests
-- Capability status: endpoint reachability, model listing, one-shot text, and streaming are verified; cancellation, structured output, image input, and overflow behavior remain `unknown`
-- Follow-up: run a client-abort probe that records whether the server emits a terminal frame after disconnect, then exercise schema, image, and overflow behavior
+- Profile `ollama-loopback-r1`: reference endpoint, model `qwen3.6:35b-a3b`, `think: false`, bounded `num_predict`.
+- Installed client: `0.40.3`. `GET /api/version` reported server version `0.40.3`.
+- Workspace: no server-side workspace or native session. Requests contained only synthetic caller-owned content.
 
-Prior-art note: the existing BU adapter uses bounded response reads, explicit `done`/`done_reason` validation, structured-content parsing, separate connect/total deadlines, missing-model classification, and sanitized timing diagnostics. These are implementation requirements for the shared connector, while its caption-specific YAML and callback API are not carried forward.
+| Probe | Sanitized observation | Result |
+|---|---|---|
+| One-shot | `POST /api/chat` with `stream: false` returned HTTP success, the expected marker, `done: true`, and `done_reason: stop`. | Verified |
+| Streaming | `POST /api/chat` with `stream: true` returned HTTP success. Provisional `message.content` deltas preceded the terminal `done: true` frame with `done_reason: stop`. | Verified |
+| Cancellation | The client ended the in-flight response after receiving multiple NDJSON text deltas. The captured prefix contained no terminal frame. | Local delivery stopped. Provider state uncertain. |
+| Structured output | Passing the schema object in `format` returned HTTP `501`, identifying structured output as unavailable. | Disabled for this profile |
+| Image input | `/api/show` advertised vision. A chat request with a generated 32×32 PNG returned a model error that input was unsupported. | Disabled for this profile |
+| Native resume, compaction | The route sends caller-owned messages per request. | Unsupported on native chat |
+
+## Prior art
+
+The existing BU adapter uses bounded response reads, explicit `done` and `done_reason` validation, structured-content parsing, separate connect and total deadlines, missing-model classification, and sanitized timing diagnostics. The shared connector carries these requirements into its bounded async interface.

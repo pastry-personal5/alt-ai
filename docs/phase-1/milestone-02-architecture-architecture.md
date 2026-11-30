@@ -2,11 +2,11 @@
 
 Status: Active
 
-Specify the shared API and transport behavior that each adapter must verify for 1.0.0. This document is the design baseline; it does not authorize connector implementation beyond the contracts described here.
+Record P1-M2's transport choices, dependency candidates, and verification handoff for 1.0.0. The shared library contract is specified in the [software architecture](../architecture.md).
 
 ## Decision rules
 
-- A capability is **verified** only when the exact provider, transport, version, model (when applicable), profile, and workspace are recorded with a passing live or deterministic fixture test. Advertised or protocol-declared capabilities remain `unknown` until exercised.
+- A provider capability is **verified** only when a passing live check records the provider, transport, version, model (when applicable), profile, and workspace. Deterministic fixtures verify library behavior against the recorded contract. Advertised or protocol-declared capabilities remain `unknown` until exercised.
 - A provider failure after request acceptance is not a successful cancellation. Preserve the terminal state as `cancelled`, `failed`, or `uncertain` according to the evidence available to the adapter.
 - Unknown additive fields and events are tolerated; missing or contradictory request IDs, terminal status, or required output fields are protocol failures.
 - Version eligibility is a routing policy, not compatibility proof. The installed current major and later releases may be probed, but each supported transport and capability must retain version-pinned evidence.
@@ -20,11 +20,11 @@ The implementation-facing contract is intentionally provider-neutral:
 |---|---|
 | `Connector::check(&Profile)` | Returns version, readiness, transport, and capability evidence scoped to the profile. |
 | `Connector::run_once(Profile, Request)` | Returns an `Operation` with ordered provisional events and one idempotent final outcome. |
-| `Operation::events()` | Creates the single consumer of bounded provisional events; overflow is an explicit terminal-adjacent diagnostic. |
-| `Operation::cancel()` | Requests transport cancellation and waits for reconciliation; local-only abort is `uncertain`. |
+| `Operation::events()` | Gives the caller one bounded provisional stream. Overflow ends provisional delivery and appears in the final diagnostics. |
+| `Operation::cancel()` | Requests cancellation and waits for reconciliation. Removal before dispatch is `cancelled`. After dispatch, local abort may leave an `uncertain` outcome. |
 | `Operation::result()` | Idempotently returns the final outcome and provenance after terminal reconciliation. |
 | `Session::send(Request)` | Serializes turns within a caller-owned session and preserves the provider-bound session handle. |
-| `Session::resume(SessionHandle)` | Reopens only when provider, transport, profile revision, workspace, and native reference match. |
+| `Connector::resume_session(Profile, SessionHandle)` | Reopens only when provider, transport, resolved profile scope, and native reference match. |
 
 `Request` contains common content, an output mode, cancellation/cleanup deadlines, and typed provider options. Capability failures are returned before dispatch when locally knowable. `Profile` owns executable/endpoint selection, permissions, credential references, and revision identity; callers own message history. Operation IDs are opaque and operation-scoped. Session handles are opaque and persistable only when the provider record and workspace policy explicitly allow it.
 
@@ -32,31 +32,49 @@ The implementation-facing contract is intentionally provider-neutral:
 |------|-------------------|
 | Requests and profiles | Use common request types with typed provider options. Bind requests to a caller-selected profile revision. Validate input and capability requirements internally before dispatch. Defer a public request preview API. Use connector profiles for CLI tool permissions. |
 | Async operations | Provide one-shot text and ordered streaming on all four connectors. Define an async operation handle with provisional events, explicit cancellation, and access to one final outcome. |
-| Sessions and capabilities | Expose structured output, image input, and native session continuation where verified. Distinguish provider schema enforcement from local validation. Callers own message history. Bind native session references to provider, transport, profile revision, and workspace. Serialize mutations within a session. A fresh start creates a new conversation. Expose compaction only with evidence of completion. |
+| Sessions and capabilities | Expose structured output, image input, and native session continuation where verified. Distinguish provider schema enforcement from local validation. Callers own message history. Bind native session references to provider, transport, and resolved profile scope. Serialize mutations within a session. A fresh start creates a new conversation. Expose compaction only with evidence of completion. |
 | Runtime and supervision | Bound provisional events by count and bytes per operation. Allow adjacent text deltas to coalesce while preserving their order and content. Signal overflow explicitly and keep cancellation and terminal outcome retrieval independent of the provisional queue. Define reader-drop behavior, cleanup deadlines, and process or HTTP supervision. |
 | Results and diagnostics | Distinguish rejection, refusal, incomplete output, cancellation, and uncertain provider state. Return a connector operation ID, profile revision, requested and reported model where available, and scoped provider IDs. Log connector timings, observed waits, and outcomes without prompt content or credentials. Surface rate limits and leave retry scheduling to callers. |
 | Provider adapters | Own wire framing, configuration mapping, capability evidence, terminal interpretation, and transport-specific cancellation. Keep provider-native payloads inside the adapters except for typed options and bounded diagnostic details. |
 
-Specify how requests move through validation, adapter selection, dispatch, stream decoding, and terminal reconciliation. Document the point where each adapter can confirm acceptance, completion, and cancellation. See the [failure research](../research/connector-error-handling-research.md), [security research](../research/connector-security-research.md), and [additional feature research](../research/additional-connector-feature-research.md).
+The [caller-supplied configuration contract](../architecture.md#caller-supplied-configuration) specifies Codex home selection and precedence. The profile layer validates and resolves the home, captures the launch settings, and includes the selection in profile scope. The Codex adapter maps that snapshot into the child environment for readiness probes and App Server. Use the same snapshot for session identity checks before issuing a resume request.
 
-The public contract must also define: whether an operation handle is single-consumer or clonable; whether final-result retrieval is idempotent; which cancellation and cleanup deadlines are configurable; how backpressure and queue overflow are reported; and which identifiers are opaque, stable only for an operation, or safe to persist. These choices belong in the downstream acceptance tests.
+The [request lifecycle](../architecture.md#request-lifecycle) covers validation, adapter selection, dispatch, stream decoding, and terminal reconciliation. The table below pins the adapter-specific acceptance and terminal boundaries to the selected routes. See also the [failure research](../research/connector-error-handling-research.md) and [security research](../research/connector-security-research.md).
 
-## Transport candidates
+The [public contract](../architecture.md#public-contract) defines operation ownership, the single provisional consumer, idempotent result retrieval, cancellation and cleanup deadlines, overflow behavior, and persistence rules. The handoff records acceptance tests for these decisions.
 
-Use one transport per CLI provider. Resolve any candidate that fails the common text and streaming contract before adopting it.
+## Selected transports
 
-| Provider | Starting transport | Evidence to capture |
+Use one transport per CLI provider. The [live evidence matrix](evidence/README.md) records baseline outcomes and enabled optional capabilities.
+
+| Provider | Selected transport | Adapter responsibilities |
 |----------|--------------------|---------------------|
-| Qwen Code | ACP over stdio | Prompt and update correlation, terminal stop reason, cancel confirmation, explicit session load, and compaction marker. Verify structured output and media on ACP before claiming them. |
-| Claude Code | Print-mode stream JSON | Provisional deltas, terminal result and exit status, supervised process cancellation, explicit resume, and schema output. Verify image input and compaction on this route before claiming them. |
-| Codex | App Server over stdio | Thread and turn correlation, terminal status, interrupt confirmation, explicit thread resume, schema output, image input, and compaction completion. |
-| Ollama | Native HTTP chat with NDJSON | Terminal frame, errors after HTTP success, local abort behavior, caller-supplied history, schema output, and model-specific image input. |
+| Qwen Code | ACP over stdio | Correlate prompts, updates, and terminal stop reasons. Verify cancellation, explicit session load, and compaction through correlated protocol records. |
+| Claude Code | Print-mode stream JSON | Decode provisional deltas, reconcile the terminal result and process exit, and support supervised interruption, explicit resume, and schema output. |
+| Codex | App Server over stdio | Apply the profile's Codex home at launch. Correlate thread and turn IDs for results, interruption, and compaction. Support explicit thread resume, schema output, and image input. |
+| Ollama | Native HTTP chat with NDJSON | Interpret terminal frames and errors after HTTP success, stop local delivery on abort, and send caller-owned history. The reference endpoint rejected schema and image probes. |
 
 For each route, document request framing, cleanup, and capability evidence for the tested version and model. Keep optional capabilities disabled where evidence is missing. Use the [compatibility research](../research/connector-compatibility-research.md) for CLI version eligibility and verification scope.
 
+| Route | Dispatch and progress evidence | Terminal reconciliation |
+|---|---|---|
+| Qwen ACP | Send a newline-delimited JSON-RPC `session/prompt`. A scoped `session/update` establishes progress. | Correlate the response ID with the active prompt and validate its stop reason. Send `session/cancel` for the active session and await the prompt response. Request write or notification delivery alone cannot confirm cancellation. |
+| Claude print mode | Decode newline-delimited JSON. The init record identifies the session and model. Assistant activity establishes prompt progress. | Match the result to the invocation and session, then reconcile with process exit. A supervised interrupt with `aborted_streaming` confirms interruption. Missing terminal evidence after the interrupt leaves an accepted turn uncertain. |
+| Codex App Server | Use newline-delimited JSON-RPC over stdio. A successful `turn/start` response identifies the accepted turn. | Match deltas and `turn/completed` by thread and turn. Send `turn/interrupt` with both IDs and wait for the correlated terminal status. |
+| Ollama native chat | Successful HTTP status opens the response body. Scoped output establishes generation progress. Streaming uses NDJSON and one-shot uses a single JSON object. | Require a qualifying `done: true` reply, interpret the stop reason, and preserve error frames after HTTP success. Client abort without a provider terminal leaves provider state uncertain. |
+
 ## Dependency candidates
 
-The first implementation may use Tokio for async process and HTTP supervision, `serde` and `serde_json` for typed protocol records, `thiserror` for public error enums, `reqwest` for Ollama HTTP, and `tracing` for timing/outcome diagnostics. These projects are Apache-2.0 or MIT/Apache-2.0 dual licensed and compatible with this package's Apache-2.0 license. Dependency versions and feature flags remain an implementation decision and must be captured in the lockfile and validation record when adopted.
+| Candidate | Features and tradeoff | Upstream license |
+|---|---|---|
+| `tokio` | `rt`, `process`, `io-util`, `sync`, and `time` for supervised children, framing, channels, and deadlines. Use `test-util` in tests for a controlled clock. This adds a Tokio runtime requirement for operations. | MIT ([manifest](https://github.com/tokio-rs/tokio/blob/master/tokio/Cargo.toml)) |
+| `serde`, `serde_json` | `serde/derive` for typed wire records and `serde_json` with its standard features for messages and dynamic schemas. Keep dynamic values at protocol and schema boundaries. | MIT or Apache-2.0 ([serde](https://github.com/serde-rs/serde/blob/master/serde/Cargo.toml), [serde_json](https://github.com/serde-rs/json/blob/master/Cargo.toml)) |
+| `thiserror` | Standard features for typed public errors. Derives reduce repetitive error implementations at the cost of an additional procedural macro. | MIT or Apache-2.0 ([manifest](https://github.com/dtolnay/thiserror/blob/master/Cargo.toml)) |
+| `reqwest` | `json` and `stream` with defaults disabled for native Ollama. Select a TLS backend for HTTPS profiles. Explicit redirect and proxy policy keeps the destination under profile control. The HTTP client adds dependencies but gives bounded incremental reads and connection reuse. | MIT or Apache-2.0 ([manifest](https://github.com/seanmonstar/reqwest/blob/master/Cargo.toml)) |
+| `jsonschema` | Disable defaults and avoid file and HTTP reference resolution. Compile and reuse validators within limits. Local validation adds work even for providers that enforce a subset of JSON Schema. | MIT ([features and license](https://github.com/Stranger6667/jsonschema#cargo-features)) |
+| `tracing` | Standard features for timing spans and sanitized outcome events consumed by the application's subscriber. Keep subscriber setup in the application. | MIT ([upstream project](https://github.com/tokio-rs/tracing#license)) |
+
+The direct licenses are compatible with Apache-2.0. Review the resolved transitive licenses, exact versions, and features with the lockfile when adopting these candidates.
 
 ## Prior art: BU Ollama adapter
 
@@ -71,6 +89,8 @@ These patterns carry forward as requirements: bounded body reads, explicit termi
 - **Handoff.** Record exact CLI or server versions, the model, observed behavior, and sanitized evidence. Use the record to define the next implementation increment's fixtures and acceptance tests. Keep unsupported capabilities disabled while required live evidence is blocked.
 
 Store the reviewable evidence as a small index under the evidence directory (one record per provider plus an offline-fixture index). Each record should include the command or endpoint, effective profile revision, workspace class, version, model, expected invariant, observed terminal state, and a sanitized trace or fixture reference. Never store credentials, raw prompts, model output, or provider home contents. The implementation handoff must link to this index and list the fixture names, acceptance-test names, and any explicitly unsupported capability.
+
+The [evidence index](evidence/README.md) records the release capability scope. Use the [fixture and acceptance inventory](evidence/offline-fixtures.md) for P1-M3 scaffolding.
 
 ## Downstream migration
 

@@ -66,4 +66,4 @@ Before selecting the transports and promising capabilities in P1-M2:
 3. Clear the active conversation, verify the new handle and fresh conversation, then reopen the previous saved handle. Inspect native IDs and protocol state alongside the synthetic marker check.
 4. Run offline fixtures for split records, unknown events, missing terminals, cancellation, and cleanup. Confirm text versus JSON Schema results, tool and permission policy on each session transport, and separation of scratch paths from the stable workspace.
 
-P1-M2 still needs to choose supported CLI versions, persistence defaults, transport choices, and the public Rust API shape. Live confirmation of direct Claude CLI compaction, Qwen ACP completion and resume, and Codex app-server compaction remains open.
+P1-M2 carried these findings into the [public contract](../architecture.md#public-contract) and [versioned live evidence](evidence/README.md), which records qualifying Qwen ACP completion and resume, Codex App Server compaction, and the scope of Claude print-mode capabilities.

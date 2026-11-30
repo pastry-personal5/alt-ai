@@ -13,5 +13,5 @@ All three milestones are complete. Scaffolding follows the [standard exit gate](
 | ID | Theme | Status | Exit gate |
 |----|-------|--------|-----------|
 | P1-M1 | [Research](milestone-01-research-overview.md) | Done | Exempt from the standard Cargo gate |
-| P1-M2 | Architecture ([overview](milestone-02-architecture-overview.md), [architecture plan](milestone-02-architecture-architecture.md)) | Active | Live connector smoke tests required. Exempt from the standard Cargo gate. |
+| P1-M2 | Architecture ([overview](milestone-02-architecture-overview.md), [architecture plan](milestone-02-architecture-architecture.md)) | Done | [Live connector smoke tests recorded](evidence/README.md). Exempt from the standard Cargo gate. |
 | P1-M3 | Scaffolding | Planned | Standard |

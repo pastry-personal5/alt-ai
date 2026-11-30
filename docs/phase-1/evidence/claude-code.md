@@ -2,20 +2,18 @@
 
 Status: Active
 
-Live probe record for Claude Code. The installed executable initialized correctly after the official Claude.ai login flow. The earlier `--bare` probe continued to report `authentication_failed`; the authenticated live route is the normal print-mode invocation without `--bare`.
+Live verification of the selected print-mode stream JSON route. The evidence below is scoped to Claude Code `2.1.332` and the reported model `claude-opus-5-5`.
 
-- CLI version: `2.1.332`
-- Transport: print-mode stream JSON with verbose lifecycle records
-- Command shape: `CLAUDE_CONFIG_DIR=/Users/user1/.claude claude --print --verbose --output-format stream-json --dangerously-skip-permissions <synthetic-marker>`
-- Workspace: repository workspace, no files requested or modified by the probe
-- Version: `2.1.332`; model: `claude-opus-5-5`; profile: Claude.ai Pro; auth expiry: `2026-12-29T08:48:56Z`
-- Expected invariant: init record, streamed assistant content, and a terminal result
-- Observed: init succeeded; assistant returned the expected synthetic marker; terminal reason `completed`; exit code `0`; request ID `req_011ChZgyZhYhHeEXceaWffui`
-- Capability status: one-shot text, streaming, cancellation, structured output, and native resume are verified; image input and compaction remain `unknown`
-- Root cause of prior failure: `--bare` bypassed the authenticated runtime path and produced `authentication_failed` despite `claude auth status` reporting a valid Claude.ai login
-- Cancellation: synthetic long-response request interrupted after 5 seconds; stream emitted `[Request interrupted by user]`; terminal reason `aborted_streaming`
-- Structured output: `--json-schema` accepted the required object and returned a validated structured result
-- Native resume: session `3d7c9c7e-1db0-4d51-96b6-c8fd5d2a4e71` resumed across two CLI invocations and recalled the synthetic marker
-- Image input: unverified; installed CLI `--file` accepts remote `file_id:relative_path` downloads and rejected the local fixture because `CLAUDE_CODE_SESSION_ACCESS_TOKEN` was unavailable
-- Compaction: unverified; the installed CLI requires a 100k-token autocompact threshold, and forcing that probe would consume substantial remaining account quota
-- Follow-up: provide a supported remote file/session token for image input and a controlled compaction fixture before claiming those capabilities
+- Profile `claude-print-r1`: authenticated Claude.ai CLI configuration, normal print mode. An earlier `--bare` invocation bypassed the authentication route and returned `authentication_failed`.
+- Command shape: `claude --print --verbose --output-format stream-json --tools ''`. The stream probe added `--include-partial-messages`, and the schema and resume probes added `--json-schema` and `--resume`, respectively. One-shot, streaming, and schema used `--no-session-persistence`. Session persistence was enabled for the explicit resume exercise.
+- Workspace: reference Mac, disposable empty working directory. The one-shot init record reported zero tools.
+
+| Probe | Sanitized observation | Result |
+|---|---|---|
+| One-shot | `system/init` reported the model, assistant text matched the fixture, and a terminal result reported `completed`. Exit code was `0`. | Verified |
+| Streaming | 20 `text_delta` chunks reconstructed the synthetic marker before terminal `completed`. | Verified |
+| Cancellation | An in-flight response received `SIGINT`. Claude emitted a terminal result with `stop_reason: aborted_streaming` and `is_error: true`. The timeout wrapper reported exit `124`. | Provider-confirmed interruption |
+| Structured output | The schema probe received the native structured result and matched the required object. Terminal status was `completed`. | Verified |
+| Native resume | Two CLI invocations shared the explicit native session ID. The second recovered the first turn's synthetic marker and completed. | Verified |
+| Image input | The earlier `--file` path expected a remote file identifier and session credentials. | Unknown, disabled |
+| Compaction | No qualifying print-mode completion trace was captured. | Unknown, disabled |

@@ -2,12 +2,20 @@
 
 Status: Active
 
-Sanitized records of connector versions, commands, observed protocol behavior, and implementation handoff requirements. These records contain no credentials, raw prompts, model output, or provider home contents.
+Sanitized records from the macOS 27.2.1 arm64 reference host. Each linked record identifies the tested executable or endpoint, model, profile, workspace, and terminal evidence. Optional capabilities are enabled only for verified transport and model combinations.
 
-| Record | Connector | Result |
-|---|---|---|
-| [qwen-code.md](qwen-code.md) | Qwen Code | One-shot, streaming, structured output, cancellation, resume, and compaction passed; image input remains unverified |
-| [claude-code.md](claude-code.md) | Claude Code | Text, streaming, cancellation, structured output, and resume passed; image input and compaction remain unverified |
-| [codex.md](codex.md) | Codex | One-shot passed; cancellation ended local process before terminal evidence |
-| [ollama.md](ollama.md) | Ollama HTTP | Endpoint reachable; terminal frames observed; text probe did not qualify |
-| [offline-fixtures.md](offline-fixtures.md) | Runtime fixtures | Required fixture inventory and acceptance tests |
+| Record | 1.0.0 transport | One-shot and streaming | Cancellation |
+|---|---|---|---|
+| [Qwen Code](qwen-code.md) | ACP over stdio | Verified | Provider-confirmed |
+| [Claude Code](claude-code.md) | Print-mode stream JSON | Verified | Provider-confirmed |
+| [Codex](codex.md) | App Server over stdio | Verified | Provider-confirmed |
+| [Ollama](ollama.md) | Native HTTP chat | Verified | Local abort observed, provider state uncertain |
+
+| Connector | Structured output | Image input | Native resume | Compaction |
+|---|---|---|---|---|
+| Qwen Code | Disabled | Disabled | Verified | Verified |
+| Claude Code | Verified | Disabled | Verified | Disabled |
+| Codex | Verified | Verified | Verified | Verified |
+| Ollama | Disabled | Disabled | Unsupported | Unsupported |
+
+The [offline fixture and acceptance inventory](offline-fixtures.md) links the deterministic evidence and names the P1-M3 cases.
