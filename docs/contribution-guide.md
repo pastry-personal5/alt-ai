@@ -30,7 +30,9 @@ cargo test
 
 Use [Conventional Commits](https://www.conventionalcommits.org):
 `<type>[(scope)]: <imperative summary>`. Keep the lowercase title at most 50
-characters with no period. Use a short body only to explain why.
+characters with no period. Every commit must include a body that briefly
+explains why the change was made. The title and body must not mention a phase
+or milestone.
 
 Keep each commit focused. Example:
 
