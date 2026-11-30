@@ -22,6 +22,7 @@ Connector implementation, dependency adoption, and application migrations belong
 - [ ] Record live one-shot text, streaming, and cancellation smoke results for Qwen Code, Claude Code, Codex, and Ollama on the reference Mac.
 - [ ] Verify each optional capability claimed in the provider matrix for the tested version, transport, and applicable model.
 - [x] Document the implementation handoff, verify local documentation links, and update the available evidence records.
+- [x] Publish the consolidated architecture reference and link it from the documentation index. See [architecture.md](../architecture.md).
 
 Evidence for a checked item must be linked from the architecture plan or the provider evidence index. A design statement without a fixture, trace, command result, or owner decision is not completion evidence.
 

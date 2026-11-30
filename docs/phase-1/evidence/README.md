@@ -6,7 +6,7 @@ Sanitized records of connector versions, commands, observed protocol behavior, a
 
 | Record | Connector | Result |
 |---|---|---|
-| [qwen-code.md](qwen-code.md) | Qwen Code | Blocked before dispatch: no non-interactive auth type configured |
+| [qwen-code.md](qwen-code.md) | Qwen Code | One-shot, streaming, structured output, cancellation, resume, and compaction passed; image input remains unverified |
 | [claude-code.md](claude-code.md) | Claude Code | Blocked before dispatch: not logged in |
 | [codex.md](codex.md) | Codex | One-shot passed; cancellation ended local process before terminal evidence |
 | [ollama.md](ollama.md) | Ollama HTTP | Endpoint reachable; terminal frames observed; text probe did not qualify |

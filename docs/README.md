@@ -7,6 +7,7 @@ This index lists the design and process docs, one line each. Read only the doc y
 | Doc | What it covers |
 |-----|----------------|
 | [product-scope.md](product-scope.md) | Product-wide decisions on the target platform, technical stack, and license. |
+| [architecture.md](architecture.md) | Consolidated 1.0.0 software architecture, public contract, adapter boundaries, lifecycle, security, and evidence strategy. |
 | [roadmap.md](roadmap.md) | Phase order and status. |
 | [phase-1.md](phase-1/phase-1.md) | Phase 1 milestone themes and exit gate exemptions. |
 | [P1-M1 research overview](phase-1/milestone-01-research-overview.md) | Research scope, sequence, and completion checklist. |
