@@ -170,6 +170,27 @@ These checks informed the owner's decisions. They used Codex CLI `0.172.0`.
 - **Hooks:** these tests used a temporary home with no login, a local fake model, and a harmless trusted hook that created a file. Without the flag, the hook ran in all 3 tests. With `--disable hooks`, `hooks/list` was empty and the hook never ran in any of the 3. This covered one user-level `UserPromptSubmit` hook. Managed, project, plugin, and other event hooks weren't tested.
 - **Remote control:** one 10-second run with the owner-selected home sent only startup messages, with no thread or turn. It used the planned launch settings, including `--disable hooks`, with web search off. App Server reported only `disabled`, 41 ms after launch. A temporary home with no login also reported `disabled`. The earlier trace showed an attempt to start a connection, but not whether it connected.
 
+## Filesystem server 2.4.1
+
+The owner chose `@modelcontextprotocol/server-filesystem` `2.4.1`. Its npm package was downloaded and inspected, but not installed or run. The download matched npm's checksum: `sha512-77Az42zbdj97BPS+3d0gGc74BoYxhR/tY1SodV7VjhZRbJt8PTeQtZfPOZncXXOVuUc8rY+BdFgIeaFwo8IzZg==`.
+
+- **Requirements:** it needs Node 24 or later. The reference Mac has `26.8.1`. Its five runtime dependencies use version ranges, so pinning only this package doesn't pin all its code. It has no install-time lifecycle scripts. Its license field says `SEE LICENSE IN LICENSE`, but the package has no `LICENSE` file. It's a separate test tool, not a project dependency.
+- **Tools:** its 10 read-only tools and 6 write tools match the names in the [plan](milestone-06-codex-app-server-architecture.md#public-api-and-profile-scope) and the [earlier check](#filesystem-mcp). According to its code and README, `--read-only` removes all 6 write tools.
+- **Roots:** older MCP clients that support Roots can replace the folders passed at launch. `--confine-roots` prevents them from adding folders outside those. In a fake-server test, Codex `0.172.0` used the older `2025-06-18` protocol and didn't offer Roots support. The flag still protects against a later change.
+- **Arguments:** `--` ends the options, so a folder name can't be read as one. The server skips missing folders with a warning, so the adapter must check them first.
+- **Resources:** the server also offers files through the `file://{+path}` resource template. Its code uses the same allowed folders for resources and file-reading tools.
+- **Codex resource tools:** Codex offered `list_mcp_resources`, `list_mcp_resource_templates`, and `read_mcp_resource` when `enabled_tools` allowed only `echo_probe`. In one offline test, the fake model called `read_mcp_resource`. The fake server returned the content, and Codex didn't ask for approval. Codex reported an `mcpToolCall` for that server with the tool name `read_mcp_resource`. The real server hasn't been tested this way.
+- **Reported resource calls:** more offline checks, with one run each, gave these results. None of them asked for approval:
+
+  | Call | Result |
+  |---|---|
+  | List or read resources using the adapter's server | Codex reported an `mcpToolCall` with that server's name. |
+  | List resources or templates with no server name | Codex reported an `mcpToolCall` with the server name `codex`. |
+  | Read from a disabled or unknown server | Codex reported no tool call, and nothing reached a server. |
+  | Filesystem server not added, with the configured server turned off | Codex didn't offer any resource tools. |
+
+- **Turning resources off:** OpenAI's [source](https://github.com/openai/codex/blob/main/codex-rs/core/src/tools/spec_plan.rs) has no dedicated setting for these tools. It's from the `main` branch, so it may not match `0.172.0`. The source also mentions an internal tool policy, but no way to set it has been found or tested.
+
 ## Limits
 
 - There were only five turns per setup, and model response times varied widely. These results don't predict timings for other models, effort levels, accounts, or networks.

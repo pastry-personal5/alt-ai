@@ -34,11 +34,11 @@ Complete these before implementation starts:
 
 - [ ] P1-M5 is done. This includes the [shutdown and helper cleanup work](milestone-06-codex-app-server-design-notes.md#before-p1-m6) and its shared CLI pipe, tool events, denial rules, and diagnostics. This plan has been checked against the finished code, and the owner has approved any changes in behavior.
 - [x] The owner approved the architecture plan, including its [other approved choices](milestone-06-codex-app-server-architecture.md#other-approved-choices).
-- [x] The owner decided how to handle the warm-up, login, filesystem access, system messages, hooks, remote control, pool limits, the speed check, tool evidence, and live tests. See the [decisions](milestone-06-codex-app-server-architecture.md#decisions).
+- [x] The owner decided how to handle the warm-up, login, filesystem access, MCP resources, system messages, hooks, remote control, pool limits, the speed check, tool evidence, and live tests. See the [decisions](milestone-06-codex-app-server-architecture.md#decisions).
 - [x] [Pre-implementation checks](milestone-06-codex-app-server-findings.md#owner-requested-checks) covered GU's messages, trusted hooks, and remote control.
 - [x] The resolved questions are removed from "Undecided" in `AGENTS.md`, and the decisions are recorded.
 
-The owner has approved a Codex home, model, effort, and 120-turn limit for the live tests. They've also chosen `@modelcontextprotocol/server-filesystem`. Before Task 8, the owner must approve its exact version before it's installed.
+The owner has approved a Codex home, model, effort, and 120-turn limit for the live tests. They've also approved `@modelcontextprotocol/server-filesystem` `2.4.1` for a separate test installation in Task 8.
 
 ## Sequence
 
@@ -65,6 +65,7 @@ Offline evidence:
 - [ ] Every row in the [terminal table](milestone-06-codex-app-server-architecture.md#terminal-mapping) is covered.
 - [ ] Unexpected servers, tools, startup events, sandbox settings, approval settings, models, or folders are rejected before `turn/start`. So are hooks, hook-list errors, a missing remote-control status, and any status other than `disabled`. Server-name conflicts, incomplete checks, and required-server failures are also rejected. An unexpected server or hook that starts during a turn, a change from remote control's `disabled` status, or a disallowed tool that finishes, adds `ToolViolation` and stops the turn. A denied request adds `ToolDenied`, and the turn can still complete.
 - [ ] Relative, missing, unreadable, and file paths in `extra_folders` return `InvalidProfile`. Any readable listed folder is accepted, including the home folder and `/`. Folder order, duplicates, and symlinks don't change the scope.
+- [ ] Filesystem access is off by default. It works only if the profile sets `filesystem` and allows both `read_text_file` and `read_media_file`. Only the [allowed resource calls](milestone-06-codex-app-server-architecture.md#policy-preparation) can run. Any other resource call adds `ToolViolation`.
 - [ ] Invalid filesystem commands, credentials, and rejected environment variables return `InvalidProfile`. Unknown, mismatched, and unproven tools return `ToolUnavailable`. Tool events contain only exact allowed names, with no arguments or output. Changing any process setting prevents process and session reuse.
 - [ ] Two simultaneous turns never share a process. Different profiles, revisions, models, filesystem settings, search settings, or stderr limits never share one either.
 - [ ] A reused process uses the current operation's record and wire limits. Each new turn gets a new thread, and late events from the old thread are ignored.
@@ -77,7 +78,7 @@ Offline evidence:
 Live evidence, using synthetic input in temporary workspaces:
 
 - [ ] Through the public API, a readiness check, a one-shot request, a streamed request, and cancellation pass. Two simultaneous turns also pass, with one cancelled and the other completed.
-- [ ] With filesystem MCP off, no MCP tools are available. With it on, allowed reads work in the workspace and a listed extra folder without an approval request. Writes fail. So do reads outside every allowed folder, including paths that use `..` or a symlink.
+- [ ] With filesystem MCP off, no MCP tools are available. With it on, allowed reads work in the workspace and a listed extra folder without an approval request. Writes fail, and the server doesn't offer any write tools. MCP Roots can't add folders. Resource reads of text and binary files work in the allowed folders, but not outside them. Reads outside every allowed folder fail, including paths that use `..` or a symlink.
 - [ ] Each tool in `PROVEN_TOOLS` passed its live test on its first listed Codex version. Both web search modes set the expected tool availability. Remote control stays `disabled`. In a temporary home, a trusted hook runs without `--disable hooks`, but not with it.
 - [ ] A later turn in a reused process can't recall a marker from an earlier turn. A process that stops after a failed or cancelled turn leaves no Codex or helper processes behind.
 - [ ] At least 10 balanced pairs compare a new process with a reused one, both without filesystem MCP. The median saving to first text, measured from the `run_once` call, is at least 250 ms. If not, the owner reviews the pool before the milestone is done.
@@ -86,7 +87,7 @@ Live evidence, using synthetic input in temporary workspaces:
 
 Documentation and gate:
 
-- [ ] Rustdoc explains the filesystem settings, including the risk of exposing private files and combining file access with web search. It also explains that MCP runs outside Codex's command sandbox, web search, process reuse, and when to change the profile revision.
+- [ ] Rustdoc explains the filesystem settings, including the opt-in, resource reads that don't appear in tool events, and the risk of exposing private files. It covers combining file access with web search. It also explains that MCP runs outside Codex's command sandbox, web search, process reuse, and when to change the profile revision.
 - [ ] The README, [architecture](../architecture.md), [product scope](../product-scope.md), [fixture inventory](evidence/offline-fixtures.md), and phase status describe what works. The plan includes a handoff to P1-M7.
 - [ ] `Cargo.toml` and `Cargo.lock` have no new dependencies.
 - [ ] `cargo build` passes.

@@ -16,11 +16,12 @@ The project owner made these decisions. The [changelog](changelog.md) has the fu
 | Allow Codex's warm-up request before the first poll, but no user input or system messages. | Thread startup and policy checks can finish before the turn is sent. A cancelled operation may still have contacted the model service. |
 | Use Codex's own login. `alt-ai` passes no secrets. | Tools can't receive a secret that was never passed, and a reused process can't keep an old one. |
 | Let a profile turn on read-only filesystem MCP for the workspace and any existing folder it lists by its full path. This includes the home folder and `/`. | This wasn't the recommended option. It's flexible, but can expose login files and other private data to Codex and its model service. |
+| Keep filesystem access off by default. To turn it on, a profile must set `filesystem` and allow both `read_text_file` and `read_media_file`. Codex can then also use MCP resources from the adapter's server. | Codex's `enabled_tools` doesn't block resource reads, so limiting file access by tool name would be misleading. Profiles can't allow folder listing without file reading. No extra switch is needed. |
 | Reject system messages. | The owner asked to check GU first. Its current connectors send one prompt and no system messages. |
 | Always turn off hooks, and check that Codex lists none. | Hooks can run commands outside the tool policy. The flag blocked a trusted hook in testing. |
 | Reject turns unless remote control is `disabled`. | A home where it can't be turned off won't work. The check of the owner-selected home reported only `disabled`. |
 | Trust a proven Codex tool on later releases with the same major version. | This wasn't the recommended option. It avoids retesting after each update, but a later `0.x` release could weaken a limit unnoticed. |
-| Use the same filesystem package for live tests, installed separately at an exact version. | The owner must approve the version before it's installed. Their normal Codex setup won't change. |
+| Use `@modelcontextprotocol/server-filesystem` `2.4.1` for live tests, installed separately. | The owner chose this version. Their normal Codex setup won't change. A lockfile must also pin its dependencies. |
 | Use at most 120 live turns with the owner-selected Codex home and `gpt-6.2-sol`. Use low effort, except in the `xhigh` test. | Timing needs 60 turns, leaving 60 for other tests and retries. Warm-up requests don't count as turns, but may affect usage. |
 | Keep MCP servers off unless the profile allows them. | This limits which tools can run. It didn't improve speed in the tests. |
 | Built-in web search can stay available under the profile's tool policy. | The approved plan uses `cached` or `disabled`. The owner also allowed file access and web search in one profile, despite the privacy risk. |
@@ -80,8 +81,7 @@ Web search doesn't use the command network proxy or its domain allowlist. Treat 
 
 ## Open questions
 
-1. **Filesystem server version:** which exact version of `@modelcontextprotocol/server-filesystem` should the live tests use? Suggest one and get the owner's approval before installing it for Task 8. This doesn't block earlier tasks.
-2. **Build method:** the owner hasn't chosen between separate agents for each task and one session. Choose before implementation starts.
+1. **Build method:** the owner hasn't chosen between separate agents for each task and one session. Choose before implementation starts.
 
 ## Before P1-M6
 

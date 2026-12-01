@@ -25,8 +25,6 @@ See [README.md](README.md) for the overview and [docs/product-scope.md](docs/pro
 
 Add open product and architecture questions here.
 
-- **Codex filesystem server version (P1-M6):** which exact version of the chosen package the live tests use. Get approval before installing it for Task 8. See the [open questions](docs/phase-1/milestone-06-codex-app-server-design-notes.md#open-questions).
-
 ## Environment
 
 - A stable Rust toolchain with Cargo.

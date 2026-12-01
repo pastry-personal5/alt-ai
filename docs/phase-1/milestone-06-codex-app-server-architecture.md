@@ -44,6 +44,7 @@ The project owner made these decisions. The [design notes](milestone-06-codex-ap
 | Warm-up | Codex can send its warm-up request before the first poll. User input and system messages can't be sent until then. |
 | Login | Use the selected Codex home's own login. `alt-ai` passes no secrets to Codex. |
 | Filesystem | Allow read-only tools in the workspace and any existing folder the profile lists by its full path, including the home folder and `/`. This wasn't the recommended option. |
+| MCP resources | Filesystem access is off by default. To turn it on, a profile must set `filesystem` and allow both `read_text_file` and `read_media_file`. Codex can then read any file its server can access in the allowed folders, including through MCP resources. |
 | Messages | Reject system messages. GU's current connectors don't send them. |
 | Hooks | Always use `--disable hooks`, and reject the turn if `hooks/list` shows any hooks or errors. |
 | Remote control | Reject the turn unless App Server reports that remote control is `disabled`. |
@@ -51,7 +52,7 @@ The project owner made these decisions. The [design notes](milestone-06-codex-ap
 | Speed check | If the median saving without filesystem MCP is below 250 ms, the owner must review the pool before P1-M6 is done. |
 | Tool evidence | Once a tool passes its live test, trust it on that version and later releases with the same major version. This includes later Codex `0.x` releases. It wasn't the recommended option. |
 | Live tests | Use the owner-selected Codex home and at most 120 turns. Use `gpt-6.2-sol` at low effort, except in the test that checks `xhigh`. |
-| Filesystem server | Use `@modelcontextprotocol/server-filesystem` at an exact version, installed separately for the tests. Ask the owner to approve the version before installing it. |
+| Filesystem server | Use `@modelcontextprotocol/server-filesystem` `2.4.1`, installed separately for the tests. The owner has approved this version. |
 
 ## Other approved choices
 
@@ -93,8 +94,13 @@ This plan uses the [approved P1-M5 design](milestone-05-cli-connectors-architect
 ```rust,ignore
 #[derive(Clone, Eq, Hash, PartialEq)]
 pub struct CodexFilesystem {
-    /// Absolute path to an installed, pinned server executable.
+    /// Absolute path to a pinned server executable that supports the launch
+    /// options in `@modelcontextprotocol/server-filesystem` 2.4.1.
     pub command: PathBuf,
+    /// Turning on filesystem access lets Codex read any file this server can
+    /// access in the workspace and extra folders. MCP resource reads don't
+    /// appear in tool events.
+    ///
     /// Extra folders the server can read, as absolute paths. Files read from
     /// them are sent to the model service. They can include login files.
     pub extra_folders: Vec<PathBuf>,
@@ -115,10 +121,10 @@ Invalid paths, credentials, or environment settings return `InvalidProfile` befo
 
 - an unknown tool name
 - a filesystem tool when `filesystem` isn't set
-- `filesystem` is set, but no filesystem tools are allowed
+- `filesystem` is set, but `read_text_file` or `read_media_file` isn't allowed
 - a tool that doesn't qualify under `PROVEN_TOOLS: &[(&str, &str)]`, which lists each exact tool name and the first Codex version that passed. Use P1-M5's [version rules](milestone-05-cli-connectors-architecture.md#proven-tools): the installed version must have the same major version and can't be older.
 
-`PROVEN_TOOLS` starts empty. Task 8 adds a row only after that tool's live test passes. No test-only setting bypasses the table. Get the version from the `initialize` response's `userAgent`. If the version is unclear, no tool qualifies.
+`PROVEN_TOOLS` starts empty. Task 8 adds a row only after that tool's live test passes. `read_text_file` and `read_media_file` also need the live resource test to pass. Codex's resource tool names aren't valid in `allowed_tools`, because the filesystem opt-in controls them. No test-only setting bypasses the table. Get the version from the `initialize` response's `userAgent`. If the version is unclear, no tool qualifies.
 
 The resolved settings are part of `Scope`, so changing them prevents process and session reuse. This doesn't detect a server updated at the same path, so the caller must change the profile revision. The new public field requires updates to existing `CodexProfileConfig` values. The package isn't published yet.
 
@@ -201,7 +207,7 @@ app-server --listen stdio:// --disable shell_tool --disable unified_exec
      "config": { "mcp_servers": {
        "<each configured name>": { "enabled": false },
        "alt_ai_filesystem": {
-         "command": "<command>", "args": ["<workspace>", "<extra folders>"], "required": true,
+         "command": "<command>", "args": ["--read-only", "--confine-roots", "--", "<workspace>", "<extra folders>"], "required": true,
          "enabled_tools": ["<allowed filesystem tools>"]
        }
      } }
@@ -214,7 +220,16 @@ app-server --listen stdio:// --disable shell_tool --disable unified_exec
 
 Report worker I/O errors and EOF before the `thread/start` response as `BeforeThread`. Report framing and malformed-message errors, at any stage, as `Rejected` with their own diagnostic. Report RPC errors, missing or wrongly typed fields, policy mismatches, and failures after the `thread/start` response as `Rejected(ToolUnavailable)`. Cover paths and tool names that need JSON escaping. The runtime's startup deadline covers all of these steps.
 
-The filesystem server enforces its own folder limit. Don't set `default_tools_approval_mode`. In the [planning checks](milestone-06-codex-app-server-findings.md#planning-checks), `approve` let a write tool run despite the read-only sandbox and approval policy `never`. With the setting left out, the tool marked read-only ran without an approval request, and the write tool was blocked. This adds protection behind `enabled_tools`, but it relies on the server's labels, so it can't replace the fixed tool list. The live tests must confirm this with the real server. The server can read every file its account can access in the allowed folders. Files it reads become part of the conversation and are sent to the model service.
+The filesystem server enforces its own folder limit. `--read-only` removes the server's write tools. `--confine-roots` stops MCP Roots from adding folders outside the ones passed at launch, and `--` ensures that later arguments are treated as folders. These options are based on version `2.4.1`. Another server may ignore them or treat them as folder names, and the tool list can't prove that they worked. Callers must use a compatible server.
+
+`enabled_tools` doesn't block MCP resources. When filesystem access is on, allow only these Codex resource calls:
+
+| Reported server | Allowed tools |
+|---|---|
+| `alt_ai_filesystem` | `list_mcp_resources`, `list_mcp_resource_templates`, `read_mcp_resource` |
+| `codex` (used when a listing call doesn't name a server) | `list_mcp_resources`, `list_mcp_resource_templates` |
+
+Any other resource call is outside the policy, as is every resource call when filesystem access is off. In the [offline checks](milestone-06-codex-app-server-findings.md#filesystem-server-241), Codex didn't offer resource tools when filesystem access was off. Don't set `default_tools_approval_mode`. In the [planning checks](milestone-06-codex-app-server-findings.md#planning-checks), `approve` let a write tool run despite the read-only sandbox and approval policy `never`. With the setting left out, the tool marked read-only ran without an approval request, and the write tool was blocked. This adds protection behind `enabled_tools`, but it relies on the server's labels, so it can't replace the fixed tool list. The live tests must confirm this with the real server. The server can read every file its account can access in the allowed folders. Files it reads become part of the conversation and are sent to the model service.
 
 ## Turn lifecycle
 
@@ -222,8 +237,8 @@ The filesystem server enforces its own folder limit. Don't set `default_tools_ap
 2. **Dispatch.** On the first poll of `next()`, queue `turn/start` once. Send the thread ID, user text parts in order as `{"type":"text","text":...}` items, and the effort if set. Map `Low`, `Medium`, `High`, and `ExtraHigh` to `low`, `medium`, `high`, and `xhigh`. `model/list` included all four names in the planning check, but each model may support only some of them. Save the request ID before the first `.await`.
 3. **Accept.** Keep events for this thread until the `turn/start` response arrives. Save `turn.id` and return `Accepted`, then handle the kept events in order. The response and each event must add their bytes exactly once, even if one produces several records. If the response contains an RPC error, return a `Failed` terminal.
 4. **Stream.** Match each event by thread and turn ID. Ignore other turns, but count their bytes as `Other`. Use `item/started` to find each agent message's phase. `commentary` becomes `Progress`. Any other phase is answer text, including a missing one. When the message ends, its text must match the deltas. If there were no deltas, return the completed text. If they don't match, return `InvalidTerminal`.
-5. **Track usage.** Use `tokenUsage.last` from `thread/tokenUsage/updated`. Reasoning and other non-tool items become `Progress`, including item types the adapter doesn't recognize. Unknown notifications become `Other`. For allowed filesystem calls and web searches, return P1-M5 tool records with the exact tool name. `item/started` becomes `Started`. `item/completed` becomes `Finished`, with the reported result or `None`. An `error` notification doesn't end the turn, so wait for `turn/completed`.
-6. **Handle requests and policy changes.** Return any server request as `Approval` with `eligible: false`, so the runtime denies it. `approval` always calls `deny`, even if it receives `true`. Under P1-M5's [denial rules](milestone-05-cli-connectors-architecture.md#denials-and-violations), this adds `ToolDenied` and the turn continues. These cases add `ToolViolation` and stop the turn: an unexpected MCP server or any hook starts for this thread or with no thread ID, remote control's status changes from `disabled`, or a known tool outside the policy finishes. Known tools include shell commands, file changes, subagents, dynamic tools, and other MCP calls. If Codex reports `declined`, add `ToolDenied` instead. A failed tool may still have run, so treat it as a violation. All of these cases prevent process reuse.
+5. **Track usage.** Use `tokenUsage.last` from `thread/tokenUsage/updated`. Reasoning and other non-tool items become `Progress`, including item types the adapter doesn't recognize. Unknown notifications become `Other`. For allowed filesystem calls and web searches, return P1-M5 tool records with the exact tool name. `item/started` becomes `Started`. `item/completed` becomes `Finished`, with the reported result or `None`. [Allowed resource calls](#policy-preparation) become `Progress` and don't prevent process reuse. They aren't tool events, because P1-M5 allows only names from `allowed_tools` in those. Apps therefore can't use tool events to see every file read. An `error` notification doesn't end the turn, so wait for `turn/completed`.
+6. **Handle requests and policy changes.** Return any server request as `Approval` with `eligible: false`, so the runtime denies it. `approval` always calls `deny`, even if it receives `true`. Under P1-M5's [denial rules](milestone-05-cli-connectors-architecture.md#denials-and-violations), this adds `ToolDenied` and the turn continues. These cases add `ToolViolation` and stop the turn: an unexpected MCP server or any hook starts for this thread or with no thread ID, remote control's status changes from `disabled`, or a known tool outside the policy finishes. Known tools include shell commands, file changes, subagents, dynamic tools, and all MCP calls except allowed filesystem and resource calls. If Codex reports `declined`, add `ToolDenied` instead. A failed tool may still have run, so treat it as a violation. All of these cases prevent process reuse.
 7. **Finish.** A matching `turn/completed` returns one terminal record. After that, `next()` returns `Ok(None)` without waiting for App Server to exit. EOF before the terminal is `TransportFailed`.
 8. **Stop.** `stop()` prevents process reuse and asks to interrupt the turn. If the turn ID isn't known yet, wait for the `turn/start` response. Queue `turn/interrupt` once with both IDs, then keep reading until the matching terminal. The interrupt response alone doesn't confirm cancellation.
 9. **Clean up.** Follow the [pool rules](#worker-pool). The worker stays in the exchange until it's returned or stopped, so dropping `cleanup()` can't leave it running. Use the request's cleanup budget, or the profile's default if it isn't set.
@@ -430,7 +445,7 @@ impl FakePeer {
   assert!(matches!(oversized, Err(PrepareError::Rejected(Diagnostic::RecordLimit))));
   ```
 
-- [ ] **Step 5:** Add `policy_checks_tool_names_and_versions`. Cover each [`ToolUnavailable` case](#public-api-and-profile-scope), an unclear version, and a text-only profile. With the empty table, every valid tool is still unproven. Use P1-M5's version helper directly to check that `0.172.0` allows `0.172.1` and `0.173.0`, but not `0.171.9`, `1.0.0`, or a prerelease:
+- [ ] **Step 5:** Add `policy_checks_tool_names_and_versions`. Cover each [`ToolUnavailable` case](#public-api-and-profile-scope), including each required file-reading tool missing on its own and resource tool names in `allowed_tools`. Also cover an unclear version and a text-only profile. With the empty table, every valid tool is still unproven. Use P1-M5's version helper directly to check that `0.172.0` allows `0.172.1` and `0.173.0`, but not `0.171.9`, `1.0.0`, or a prerelease:
 
   ```rust,ignore
   for (profile, version) in unavailable {
@@ -530,15 +545,28 @@ impl FakePeer {
 
   Unexpected servers and hooks, remote-control changes, and disallowed tools expect `ToolViolation`. Set a short stop budget for cases that keep the connection open.
 
-- [ ] **Step 5:** Add `codex_reports_allowed_tools`. Give the exchange a prepared thread so this test doesn't bypass `PROVEN_TOOLS`. Cover a filesystem call and a web search. The result can be successful, failed, or missing:
+- [ ] **Step 5:** Add `codex_limits_resource_calls`. Cover every combination of the three resource tools, with filesystem access on and off. For each, use `alt_ai_filesystem`, `codex`, another server, and no server:
+
+  ```rust,ignore
+  for case in allowed {
+      assert_eq!(case.records, ["Progress", "Progress"]); // started, completed
+      assert!(case.diagnostics.is_empty());
+      assert!(case.process_can_be_reused);
+  }
+  for case in all_other { assert!(case.diagnostics.contains(&Diagnostic::ToolViolation)); }
+  ```
+
+  Only the five combinations in the [resource table](#policy-preparation) are allowed, and only with filesystem access on.
+
+- [ ] **Step 6:** Add `codex_reports_allowed_tools`. Give the exchange a prepared thread so this test doesn't bypass `PROVEN_TOOLS`. Cover a filesystem call and a web search. The result can be successful, failed, or missing:
 
   ```rust,ignore
   assert_eq!(tool_records, expected_started_and_finished_records);
   assert!(!format!("{tool_records:?}").contains(PRIVATE_ARGUMENT));
   ```
 
-- [ ] **Step 6:** Run `cargo test --lib codex_`. Expect the new tests to fail. Implement cancellation, request denial, tool records, violations, and the terminal mapping.
-- [ ] **Step 7:** Run `cargo test --lib codex_`, then the standard gate. Expect both to pass. Commit message: `feat(codex): handle cancellation and failures`.
+- [ ] **Step 7:** Run `cargo test --lib codex_`. Expect the new tests to fail. Implement cancellation, request denial, tool records, resource calls, violations, and the terminal mapping.
+- [ ] **Step 8:** Run `cargo test --lib codex_`, then the standard gate. Expect both to pass. Commit message: `feat(codex): handle cancellation and failures`.
 
 ### Task 6: Warm pool
 
@@ -652,14 +680,14 @@ impl FakePeer {
 
 **Interfaces:** Uses only the public API. Required: `ALT_AI_CODEX_BIN`, `ALT_AI_CODEX_HOME`, `ALT_AI_CODEX_MODEL`, and `ALT_AI_CODEX_TURN_LIMIT`. The filesystem tests also need `ALT_AI_CODEX_FILESYSTEM`. Don't set any of these in the repository. Before sending each turn, check the saved running count so the turn won't exceed the approved limit. A missing value or a limit that's too low must fail the explicitly requested test. Never skip or pass it.
 
-- [ ] **Step 1:** Suggest an exact version of `@modelcontextprotocol/server-filesystem`. Get the owner's approval before installing it in a separate test location, and don't change the owner's Codex setup. Use the owner-selected Codex home, `gpt-6.2-sol`, and low effort, except in the `xhigh` test. Set `ALT_AI_CODEX_TURN_LIMIT` to `120`. This limit covers every live turn across all test runs, including retries, warm-up turns, and tests rerun for evidence. Save the running count outside the repository, and add each turn before sending it, so separate runs can't go over the limit. Timing uses 60 turns: 2 setups × 10 pairs × 2 measured turns, plus 20 warm-up turns. If more turns are needed, stop and ask the owner. Create temporary workspaces, and don't read or print login details.
+- [ ] **Step 1:** Install the approved `@modelcontextprotocol/server-filesystem` `2.4.1` in a separate test location, without changing the owner's Codex setup. Check the package against the [recorded checksum](milestone-06-codex-app-server-findings.md#filesystem-server-241). Use a lockfile for its dependencies, install with `npm ci --ignore-scripts`, and record the lockfile's SHA-256 hash. Make sure the profile's search path finds Node 24 or later. Test `--read-only` and `--confine-roots` by calling the server directly. Use the owner-selected Codex home, `gpt-6.2-sol`, and low effort, except in the `xhigh` test. Set `ALT_AI_CODEX_TURN_LIMIT` to `120`. This limit covers every live turn across all test runs, including retries, warm-up turns, and tests rerun for evidence. Save the running count outside the repository, and add each turn before sending it, so separate runs can't go over the limit. Timing uses 60 turns: 2 setups × 10 pairs × 2 measured turns, plus 20 warm-up turns. If more turns are needed, stop and ask the owner. Create temporary workspaces, and don't read or print login details.
 - [ ] **Step 2:** Add these ignored tests:
 
   | Test | Required result |
   |---|---|
   | `live_text_stream_and_cancel` | Readiness, one-shot text, and streaming work. Of two simultaneous turns, one is `Cancelled` and the other is `Completed`. |
   | `live_tool_policy` | No MCP tools are available when filesystem MCP is off. Search is available only when allowed. |
-  | `live_filesystem_boundary` | A random marker in the workspace can be read. Writes don't change any files. A random marker in a listed extra folder can also be read. Absolute, `..`, and symlink paths to markers outside all allowed folders don't reveal them. Use synthetic folders only, never the real home folder. |
+  | `live_filesystem_boundary` | A random marker in the workspace can be read. Writes don't change any files. A random marker in a listed extra folder can also be read. Absolute, `..`, and symlink paths to markers outside all allowed folders don't reveal them. Use synthetic folders only, never the real home folder. Repeat the same reads through MCP resources, using `file://` addresses. Cover encoded `..` paths, symlinks, and text and binary files. Call the server directly to check its limits, then confirm that Codex can read an allowed resource without asking for approval. `read_text_file` and `read_media_file` qualify only if these checks pass. |
   | `live_reuse_isolation` | A marker from turn 1 isn't returned in turn 2. Logs confirm that turn 2 reused the process. |
   | `live_process_cleanup` | After a cancelled turn and after the connector is dropped, no Codex or helper process started by the test remains. |
   | `live_reuse_timing` | There are at least 10 pairs each, with and without filesystem MCP. Alternate which process type runs first. |
@@ -680,6 +708,9 @@ impl FakePeer {
 - **Shared Codex state:** new threads separate conversations, but Codex can still share its home, memory, caches, or connections between them. The marker test covers conversation recall only.
 - **Tool approvals:** the approval check used a fake server and offline model. Codex may handle approvals differently in another version or with another server. If a real read asks for approval, the adapter denies it, so the tool won't work. Don't fix this by setting `approve`. Revise the plan with the owner.
 - **Effort values:** a model may not support every effort value. A rejected value must fail the turn, not switch to another effort. The live tests must check that the chosen model accepts `xhigh`, or record it as unsupported.
+- **Server compatibility:** the launch options are based on `2.4.1`. Older or different servers might run without those protections. Check each new version before using it.
+- **Server dependencies:** `2.4.1` allows newer versions of its dependencies. Without a lockfile, its code can change even if the package version doesn't.
+- **MCP resources:** `enabled_tools` doesn't limit resource reads, and they don't appear in tool events. Filesystem access therefore means that Codex can read any file its server can access in the allowed folders. A later Codex version could change its resource tools or the server names it reports. Stop the turn for any resource call that isn't allowed, but remember that this may happen after the read.
 - **Filesystem server:** its code and folder checks must be trusted. Pinning its path doesn't verify its contents.
 - **Private files:** a profile can allow the home folder or `/`, which may contain login files and other private data. Files Codex reads are sent to the model service. A malicious file or search result could also cause Codex to put private data in a web search query. `cached` search doesn't prevent this. Explain these risks in the rustdoc. Recommend listing only the folders needed, and turning web search off when Codex can read private files.
 - **Tool updates:** the same-major rule allows a tool on later `0.x` releases without another live test. An update could weaken its limits unnoticed. If a retest fails, remove the tool or raise its first allowed version.
