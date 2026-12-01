@@ -1,7 +1,7 @@
-use crate::{Error, Provider, Transport};
+use crate::{Diagnostic, Error, Provider, StageStatus, Transport};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    ffi::OsString,
+    ffi::{OsStr, OsString},
     net::IpAddr,
     path::{Path, PathBuf},
     time::Duration,
@@ -37,6 +37,12 @@ pub struct CliPolicy {
     pub allowed_tools: BTreeSet<String>,
     /// Whether a native handle may outlive its local session.
     pub allow_persistence: bool,
+    /// Lets Qwen Code run commands with the user's full account access.
+    ///
+    /// They can use the network and read any file the account can read,
+    /// including logins. Other tool limits can't contain them. Only valid for
+    /// Qwen profiles.
+    pub allow_unconfined_commands: bool,
 }
 
 /// Settings for launching Codex App Server.
@@ -235,8 +241,18 @@ impl ResolvedProfile {
         }
         let mut default_codex_home = None;
         match &mut profile.config {
-            ProfileConfig::Qwen(cli) | ProfileConfig::Claude(cli) => resolve_cli(cli)?,
+            ProfileConfig::Qwen(cli) => {
+                resolve_cli(cli)?;
+                restrict_cli(cli, Provider::Qwen)?;
+            }
+            ProfileConfig::Claude(cli) => {
+                resolve_cli(cli)?;
+                restrict_cli(cli, Provider::Claude)?;
+            }
             ProfileConfig::Codex(codex) => {
+                if codex.cli.policy.allow_unconfined_commands {
+                    return Err(Error::InvalidProfile);
+                }
                 resolve_cli(&mut codex.cli)?;
                 codex
                     .cli
@@ -274,6 +290,15 @@ impl ResolvedProfile {
         }
     }
 
+    /// Login and configuration paths for Claude or Qwen. Empty for other providers.
+    pub(crate) fn protected_paths(&self) -> Vec<PathBuf> {
+        match &self.profile.config {
+            ProfileConfig::Qwen(cli) => login_paths(cli, Provider::Qwen),
+            ProfileConfig::Claude(cli) => login_paths(cli, Provider::Claude),
+            ProfileConfig::Codex(_) | ProfileConfig::Ollama(_) => Vec::new(),
+        }
+    }
+
     pub(crate) fn endpoint_scope(&self) -> Option<String> {
         let ProfileConfig::Ollama(config) = &self.profile.config else {
             return None;
@@ -282,6 +307,148 @@ impl ResolvedProfile {
             .ok()
             .map(|url| url.origin().ascii_serialization())
     }
+}
+
+/// A strict `major.minor.patch` CLI version.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(crate) struct Version(pub(crate) u64, pub(crate) u64, pub(crate) u64);
+
+impl Version {
+    pub(crate) fn parse(value: &str) -> Option<Self> {
+        let mut groups = value.split('.').map(|group| {
+            // `u64::from_str` also accepts a leading plus sign.
+            let digits = group.bytes().all(|byte| byte.is_ascii_digit());
+            digits.then(|| group.parse().ok()).flatten()
+        });
+        let version = Self(groups.next()??, groups.next()??, groups.next()??);
+        groups.next().is_none().then_some(version)
+    }
+}
+
+/// Exact tool names, each with the first version that passed its proof.
+pub(crate) type ProvenTools = [(&'static str, Version)];
+
+/// Fails unless every allowed name is proven for this version.
+pub(crate) fn check_tools(
+    policy: &CliPolicy,
+    version: Option<Version>,
+    proven: &ProvenTools,
+) -> Result<(), Diagnostic> {
+    match tool_stage(policy, version, proven) {
+        StageStatus::Passed | StageStatus::Inapplicable => Ok(()),
+        StageStatus::Failed | StageStatus::Unknown => Err(Diagnostic::ToolUnavailable),
+    }
+}
+
+/// Reports whether the table covers the allowed tools, without opening a session.
+pub(crate) fn tool_stage(
+    policy: &CliPolicy,
+    version: Option<Version>,
+    proven: &ProvenTools,
+) -> StageStatus {
+    if policy.allowed_tools.is_empty() {
+        return StageStatus::Inapplicable;
+    }
+    let qualifies = |name: &String| {
+        proven.iter().any(|(tool, first)| {
+            tool == name && version.is_none_or(|version| version.0 == first.0 && version >= *first)
+        })
+    };
+    if !policy.allowed_tools.iter().all(qualifies) {
+        StageStatus::Failed
+    } else if version.is_none() {
+        StageStatus::Unknown
+    } else {
+        StageStatus::Passed
+    }
+}
+
+/// Returns a provider's config directory variable and its default name.
+fn config_directory(provider: Provider) -> (&'static str, &'static str) {
+    match provider {
+        Provider::Claude => ("CLAUDE_CONFIG_DIR", ".claude"),
+        _ => ("QWEN_HOME", ".qwen"),
+    }
+}
+
+/// Whether a variable could supply a secret, change the CLI's policy, or load code.
+///
+/// Qwen settings can use any variable name for a key, so this can't catch every key.
+fn reserved_variable(name: &str) -> bool {
+    const PREFIXES: [&str; 6] = [
+        "ANTHROPIC_",
+        "CLAUDE",
+        "DYLD_",
+        "QWEN",
+        "SANDBOX",
+        "SEATBELT_",
+    ];
+    const SUFFIXES: [&str; 4] = ["_API_KEY", "_SANDBOX", "_SECRET", "_TOKEN"];
+    const NAMES: [&str; 9] = [
+        "BASH_ENV",
+        "DISABLE_AUTOUPDATER",
+        "ENABLE_TOOL_SEARCH",
+        "ENV",
+        "HOME",
+        "NODE_OPTIONS",
+        "PATH",
+        "SHELL",
+        "ZDOTDIR",
+    ];
+    PREFIXES.iter().any(|prefix| name.starts_with(prefix))
+        || SUFFIXES.iter().any(|suffix| name.ends_with(suffix))
+        || NAMES.contains(&name)
+}
+
+/// Applies the rules for Claude and Qwen profiles to resolved CLI settings.
+fn restrict_cli(cli: &mut CliConfig, provider: Provider) -> Result<(), Error> {
+    let (variable, default) = config_directory(provider);
+    let reserved = |name: &OsString| name != variable && reserved_variable(&name.to_string_lossy());
+    if cli.credential.is_some() || cli.environment.keys().any(reserved) {
+        return Err(Error::InvalidProfile);
+    }
+    let commands = cli.policy.allowed_tools.contains("run_shell_command");
+    let unconfined = cli.policy.allow_unconfined_commands;
+    if match provider {
+        Provider::Qwen => commands && !unconfined,
+        _ => unconfined,
+    } {
+        return Err(Error::InvalidProfile);
+    }
+    if let Some(value) = cli.environment.get_mut(OsStr::new(variable)) {
+        let path = directory(Path::new(value))?;
+        // Claude's default login works only when this variable is unset.
+        if provider == Provider::Claude
+            && cli.login_home.join(default).canonicalize().ok().as_ref() == Some(&path)
+        {
+            cli.environment.remove(OsStr::new(variable));
+        } else {
+            *value = path.into_os_string();
+        }
+    }
+    let overlaps =
+        |path: &PathBuf| cli.workspace.starts_with(path) || path.starts_with(&cli.workspace);
+    if !cli.policy.allowed_tools.is_empty() && login_paths(cli, provider).iter().any(overlaps) {
+        return Err(Error::InvalidProfile);
+    }
+    Ok(())
+}
+
+/// Returns each login and configuration path, along with its target if it's a symlink.
+fn login_paths(cli: &CliConfig, provider: Provider) -> Vec<PathBuf> {
+    let (variable, default) = config_directory(provider);
+    let mut paths = vec![match cli.environment.get(OsStr::new(variable)) {
+        Some(path) => PathBuf::from(path),
+        None => cli.login_home.join(default),
+    }];
+    if provider == Provider::Claude {
+        paths.push(cli.login_home.join(".claude.json"));
+    }
+    let targets: Vec<_> = paths.iter().flat_map(|path| path.canonicalize()).collect();
+    paths.extend(targets);
+    paths.sort();
+    paths.dedup();
+    paths
 }
 
 fn resolve_endpoint(config: &mut OllamaProfileConfig) -> Result<(), Error> {
@@ -357,6 +524,346 @@ fn resolve_cli(cli: &mut CliConfig) -> Result<(), Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::transport::tests::FixtureDirs;
+    use std::os::unix::fs::symlink;
+
+    /// Resolves a profile with `first` as its login home and `second` as its workspace.
+    fn resolve_cli_profile(
+        dirs: &FixtureDirs,
+        provider: Provider,
+        change: impl FnOnce(&mut CliConfig),
+    ) -> Result<ResolvedProfile, Error> {
+        let mut cli = CliConfig {
+            executable: "/bin/sh".into(),
+            search_path: vec!["/bin".into()],
+            workspace: dirs.second.clone(),
+            login_home: dirs.first.clone(),
+            environment: BTreeMap::new(),
+            credential: None,
+            policy: CliPolicy::default(),
+        };
+        change(&mut cli);
+        ResolvedProfile::resolve(&Profile {
+            id: "profile".into(),
+            revision: 1,
+            model: "model".into(),
+            config: match provider {
+                Provider::Claude => ProfileConfig::Claude(cli),
+                Provider::Qwen => ProfileConfig::Qwen(cli),
+                _ => ProfileConfig::Codex(CodexProfileConfig { cli, home: None }),
+            },
+            limits: Limits::default(),
+        })
+    }
+
+    fn with_env(name: &str, value: impl AsRef<OsStr>) -> impl FnOnce(&mut CliConfig) {
+        let entry = (OsString::from(name), value.as_ref().to_owned());
+        move |cli| cli.environment.extend([entry])
+    }
+
+    fn environment(profile: &ResolvedProfile) -> &BTreeMap<OsString, OsString> {
+        match &profile.profile.config {
+            ProfileConfig::Claude(cli) | ProfileConfig::Qwen(cli) => &cli.environment,
+            _ => unreachable!(),
+        }
+    }
+
+    fn tools(names: &[&str]) -> CliPolicy {
+        CliPolicy {
+            allowed_tools: names.iter().map(|name| name.to_string()).collect(),
+            ..CliPolicy::default()
+        }
+    }
+
+    #[test]
+    fn rejects_cli_secrets_and_reserved_environment() {
+        let dirs = FixtureDirs::new();
+        let credential = |cli: &mut CliConfig| {
+            cli.credential = Some(CredentialRef("token".into()));
+        };
+        let reserved = [
+            // Credentials
+            "ANTHROPIC_API_KEY",
+            "ANTHROPIC_AUTH_TOKEN",
+            "ANTHROPIC_CUSTOM_HEADERS",
+            "AWS_SESSION_TOKEN",
+            "CLAUDE_CODE_OAUTH_TOKEN",
+            "DASHSCOPE_API_KEY",
+            "MCP_CLIENT_SECRET",
+            "OPENAI_API_KEY",
+            "QWENCLOUD_API_KEY",
+            "QWENCLOUD_TOKEN_PLAN_API_KEY",
+            // Sandbox and policy
+            "BUILD_SANDBOX",
+            "CLAUDE_CODE_PLUGIN_DIRS",
+            "CLAUDE_CODE_SAFE_MODE",
+            "CLAUDE_CODE_SHELL",
+            "ENABLE_TOOL_SEARCH",
+            "IS_SANDBOX",
+            "QWEN_CODE_TRUSTED_FOLDERS_PATH",
+            "QWEN_MANAGED_MCP_CONFIG",
+            "QWEN_SANDBOX",
+            "QWEN_SYSTEM_MD",
+            "SANDBOX",
+            "SANDBOX_FLAGS",
+            "SEATBELT_PROFILE",
+            // Code loading
+            "BASH_ENV",
+            "DYLD_INSERT_LIBRARIES",
+            "ENV",
+            "NODE_OPTIONS",
+            "SHELL",
+            "ZDOTDIR",
+            // Set by the adapter
+            "DISABLE_AUTOUPDATER",
+            "HOME",
+            "PATH",
+            "QWEN_TELEMETRY_ENABLED",
+        ];
+        for provider in [Provider::Claude, Provider::Qwen] {
+            assert!(matches!(
+                resolve_cli_profile(&dirs, provider, credential),
+                Err(Error::InvalidProfile)
+            ));
+            for name in reserved {
+                assert!(
+                    matches!(
+                        resolve_cli_profile(&dirs, provider, with_env(name, "value")),
+                        Err(Error::InvalidProfile)
+                    ),
+                    "{provider:?} {name}"
+                );
+            }
+            for name in ["LANG", "USER"] {
+                assert!(
+                    resolve_cli_profile(&dirs, provider, with_env(name, "value")).is_ok(),
+                    "{provider:?} {name}"
+                );
+            }
+        }
+        // Each config directory variable belongs to one provider.
+        for (provider, name) in [
+            (Provider::Claude, "QWEN_HOME"),
+            (Provider::Qwen, "CLAUDE_CONFIG_DIR"),
+        ] {
+            assert!(resolve_cli_profile(&dirs, provider, with_env(name, &dirs.second)).is_err());
+        }
+        assert!(resolve_cli_profile(&dirs, Provider::Codex, credential).is_ok());
+        for name in reserved.into_iter().chain(["LANG", "USER"]) {
+            assert!(
+                resolve_cli_profile(&dirs, Provider::Codex, with_env(name, "value")).is_ok(),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn scopes_unconfined_commands_to_qwen() {
+        let dirs = FixtureDirs::new();
+        let resolve = |provider, names: &[&str], allow| {
+            resolve_cli_profile(&dirs, provider, |cli| {
+                cli.policy = tools(names);
+                cli.policy.allow_unconfined_commands = allow;
+            })
+        };
+        for provider in [Provider::Claude, Provider::Codex] {
+            assert!(matches!(
+                resolve(provider, &[], true),
+                Err(Error::InvalidProfile)
+            ));
+        }
+        let command = ["run_shell_command"];
+        assert!(matches!(
+            resolve(Provider::Qwen, &command, false),
+            Err(Error::InvalidProfile)
+        ));
+        assert!(resolve(Provider::Qwen, &command, true).is_ok());
+        let off = resolve(Provider::Qwen, &[], false).unwrap();
+        let on = resolve(Provider::Qwen, &[], true).unwrap();
+        assert!(off.scope != on.scope);
+    }
+
+    #[test]
+    fn normalizes_cli_config_directories() {
+        let dirs = FixtureDirs::new();
+        let claude = dirs.first.join(".claude");
+        let qwen = dirs.first.join(".qwen");
+        let other = dirs.root.join("other");
+        for dir in [&claude, &qwen, &other] {
+            std::fs::create_dir(dir).unwrap();
+        }
+        let claude_link = dirs.root.join("claude-link");
+        let other_link = dirs.root.join("other-link");
+        symlink(&claude, &claude_link).unwrap();
+        symlink(&other, &other_link).unwrap();
+        let resolved = other.canonicalize().unwrap();
+
+        for (dir, expected) in [
+            (&claude, None),
+            (&claude_link, None),
+            (&other, Some(&resolved)),
+            (&other_link, Some(&resolved)),
+        ] {
+            let change = with_env("CLAUDE_CONFIG_DIR", dir);
+            let profile = resolve_cli_profile(&dirs, Provider::Claude, change).unwrap();
+            assert_eq!(
+                environment(&profile).get(OsStr::new("CLAUDE_CONFIG_DIR")),
+                expected.map(|path| path.clone().into_os_string()).as_ref()
+            );
+        }
+        let change = with_env("QWEN_HOME", &other_link);
+        let profile = resolve_cli_profile(&dirs, Provider::Qwen, change).unwrap();
+        assert_eq!(
+            environment(&profile).get(OsStr::new("QWEN_HOME")),
+            Some(&resolved.into_os_string())
+        );
+        for (provider, name) in [
+            (Provider::Claude, "CLAUDE_CONFIG_DIR"),
+            (Provider::Qwen, "QWEN_HOME"),
+        ] {
+            for invalid in [PathBuf::from("relative"), dirs.root.join("missing")] {
+                assert!(matches!(
+                    resolve_cli_profile(&dirs, provider, with_env(name, invalid)),
+                    Err(Error::InvalidProfile)
+                ));
+            }
+        }
+    }
+
+    #[test]
+    fn rejects_tool_workspaces_that_overlap_logins() {
+        let dirs = FixtureDirs::new();
+        let custom = dirs.root.join("custom");
+        std::fs::create_dir_all(custom.join("inside")).unwrap();
+        std::fs::write(dirs.first.join(".claude.json"), "{}").unwrap();
+        let check = |provider, workspace: &Path, config: Option<(&str, &Path)>, overlaps| {
+            for names in [&[][..], &["tool"][..]] {
+                let result = resolve_cli_profile(&dirs, provider, |cli| {
+                    cli.workspace = workspace.to_owned();
+                    cli.policy = tools(names);
+                    if let Some((name, path)) = config {
+                        with_env(name, path)(cli);
+                    }
+                });
+                let rejected = matches!(result, Err(Error::InvalidProfile));
+                assert_eq!(
+                    rejected,
+                    overlaps && !names.is_empty(),
+                    "{provider:?} {} {names:?}",
+                    workspace.display()
+                );
+            }
+        };
+        for (provider, name, variable) in [
+            (Provider::Claude, ".claude", "CLAUDE_CONFIG_DIR"),
+            (Provider::Qwen, ".qwen", "QWEN_HOME"),
+        ] {
+            // The default directory doesn't exist yet.
+            check(provider, &dirs.first, None, true);
+            check(provider, &dirs.second, None, false);
+
+            let default = dirs.first.join(name);
+            let inside = default.join("inside");
+            std::fs::create_dir_all(&inside).unwrap();
+            let link = dirs.root.join(format!("link{name}"));
+            symlink(&inside, &link).unwrap();
+            for workspace in [&dirs.root, &dirs.first, &default, &inside, &link] {
+                check(provider, workspace, None, true);
+            }
+
+            let config = Some((variable, custom.as_path()));
+            for workspace in [&dirs.root, &custom, &custom.join("inside")] {
+                check(provider, workspace, config, true);
+            }
+            check(provider, &dirs.second, config, false);
+        }
+        // Only `.claude.json` overlaps here, because the config directory is elsewhere.
+        let config = Some(("CLAUDE_CONFIG_DIR", custom.as_path()));
+        check(Provider::Claude, &dirs.first, config, true);
+
+        // The default directory can itself be a symlink.
+        let target = dirs.root.join("target");
+        std::fs::create_dir(&target).unwrap();
+        std::fs::remove_dir_all(dirs.first.join(".qwen")).unwrap();
+        symlink(&target, dirs.first.join(".qwen")).unwrap();
+        check(Provider::Qwen, &target, None, true);
+        check(Provider::Qwen, &dirs.first, None, true);
+        let profile = resolve_cli_profile(&dirs, Provider::Qwen, |_| {}).unwrap();
+        assert!(
+            profile
+                .protected_paths()
+                .contains(&target.canonicalize().unwrap())
+        );
+        let codex = resolve_cli_profile(&dirs, Provider::Codex, |cli| {
+            cli.workspace = dirs.first.clone();
+            cli.policy = tools(&["tool"]);
+        });
+        assert!(codex.unwrap().protected_paths().is_empty());
+    }
+
+    #[test]
+    fn checks_exact_tools_and_versions() {
+        let proven = [("Read", Version(2, 1, 333))];
+        for (name, version, ok) in [
+            ("Read", "2.1.333", true),
+            ("Read", "2.4.0", true),
+            ("Read", "2.1.332", false),
+            ("Read", "3.0.0", false),
+            ("Read(*)", "2.1.333", false),
+            ("read", "2.1.333", false),
+        ] {
+            let version = Version::parse(version);
+            assert!(version.is_some());
+            let checked = check_tools(&tools(&[name]), version, &proven);
+            let expected = if ok {
+                (Ok(()), StageStatus::Passed)
+            } else {
+                (Err(Diagnostic::ToolUnavailable), StageStatus::Failed)
+            };
+            let stage = tool_stage(&tools(&[name]), version, &proven);
+            assert_eq!((checked, stage), expected, "{name} {version:?}");
+        }
+        for bad in [
+            "2.1",
+            "v2.1.333",
+            "2.1.333-beta",
+            "2.1.333.1",
+            "2..333",
+            "+2.1.333",
+            "",
+            "18446744073709551616.0.0",
+        ] {
+            assert_eq!(Version::parse(bad), None, "{bad}");
+        }
+
+        let qwen = [("read_file", Version(0, 26, 4))];
+        for (version, ok) in [("0.26.3", false), ("0.26.4", true), ("0.27.0", true)] {
+            let checked = check_tools(&tools(&["read_file"]), Version::parse(version), &qwen);
+            assert_eq!(checked.is_ok(), ok, "{version}");
+        }
+
+        // Every name must qualify.
+        let mixed = tools(&["Read", "Write"]);
+        let current = Some(Version(2, 1, 333));
+        assert_eq!(
+            check_tools(&mixed, current, &proven),
+            Err(Diagnostic::ToolUnavailable)
+        );
+        for (policy, version, stage) in [
+            (tools(&[]), None, StageStatus::Inapplicable),
+            (tools(&[]), current, StageStatus::Inapplicable),
+            (tools(&["Read"]), None, StageStatus::Unknown),
+            (tools(&["Write"]), None, StageStatus::Failed),
+            (mixed, current, StageStatus::Failed),
+        ] {
+            assert_eq!(tool_stage(&policy, version, &proven), stage);
+        }
+        assert_eq!(check_tools(&tools(&[]), None, &proven), Ok(()));
+        assert_eq!(
+            check_tools(&tools(&["Read"]), None, &proven),
+            Err(Diagnostic::ToolUnavailable)
+        );
+    }
 
     fn resolve(endpoint: &str, credentialed: bool) -> Result<ResolvedProfile, Error> {
         ResolvedProfile::resolve(&Profile {

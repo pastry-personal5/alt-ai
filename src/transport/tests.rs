@@ -16,7 +16,7 @@ fn args(values: &[&str]) -> Vec<OsString> {
 }
 
 pub(crate) struct FixtureDirs {
-    root: PathBuf,
+    pub(crate) root: PathBuf,
     pub(crate) first: PathBuf,
     pub(crate) second: PathBuf,
 }
@@ -48,9 +48,7 @@ impl FixtureDirs {
 
 impl Drop for FixtureDirs {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir(&self.first);
-        let _ = std::fs::remove_dir(&self.second);
-        let _ = std::fs::remove_dir(&self.root);
+        let _ = std::fs::remove_dir_all(&self.root);
     }
 }
 

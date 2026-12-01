@@ -379,6 +379,9 @@ pub enum Diagnostic {
     SchemaInvalid,
     /// The runtime denied a tool approval outside the profile policy.
     ToolDenied,
+    /// The route couldn't confirm the profile's tool policy, so it sent no
+    /// prompt. This can also happen on a text-only Qwen profile.
+    ToolUnavailable,
     /// Local shutdown did not finish safely within its budget.
     CleanupFailed,
     /// A supervised process or connection failed locally.

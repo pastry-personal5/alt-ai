@@ -3,6 +3,7 @@
 mod api;
 mod ollama;
 mod operation;
+#[allow(dead_code)] // Temporary, until an adapter checks its tools.
 mod profile;
 mod runtime;
 #[allow(dead_code)] // Temporary, until an adapter uses the CLI code.
