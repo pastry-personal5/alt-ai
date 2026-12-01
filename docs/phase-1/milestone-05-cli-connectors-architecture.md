@@ -189,13 +189,14 @@ To prove a tool, add a candidate row in the working copy and run the live test t
 
 ### Candidate tools
 
-Stage 1 must confirm these names and what each tool does. They aren't enabled until they pass. The 14 core tools, 7 for each CLI, must pass before P1-M5 is Done. Test the 3 optional tools too. If one fails, record why and leave it off. It doesn't hold up the milestone. Changing the core tools needs the owner's approval.
+Stage 1 must confirm these names and what each tool does. They aren't enabled until they pass. The 13 core tools, 7 for Claude and 6 for Qwen, must pass before P1-M5 is Done. Test the 4 optional tools too, where the approved launch makes them available. If one fails, record why and leave it off. It doesn't hold up the milestone. Changing the core tools needs the owner's approval.
 
 | Access | Claude | Qwen |
 |---|---|---|
 | Read files | `Read`, `Grep` | `read_file`, `grep_search` |
 | Read files (optional) | `Glob` | `glob`, `list_directory` |
-| Web | `WebSearch`, `WebFetch` | `web_search`, `web_fetch` |
+| Web | `WebSearch`, `WebFetch` | `web_fetch` |
+| Web (optional) | None | `web_search`. Qwen `0.26.4` doesn't register it in safe mode, so it stays off. |
 | Edit files | `Edit`, `Write` | `edit`, `write_file` |
 | Run commands | `Bash` | `run_shell_command`, with the opt-in |
 
@@ -286,7 +287,7 @@ Cleanup returns `true` only if the CLI was reaped and the owned process set is c
 
 ### Requests
 
-`Prepared::new` accepts only user messages for Claude and Qwen. Join the text parts in each message with no separator, and join messages with a blank line. Use the same joined representation for validation and dispatch. Claude gets the result on stdin and rejects input over the 10 MB limit recorded for the route. Stage 1 confirms the exact byte boundary. Qwen gets the result as one text block in `session/prompt`. If stage 1 identifies prompt forms the CLI cannot send literally, reject those forms here with `InvalidRequest`. Existing capability checks reject images, schemas, sessions, and compaction. The adapter must refuse them if they reach `open`.
+`Prepared::new` accepts only user messages for Claude and Qwen. Join the text parts in each message with no separator, and join messages with a blank line. Use the same joined representation for validation and dispatch. Claude gets the result on stdin and rejects input over the 10 MB limit recorded for the route. Stage 1 confirms the exact byte boundary. Qwen gets the result as one text block in `session/prompt`. Return `InvalidRequest` on both routes if the joined prompt starts with `/`, including after leading whitespace. On Claude, also reject any joined prompt that contains `@`, because Claude can add a mentioned file's contents even with no tools allowed. The owner chose this over turning attachments off with an environment variable. If stage 1 identifies other prompt forms the CLI cannot send literally, reject those forms here too. Existing capability checks reject images, schemas, sessions, and compaction. The adapter must refuse them if they reach `open`.
 
 `session()` returns `SessionUnavailable`, and `approval()` does nothing for Claude. `check()` adds no capability evidence.
 
@@ -700,7 +701,7 @@ Each task uses the same steps for its tools. A proof that fails stays in the evi
 | Task | Core tools | Optional tools | Live test prefix | Suggested commit |
 |---|---|---|---|---|
 | 8: File reads | Claude `Read`, `Grep`<br>Qwen `read_file`, `grep_search` | Claude `Glob`<br>Qwen `glob`, `list_directory` | `tool_read_` | `feat(cli): enable proven read tools` |
-| 9: Web | Claude `WebSearch`, `WebFetch`<br>Qwen `web_search`, `web_fetch` | None | `tool_web_` | `feat(cli): enable proven web tools` |
+| 9: Web | Claude `WebSearch`, `WebFetch`<br>Qwen `web_fetch` | Qwen `web_search` (unavailable in safe mode on `0.26.4`) | `tool_web_` | `feat(cli): enable proven web tools` |
 | 10: Edits | Claude `Edit`, `Write`<br>Qwen `edit`, `write_file` | None | `tool_edit_` | `feat(cli): enable proven edit tools` |
 | 11: Commands | Claude `Bash`<br>Qwen `run_shell_command`, with the opt-in | None | `tool_command_` | `feat(cli): enable command tools` |
 
