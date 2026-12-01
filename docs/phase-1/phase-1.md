@@ -15,7 +15,7 @@ P1-M1 through P1-M10 are complete, with P1-M3 onward meeting the [standard exit 
 | P1-M1 | [Research](milestone-01-research-overview.md) | Done | Exempt from the standard Cargo gate |
 | P1-M2 | Architecture ([overview](milestone-02-architecture-overview.md), [architecture plan](milestone-02-architecture-architecture.md)) | Done | [Live connector smoke tests recorded](evidence/README.md). Exempt from the standard Cargo gate. |
 | P1-M3 | Scaffolding ([overview](milestone-03-scaffolding-overview.md), [architecture plan](milestone-03-scaffolding-architecture.md)) | Done | [Standard gate passed](milestone-03-scaffolding-overview.md#completion-checklist) |
-| P1-M4 | Ollama and end-to-end connector operation ([overview](milestone-04-ollama-overview.md), [architecture plan](milestone-04-ollama-architecture.md)) | Planned | Standard |
+| P1-M4 | Ollama and end-to-end connector operation ([overview](milestone-04-ollama-overview.md), [architecture plan](milestone-04-ollama-architecture.md)) | Active | Standard |
 | P1-M5 | CLI supervision, Qwen Code, and Claude Code | Planned | Standard |
 | P1-M6 | Codex App Server | Planned | Standard |
 | P1-M7 | Native sessions and verified optional capabilities | Planned | Standard |

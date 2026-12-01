@@ -1076,8 +1076,29 @@ async fn scopes_codex_reuse_to_resolved_home() {
     }
 }
 
+#[test]
+fn redacts_private_diagnostic_fields() {
+    run_isolated_test("runtime::tests::capture_private_diagnostic_fields", &[]);
+}
+
+pub(crate) fn run_isolated_test(name: &str, env: &[(&str, &str)]) {
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([name, "--exact", "--ignored"])
+        .envs(env.iter().copied())
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+        "{}
+{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+}
+
 #[tokio::test]
-async fn redacts_private_diagnostic_fields() {
+#[ignore = "run in isolation by redacts_private_diagnostic_fields"]
+async fn capture_private_diagnostic_fields() {
     use tracing::{Event as TraceEvent, Metadata, Subscriber, span};
 
     const CAPTURE_ID: u64 = u64::MAX / 2;

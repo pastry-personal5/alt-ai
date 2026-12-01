@@ -1,6 +1,6 @@
 # P1-M4 — Ollama and end-to-end connector operation overview
 
-Status: Planned
+Status: Active
 
 Connect the public API to a real Ollama server through the first production adapter. Callers get one-shot text, streaming, cancellation, and readiness checks, with outcomes that match the transport evidence. See the [architecture plan](milestone-04-ollama-architecture.md) for the design.
 
@@ -27,7 +27,7 @@ Out of scope:
 
 Make this fix as a separate change before implementation starts:
 
-- [ ] The cause of the [intermittent log-capture test](milestone-04-ollama-architecture.md#risks-to-verify) is recorded, and 20 consecutive parallel runs of `cargo test --lib` pass after the fix.
+- [x] The cause of the [intermittent log-capture test](milestone-04-ollama-architecture.md#risks-to-verify) is recorded, and 20 consecutive parallel runs of `cargo test --lib` pass after the fix.
 
 ## Sequence
 
