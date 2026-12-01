@@ -13,6 +13,8 @@ This index lists the design and process docs, one line each. Read only the doc y
 | [P1-M1 research overview](phase-1/milestone-01-research-overview.md) | Research scope, sequence, and completion checklist. |
 | [P1-M2 architecture overview](phase-1/milestone-02-architecture-overview.md) | Architecture scope, sequence, live verification gate, and completion checklist. |
 | [P1-M2 architecture plan](phase-1/milestone-02-architecture-architecture.md) | Selected transports, terminal evidence, dependency candidates, and the scaffolding handoff. |
+| [P1-M3 scaffolding overview](phase-1/milestone-03-scaffolding-overview.md) | Scope, sequence, and completion checklist for the Rust scaffold. |
+| [P1-M3 scaffolding architecture plan](phase-1/milestone-03-scaffolding-architecture.md) | Crate, runtime, offline verification, and the Ollama handoff. |
 | [Connector evidence index](phase-1/evidence/README.md) | Sanitized live probe records and offline fixture inventory for connector verification. |
 | [Ollama evidence](phase-1/evidence/ollama.md) | Native chat probes and relevant patterns from the existing local Ollama adapter. |
 | [Qwen Code evidence](phase-1/evidence/qwen-code.md) | Qwen Code transport probes and capability scope. |

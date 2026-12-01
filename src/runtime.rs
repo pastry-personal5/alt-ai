@@ -1,0 +1,1053 @@
+use crate::{
+    api::*,
+    operation::{Delivery, Operation},
+    profile::{Profile, ResolvedProfile, Scope, SessionHandle},
+};
+use std::{
+    collections::HashMap,
+    future::Future,
+    pin::Pin,
+    sync::{
+        Arc, Mutex, Weak,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
+};
+use tokio::{
+    sync::{Notify, OwnedSemaphorePermit, Semaphore, watch},
+    time::{Instant, timeout, timeout_at},
+};
+use tracing::instrument::WithSubscriber;
+
+type Task<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+pub(crate) trait Adapter: Send + Sync {
+    fn transport(&self) -> Transport;
+    fn check(&self, profile: &ResolvedProfile) -> Task<'_, AdapterCheck>;
+    // Cancellation-safe startup. Dispatch happens inside the returned exchange.
+    fn open(&self, work: Work) -> Task<'_, Result<Box<dyn Exchange>, Diagnostic>>;
+    fn session(&self, work: SessionWork) -> Task<'_, Result<String, Error>>;
+}
+
+pub(crate) trait Exchange: Send {
+    // Must be cancellation-safe. Clean EOF follows the route's terminal/exit
+    // checks. Report framing, I/O, and exit failures as diagnostics.
+    fn next(&mut self) -> Task<'_, Result<Option<Record>, Diagnostic>>;
+    fn stop(&mut self) -> Task<'_, ()>;
+    /// Queues a reply to the current approval request without blocking.
+    fn approval(&mut self, allow: bool);
+    fn cleanup(&mut self) -> Task<'_, bool>;
+}
+
+#[derive(Default)]
+pub(crate) struct AdapterCheck {
+    pub(crate) report: CheckReport,
+    pub(crate) evidence: Vec<Evidence>,
+}
+
+pub(crate) struct Evidence {
+    pub(crate) capability: Capability,
+    pub(crate) status: CapabilityStatus,
+    pub(crate) model: String,
+    pub(crate) provider_version: String,
+    pub(crate) scope: Scope,
+    pub(crate) expires: Instant,
+}
+
+#[cfg_attr(not(test), allow(dead_code))] // Consumed by adapter implementations.
+pub(crate) struct Work {
+    pub(crate) profile: ResolvedProfile,
+    pub(crate) request: Request,
+    pub(crate) model: String,
+    pub(crate) operation_id: u64,
+    pub(crate) native_session: Option<String>,
+    pub(crate) compact: bool,
+}
+
+/// Reuse identity for adapter-owned workers.
+#[derive(Clone, Eq, Hash, PartialEq)]
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) struct WorkerKey {
+    scope: Scope,
+    model: String,
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+impl Work {
+    pub(crate) fn worker_key(&self) -> WorkerKey {
+        WorkerKey {
+            scope: self.profile.scope.clone(),
+            model: self.model.clone(),
+        }
+    }
+}
+
+#[cfg_attr(not(test), allow(dead_code))] // Consumed by adapter implementations.
+pub(crate) struct SessionWork {
+    pub(crate) profile: ResolvedProfile,
+    pub(crate) reference: Option<String>,
+    pub(crate) persistent: bool,
+}
+
+pub(crate) struct Record {
+    pub(crate) bytes: usize,
+    pub(crate) kind: RecordKind,
+}
+
+// Production route implementations arrive in later milestones.
+#[allow(dead_code)]
+pub(crate) enum RecordKind {
+    Accepted,
+    Progress,
+    Text(String),
+    Usage(Usage),
+    Terminal {
+        operation_id: u64,
+        status: FinalStatus,
+        effective_model: Option<String>,
+        rate_limited: bool,
+    },
+    Approval {
+        known_method: bool,
+        tool: String,
+    },
+    Other,
+}
+
+/// Application entry point for readiness checks, one-shot requests, and sessions.
+///
+/// Async methods run within a Tokio runtime. The scaffold reports provider
+/// routes as unavailable until their production adapters are introduced.
+#[derive(Clone, Default)]
+pub struct Connector {
+    inner: Arc<Runtime>,
+}
+
+struct Runtime {
+    adapters: Vec<Arc<dyn Adapter>>,
+    next_id: AtomicU64,
+    profiles: Mutex<HashMap<Scope, Weak<Admission>>>,
+    sessions: Mutex<HashMap<(Scope, String), Weak<Semaphore>>>,
+    workers: Arc<Semaphore>,
+    endpoints: Mutex<HashMap<String, Weak<Semaphore>>>,
+    admission_lock: Mutex<()>,
+    capacity_changed: Notify,
+}
+
+const MAX_ACTIVE_WORKERS: usize = 32;
+const MAX_ACTIVE_PER_ENDPOINT: usize = 8;
+
+impl Default for Runtime {
+    fn default() -> Self {
+        Self {
+            adapters: Vec::new(),
+            next_id: AtomicU64::new(0),
+            profiles: Mutex::default(),
+            sessions: Mutex::default(),
+            workers: Arc::new(Semaphore::new(MAX_ACTIVE_WORKERS)),
+            endpoints: Mutex::default(),
+            admission_lock: Mutex::default(),
+            capacity_changed: Notify::new(),
+        }
+    }
+}
+
+struct Admission {
+    active: Arc<Semaphore>,
+    queued: Arc<Semaphore>,
+}
+
+struct AdmissionGates {
+    runtime: Arc<Runtime>,
+    profile: Arc<Admission>,
+    endpoint: Option<Arc<Semaphore>>,
+    session: Option<Arc<Semaphore>>,
+}
+
+enum Reservation {
+    Active(ActiveAdmission),
+    Queued(OwnedSemaphorePermit),
+}
+
+struct ActiveAdmission {
+    _profile: OwnedSemaphorePermit,
+    _session: Option<OwnedSemaphorePermit>,
+    _endpoint: Option<OwnedSemaphorePermit>,
+    _worker: OwnedSemaphorePermit,
+    // Field drop order releases all permits before waking waiters.
+    _wake: WakeAdmission,
+}
+
+struct WakeAdmission(Arc<Runtime>);
+
+impl Drop for WakeAdmission {
+    fn drop(&mut self) {
+        self.0.capacity_changed.notify_waiters();
+    }
+}
+
+impl AdmissionGates {
+    fn try_enter(&self) -> Option<ActiveAdmission> {
+        // Reserve all active capacity in one attempt. Failed attempts release
+        // their temporary permits before another admission can check them.
+        let _lock = self.runtime.admission_lock.lock().expect("admission lock");
+        let profile = Arc::clone(&self.profile.active).try_acquire_owned().ok()?;
+        let session = match &self.session {
+            Some(gate) => Some(Arc::clone(gate).try_acquire_owned().ok()?),
+            None => None,
+        };
+        let endpoint = match &self.endpoint {
+            Some(gate) => Some(Arc::clone(gate).try_acquire_owned().ok()?),
+            None => None,
+        };
+        let worker = Arc::clone(&self.runtime.workers).try_acquire_owned().ok()?;
+        Some(ActiveAdmission {
+            _profile: profile,
+            _session: session,
+            _endpoint: endpoint,
+            _worker: worker,
+            _wake: WakeAdmission(Arc::clone(&self.runtime)),
+        })
+    }
+
+    async fn enter(&self) -> ActiveAdmission {
+        loop {
+            let changed = self.runtime.capacity_changed.notified();
+            if let Some(active) = self.try_enter() {
+                return active;
+            }
+            changed.await;
+        }
+    }
+}
+
+impl Connector {
+    /// Creates a connector using this build's provider routes.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn adapter(&self, profile: &ResolvedProfile) -> Result<Arc<dyn Adapter>, Error> {
+        self.inner
+            .adapters
+            .iter()
+            .find(|adapter| adapter.transport() == profile.profile.config.transport())
+            .cloned()
+            .ok_or(Error::AdapterUnavailable)
+    }
+
+    /// Checks only the readiness stages the selected route can observe.
+    pub async fn check(&self, profile: &Profile) -> CheckReport {
+        let Ok(profile) = ResolvedProfile::resolve(profile) else {
+            return CheckReport {
+                configuration: StageStatus::Failed,
+                ..CheckReport::default()
+            };
+        };
+        let mut checked = check_adapter(self.adapter(&profile).ok(), &profile).await;
+        checked.report.capabilities = [
+            Capability::StructuredOutput,
+            Capability::ImageInput,
+            Capability::NativeSession,
+            Capability::Compaction,
+            Capability::Cancellation,
+        ]
+        .into_iter()
+        .map(|capability| {
+            (
+                capability,
+                status(&checked, &profile.scope, &profile.profile.model, capability),
+            )
+        })
+        .collect();
+        checked.report
+    }
+
+    /// Submits a one-shot request and returns its single operation handle.
+    pub async fn run_once(&self, profile: Profile, request: Request) -> Result<Operation, Error> {
+        self.submit(ResolvedProfile::resolve(&profile)?, request, None, false)
+            .await
+    }
+
+    /// Opens a fresh native session where the profile has qualifying evidence.
+    pub async fn start_session(
+        &self,
+        profile: Profile,
+        options: SessionOptions,
+    ) -> Result<Session, Error> {
+        self.open_session(ResolvedProfile::resolve(&profile)?, None, options)
+            .await
+    }
+
+    /// Reopens an opaque handle within its original resolved profile scope.
+    pub async fn resume_session(
+        &self,
+        profile: Profile,
+        handle: SessionHandle,
+    ) -> Result<Session, Error> {
+        let profile = ResolvedProfile::resolve(&profile)?;
+        if profile.scope != handle.scope || profile.profile.model != handle.model {
+            return Err(Error::SessionScopeMismatch);
+        }
+        self.open_session(
+            profile,
+            Some(handle.native_id),
+            SessionOptions { persistent: true },
+        )
+        .await
+    }
+
+    async fn open_session(
+        &self,
+        profile: ResolvedProfile,
+        reference: Option<String>,
+        options: SessionOptions,
+    ) -> Result<Session, Error> {
+        if options.persistent
+            && !profile
+                .policy()
+                .is_some_and(|policy| policy.allow_persistence)
+        {
+            return Err(Error::SessionUnavailable);
+        }
+        let adapter = self.adapter(&profile)?;
+        let checked = check_adapter(Some(Arc::clone(&adapter)), &profile).await;
+        require(
+            &checked,
+            &profile,
+            &profile.profile.model,
+            Capability::NativeSession,
+        )?;
+        let existing_gate = reference
+            .as_ref()
+            .map(|id| self.session_gate(&profile.scope, id));
+        let _wake = existing_gate
+            .as_ref()
+            .map(|_| WakeAdmission(Arc::clone(&self.inner)));
+        let _permit = match &existing_gate {
+            Some(gate) => Some(
+                timeout(profile.profile.limits.queue_wait, gate.acquire())
+                    .await
+                    .map_err(|_| Error::SessionUnavailable)?
+                    .expect("session semaphore is never closed"),
+            ),
+            None => None,
+        };
+        let native_id = timeout(
+            profile.profile.limits.startup,
+            adapter.session(SessionWork {
+                profile: profile.clone(),
+                reference: reference.clone(),
+                persistent: options.persistent,
+            }),
+        )
+        .await
+        .map_err(|_| Error::SessionUnavailable)??;
+        if native_id.is_empty()
+            || reference
+                .as_ref()
+                .is_some_and(|expected| *expected != native_id)
+        {
+            return Err(Error::SessionUnavailable);
+        }
+        let gate = self.session_gate(&profile.scope, &native_id);
+        Ok(Session {
+            connector: self.clone(),
+            profile,
+            native_id,
+            options,
+            gate,
+        })
+    }
+
+    fn session_gate(&self, scope: &Scope, id: &str) -> Arc<Semaphore> {
+        shared(&self.inner.sessions, (scope.clone(), id.to_owned()), || {
+            Semaphore::new(1)
+        })
+    }
+
+    async fn submit(
+        &self,
+        profile: ResolvedProfile,
+        request: Request,
+        session: Option<&Session>,
+        compact: bool,
+    ) -> Result<Operation, Error> {
+        let received = Instant::now();
+        let mut prepared = Prepared::new(&profile, &request, compact)?;
+        if session.is_some()
+            && (prepared.model != profile.profile.model
+                || request
+                    .messages
+                    .iter()
+                    .any(|message| message.role != Role::User))
+        {
+            return Err(Error::InvalidRequest);
+        }
+        if session.is_some() {
+            prepared.required.push(Capability::NativeSession);
+        }
+        let adapter = self.adapter(&profile)?;
+        if !prepared.required.is_empty() {
+            let checked = check_adapter(Some(Arc::clone(&adapter)), &profile).await;
+            for capability in &prepared.required {
+                require(&checked, &profile, &prepared.model, *capability)?;
+            }
+        }
+        let limits = &profile.profile.limits;
+        let admission = shared(&self.inner.profiles, profile.scope.clone(), || Admission {
+            active: Arc::new(Semaphore::new(limits.active)),
+            queued: Arc::new(Semaphore::new(limits.queued)),
+        });
+        let delivery = Arc::new(Delivery::new(limits.event_count, limits.event_bytes));
+        let gates = AdmissionGates {
+            runtime: Arc::clone(&self.inner),
+            profile: admission,
+            endpoint: profile.endpoint_scope().map(|endpoint| {
+                shared(&self.inner.endpoints, endpoint, || {
+                    Semaphore::new(MAX_ACTIVE_PER_ENDPOINT)
+                })
+            }),
+            session: session.map(|session| Arc::clone(&session.gate)),
+        };
+        let submitted = Instant::now();
+        let reservation = match gates.try_enter() {
+            Some(active) => Reservation::Active(active),
+            None => Reservation::Queued(
+                Arc::clone(&gates.profile.queued)
+                    .try_acquire_owned()
+                    .map_err(|_| Error::QueueFull)?,
+            ),
+        };
+        let (result_send, result) = watch::channel(None);
+        let (stop, stop_receive) = watch::channel(false);
+        let operation_id = self.inner.next_id.fetch_add(1, Ordering::Relaxed);
+        let work = Work {
+            profile,
+            request,
+            model: prepared.model.clone(),
+            operation_id,
+            native_session: session.map(|session| session.native_id.clone()),
+            compact,
+        };
+        let mut supervisor =
+            Supervisor::new(&work, prepared, Arc::clone(&delivery), received, submitted);
+        let mut fallback = supervisor.outcome.clone();
+        fallback.status = FinalStatus::Uncertain;
+        fallback.diagnostics.push(Diagnostic::TransportFailed);
+        let publication = Publication {
+            delivery: Arc::clone(&delivery),
+            result: result_send,
+            fallback: Some(fallback),
+            received,
+        };
+        tokio::spawn(
+            async move {
+                supervisor
+                    .run(adapter, work, &gates, reservation, stop_receive)
+                    .await;
+                let outcome = supervisor.finish();
+                publication.finish(outcome);
+            }
+            .with_current_subscriber(),
+        );
+        Ok(Operation {
+            delivery,
+            result,
+            stop,
+        })
+    }
+}
+
+struct Publication {
+    delivery: Arc<Delivery>,
+    result: watch::Sender<Option<Arc<Outcome>>>,
+    fallback: Option<Outcome>,
+    received: Instant,
+}
+
+impl Publication {
+    fn finish(mut self, outcome: Outcome) {
+        self.fallback = None;
+        self.publish(outcome);
+    }
+
+    fn publish(&self, outcome: Outcome) {
+        self.delivery.close();
+        self.result.send_replace(Some(Arc::new(outcome)));
+    }
+}
+
+impl Drop for Publication {
+    fn drop(&mut self) {
+        if let Some(mut fallback) = self.fallback.take() {
+            fallback.timings.total = self.received.elapsed();
+            self.publish(fallback);
+        }
+    }
+}
+
+struct Supervisor {
+    delivery: Arc<Delivery>,
+    profile: ResolvedProfile,
+    prepared: Prepared,
+    submitted: Instant,
+    received: Instant,
+    dispatched: Option<Instant>,
+    outcome: Outcome,
+    wire: usize,
+    accepted: bool,
+    terminal_seen: bool,
+    invalid_terminal: bool,
+    exchange_ended: bool,
+}
+
+impl Supervisor {
+    fn new(
+        work: &Work,
+        prepared: Prepared,
+        delivery: Arc<Delivery>,
+        received: Instant,
+        submitted: Instant,
+    ) -> Self {
+        let profile = &work.profile.profile;
+        Self {
+            delivery,
+            profile: work.profile.clone(),
+            prepared,
+            submitted,
+            received,
+            dispatched: None,
+            outcome: Outcome {
+                operation_id: work.operation_id,
+                provider: profile.config.provider(),
+                transport: profile.config.transport(),
+                profile_revision: profile.revision,
+                requested_model: work.model.clone(),
+                effective_model: None,
+                usage: Usage::default(),
+                status: FinalStatus::Rejected,
+                provider_status: None,
+                text: String::new(),
+                structured: None,
+                diagnostics: Vec::new(),
+                timings: Timings {
+                    preparation: submitted.duration_since(received),
+                    ..Timings::default()
+                },
+            },
+            wire: 0,
+            accepted: false,
+            terminal_seen: false,
+            invalid_terminal: false,
+            exchange_ended: false,
+        }
+    }
+
+    async fn run(
+        &mut self,
+        adapter: Arc<dyn Adapter>,
+        work: Work,
+        gates: &AdmissionGates,
+        reservation: Reservation,
+        mut stop: watch::Receiver<bool>,
+    ) {
+        let limits = self.profile.profile.limits.clone();
+        let _active = match reservation {
+            Reservation::Active(active) => active,
+            Reservation::Queued(queued) => {
+                let deadline = self.submitted + limits.queue_wait;
+                let active = tokio::select! {
+                    biased;
+                    () = stopped(&mut stop) => {
+                        self.outcome.timings.queue = self.submitted.elapsed();
+                        self.outcome.status = FinalStatus::Cancelled;
+                        return;
+                    }
+                    () = tokio::time::sleep_until(deadline) => {
+                        self.outcome.timings.queue = self.submitted.elapsed();
+                        self.diagnostic(Diagnostic::QueueDeadline);
+                        return;
+                    }
+                    active = gates.enter() => active,
+                };
+                drop(queued);
+                self.outcome.timings.queue = self.submitted.elapsed();
+                if self.outcome.timings.queue >= limits.queue_wait {
+                    self.diagnostic(Diagnostic::QueueDeadline);
+                    return;
+                }
+                active
+            }
+        };
+        let startup_started = Instant::now();
+        let wall = startup_started + self.prepared.wall;
+        let startup = startup_started + limits.startup;
+        // Opening an exchange prepares dispatch. The exchange owns any
+        // resources surviving startup and reports acceptance through records.
+        let mut exchange = tokio::select! {
+            biased;
+            () = stopped(&mut stop) => {
+                self.outcome.timings.startup = Some(startup_started.elapsed());
+                self.outcome.status = FinalStatus::Cancelled;
+                return;
+            }
+            opened = timeout_at(wall.min(startup), adapter.open(work)) => match opened {
+                Ok(Ok(exchange)) => exchange,
+                Ok(Err(error)) => {
+                    self.outcome.timings.startup = Some(startup_started.elapsed());
+                    self.diagnostic(error);
+                    return;
+                }
+                Err(_) => {
+                    self.outcome.timings.startup = Some(startup_started.elapsed());
+                    self.diagnostic(if wall <= startup { Diagnostic::WallDeadline } else { Diagnostic::StartupDeadline });
+                    return;
+                }
+            }
+        };
+        self.outcome.timings.startup = Some(startup_started.elapsed());
+        self.dispatched = Some(Instant::now());
+        // Without terminal evidence, an opened exchange may already have
+        // dispatched work even if acceptance hasn't been observed.
+        self.outcome.status = FinalStatus::Uncertain;
+        let mut progress = Instant::now() + limits.no_progress;
+        let must_stop = loop {
+            let next = tokio::select! {
+                biased;
+                () = stopped(&mut stop) => break true,
+                () = tokio::time::sleep_until(wall.min(progress)) => {
+                    self.diagnostic(if wall <= progress { Diagnostic::WallDeadline } else { Diagnostic::NoProgressDeadline });
+                    break true;
+                }
+                next = exchange.next() => next,
+            };
+            let record = match next {
+                Ok(Some(record)) => record,
+                Ok(None) => {
+                    self.exchange_ended = true;
+                    if !self.terminal_seen {
+                        self.diagnostic(Diagnostic::InvalidTerminal);
+                    }
+                    break false;
+                }
+                Err(error) => {
+                    self.diagnostic(error);
+                    break true;
+                }
+            };
+            match self.consume(record) {
+                Flow::Continue => {}
+                Flow::Progress => progress = Instant::now() + limits.no_progress,
+                Flow::Approval(allow) => {
+                    exchange.approval(allow);
+                    if !allow {
+                        break true;
+                    }
+                }
+                Flow::Stop => break true,
+            }
+            tokio::task::consume_budget().await;
+        };
+
+        if must_stop && !self.invalid_terminal {
+            let start = Instant::now();
+            let _ = timeout(self.prepared.stop, async {
+                exchange.stop().await;
+                loop {
+                    let record = match exchange.next().await {
+                        Ok(Some(record)) => record,
+                        Ok(None) => {
+                            self.exchange_ended = true;
+                            break;
+                        }
+                        Err(error) => {
+                            self.diagnostic(error);
+                            break;
+                        }
+                    };
+                    match self.consume(record) {
+                        Flow::Stop => break,
+                        Flow::Approval(_) => exchange.approval(false),
+                        Flow::Continue | Flow::Progress => {}
+                    }
+                    tokio::task::consume_budget().await;
+                }
+            })
+            .await;
+            self.outcome.timings.reconciliation = Some(start.elapsed());
+        }
+
+        let start = Instant::now();
+        if !matches!(
+            timeout(self.prepared.cleanup, exchange.cleanup()).await,
+            Ok(true)
+        ) {
+            self.diagnostic(Diagnostic::CleanupFailed);
+        }
+        self.outcome.timings.cleanup = Some(start.elapsed());
+    }
+
+    fn consume(&mut self, record: Record) -> Flow {
+        let limits = &self.profile.profile.limits;
+        if record.bytes > limits.record_bytes {
+            self.diagnostic(Diagnostic::RecordLimit);
+            return Flow::Stop;
+        }
+        self.wire = self.wire.saturating_add(record.bytes);
+        if self.wire > limits.wire_bytes {
+            self.diagnostic(Diagnostic::WireLimit);
+            return Flow::Stop;
+        }
+        self.outcome
+            .timings
+            .first_protocol_event
+            .get_or_insert_with(|| self.dispatched.unwrap_or(self.submitted).elapsed());
+        match record.kind {
+            RecordKind::Accepted if !self.terminal_seen => {
+                self.accepted = true;
+                Flow::Progress
+            }
+            RecordKind::Other => Flow::Continue,
+            RecordKind::Usage(usage) => {
+                if usage.input_tokens.is_some() {
+                    self.outcome.usage.input_tokens = usage.input_tokens;
+                }
+                if usage.output_tokens.is_some() {
+                    self.outcome.usage.output_tokens = usage.output_tokens;
+                }
+                Flow::Continue
+            }
+            RecordKind::Progress if !self.terminal_seen => {
+                self.event(Event::Progress);
+                Flow::Progress
+            }
+            RecordKind::Text(text) if !self.terminal_seen => {
+                if self.outcome.text.len().saturating_add(text.len()) > limits.result_bytes {
+                    self.diagnostic(Diagnostic::ResultLimit);
+                    return Flow::Stop;
+                }
+                if !text.is_empty() {
+                    self.outcome
+                        .timings
+                        .first_text
+                        .get_or_insert_with(|| self.dispatched.unwrap_or(self.submitted).elapsed());
+                    self.outcome.text.push_str(&text);
+                    self.event(Event::Text(text));
+                    return Flow::Progress;
+                }
+                Flow::Continue
+            }
+            RecordKind::Approval { known_method, tool } if !self.terminal_seen => {
+                if !known_method
+                    || !self
+                        .profile
+                        .policy()
+                        .is_some_and(|p| p.allowed_tools.contains(&tool))
+                {
+                    self.diagnostic(Diagnostic::ToolDenied);
+                    return Flow::Approval(false);
+                }
+                Flow::Approval(true)
+            }
+            RecordKind::Terminal { operation_id, .. }
+                if operation_id != self.outcome.operation_id =>
+            {
+                Flow::Continue
+            }
+            RecordKind::Terminal {
+                status,
+                effective_model,
+                rate_limited,
+                ..
+            } if !self.terminal_seen => {
+                self.terminal_seen = true;
+                self.outcome.provider_status = Some(status);
+                self.outcome.effective_model = effective_model;
+                self.outcome.status = status;
+                if rate_limited {
+                    self.diagnostic(Diagnostic::RateLimited);
+                    self.outcome.status = FinalStatus::Failed;
+                }
+                Flow::Progress
+            }
+            _ => {
+                self.invalid_terminal = true;
+                self.outcome.status = FinalStatus::Uncertain;
+                self.diagnostic(Diagnostic::InvalidTerminal);
+                Flow::Stop
+            }
+        }
+    }
+
+    fn diagnostic(&mut self, diagnostic: Diagnostic) {
+        if !self.outcome.diagnostics.contains(&diagnostic) {
+            self.outcome.diagnostics.push(diagnostic);
+        }
+    }
+
+    fn event(&mut self, event: Event) {
+        if self.delivery.push(event) {
+            self.diagnostic(Diagnostic::EventOverflow);
+        }
+    }
+
+    fn finish(mut self) -> Outcome {
+        if self.outcome.status == FinalStatus::Completed {
+            let contract_failed = self.outcome.diagnostics.iter().any(|diagnostic| {
+                matches!(
+                    diagnostic,
+                    Diagnostic::RecordLimit
+                        | Diagnostic::WireLimit
+                        | Diagnostic::ResultLimit
+                        | Diagnostic::ToolDenied
+                        | Diagnostic::TransportFailed
+                )
+            });
+            if self
+                .outcome
+                .diagnostics
+                .contains(&Diagnostic::InvalidTerminal)
+            {
+                self.outcome.status = FinalStatus::Uncertain;
+            } else if contract_failed {
+                self.outcome.status = FinalStatus::Failed;
+            } else if !self.exchange_ended {
+                self.diagnostic(Diagnostic::InvalidTerminal);
+                self.outcome.status = FinalStatus::Uncertain;
+            }
+        }
+        if self.outcome.status == FinalStatus::Completed
+            && let Some(validator) = &self.prepared.validator
+        {
+            self.outcome.structured = serde_json::from_str(&self.outcome.text)
+                .ok()
+                .filter(|value| validator.is_valid(value));
+            if self.outcome.structured.is_none() {
+                self.diagnostic(Diagnostic::SchemaInvalid);
+                self.outcome.status = FinalStatus::Failed;
+            }
+        }
+        if self.outcome.status == FinalStatus::Completed
+            && self
+                .outcome
+                .diagnostics
+                .contains(&Diagnostic::CleanupFailed)
+        {
+            self.outcome.status = FinalStatus::Failed;
+        }
+        self.outcome.timings.total = self.received.elapsed();
+        tracing::debug!(
+            operation_id = self.outcome.operation_id,
+            transport = ?self.outcome.transport,
+            provider = ?self.outcome.provider,
+            status = ?self.outcome.status,
+            accepted = self.accepted,
+            timings = ?self.outcome.timings,
+            diagnostics = ?self.outcome.diagnostics,
+            "connector operation finalized"
+        );
+        self.outcome
+    }
+}
+
+enum Flow {
+    Continue,
+    Progress,
+    Approval(bool),
+    Stop,
+}
+
+async fn stopped(stop: &mut watch::Receiver<bool>) {
+    if stop.wait_for(|requested| *requested).await.is_err() {
+        std::future::pending::<()>().await;
+    }
+}
+
+#[cfg(test)]
+mod tests;
+
+fn shared<K: Eq + std::hash::Hash, V>(
+    map: &Mutex<HashMap<K, Weak<V>>>,
+    key: K,
+    make: impl FnOnce() -> V,
+) -> Arc<V> {
+    let mut map = map.lock().expect("runtime registry");
+    if let Some(value) = map.get(&key).and_then(Weak::upgrade) {
+        return value;
+    }
+    map.retain(|_, value| value.strong_count() != 0);
+    let value = Arc::new(make());
+    map.insert(key, Arc::downgrade(&value));
+    value
+}
+
+/// Native provider conversation bound to an immutable profile snapshot.
+pub struct Session {
+    connector: Connector,
+    profile: ResolvedProfile,
+    native_id: String,
+    options: SessionOptions,
+    gate: Arc<Semaphore>,
+}
+
+impl Session {
+    /// Returns its opaque continuation handle when persistence was authorized.
+    pub fn handle(&self) -> Option<SessionHandle> {
+        self.options.persistent.then(|| SessionHandle {
+            scope: self.profile.scope.clone(),
+            model: self.profile.profile.model.clone(),
+            native_id: self.native_id.clone(),
+        })
+    }
+
+    /// Submits new input to this conversation.
+    pub async fn send(&self, request: Request) -> Result<Operation, Error> {
+        self.connector
+            .submit(self.profile.clone(), request, Some(self), false)
+            .await
+    }
+
+    /// Attempts native compaction and reports its final correlated outcome.
+    pub async fn compact(&self, options: CompactOptions) -> Result<CompactOutcome, Error> {
+        let mut request = Request::default();
+        request.limits.wall_time = options.wall_time;
+        let operation = self
+            .connector
+            .submit(self.profile.clone(), request, Some(self), true)
+            .await?;
+        Ok(CompactOutcome {
+            outcome: operation.result().await,
+        })
+    }
+
+    /// Starts a replacement conversation using this session's profile.
+    pub async fn clear(&self) -> Result<Self, Error> {
+        let replacement = self
+            .connector
+            .open_session(self.profile.clone(), None, self.options)
+            .await?;
+        if replacement.native_id == self.native_id {
+            return Err(Error::SessionUnavailable);
+        }
+        Ok(replacement)
+    }
+}
+
+async fn check_adapter(
+    adapter: Option<Arc<dyn Adapter>>,
+    profile: &ResolvedProfile,
+) -> AdapterCheck {
+    let mut checked = match adapter {
+        Some(adapter) => timeout(profile.profile.limits.startup, adapter.check(profile))
+            .await
+            .unwrap_or_default(),
+        None => AdapterCheck::default(),
+    };
+    checked.report.configuration = StageStatus::Passed;
+    checked
+}
+
+fn status(
+    check: &AdapterCheck,
+    scope: &Scope,
+    model: &str,
+    capability: Capability,
+) -> CapabilityStatus {
+    check
+        .evidence
+        .iter()
+        .find(|evidence| {
+            evidence.capability == capability
+                && &evidence.scope == scope
+                && evidence.model == model
+                && check.report.provider_version.as_ref() == Some(&evidence.provider_version)
+                && evidence.expires > Instant::now()
+        })
+        .map_or(CapabilityStatus::Unknown, |evidence| evidence.status)
+}
+
+fn require(
+    checked: &AdapterCheck,
+    profile: &ResolvedProfile,
+    model: &str,
+    capability: Capability,
+) -> Result<(), Error> {
+    if status(checked, &profile.scope, model, capability) == CapabilityStatus::Verified {
+        Ok(())
+    } else {
+        Err(Error::CapabilityUnavailable(capability))
+    }
+}
+
+struct Prepared {
+    model: String,
+    required: Vec<Capability>,
+    validator: Option<jsonschema::Validator>,
+    wall: Duration,
+    stop: Duration,
+    cleanup: Duration,
+}
+
+impl Prepared {
+    fn new(profile: &ResolvedProfile, request: &Request, compact: bool) -> Result<Self, Error> {
+        let profile = &profile.profile;
+        let limits = &profile.limits;
+        let model = match request.options.route() {
+            Some((provider, model)) if provider == profile.config.provider() => {
+                model.unwrap_or(&profile.model)
+            }
+            Some(_) => return Err(Error::InvalidRequest),
+            None => &profile.model,
+        };
+        if model.trim().is_empty() || (request.messages.is_empty() && !compact) {
+            return Err(Error::InvalidRequest);
+        }
+        let mut required = Vec::new();
+        let mut size = 0usize;
+        for message in &request.messages {
+            if message.parts.is_empty() {
+                return Err(Error::InvalidRequest);
+            }
+            for part in &message.parts {
+                let length = match part {
+                    Part::Text(text) => text.len(),
+                    Part::Image { media_type, bytes }
+                        if !bytes.is_empty() && media_type.starts_with("image/") =>
+                    {
+                        if !required.contains(&Capability::ImageInput) {
+                            required.push(Capability::ImageInput);
+                        }
+                        bytes.len().saturating_add(media_type.len())
+                    }
+                    Part::Image { .. } => return Err(Error::InvalidRequest),
+                };
+                size = size.saturating_add(length);
+            }
+        }
+        if size > limits.request_bytes {
+            return Err(Error::InvalidRequest);
+        }
+        let validator = match &request.output {
+            OutputMode::Text => None,
+            OutputMode::JsonSchema(schema) => {
+                if schema.to_string().len() > limits.request_bytes - size {
+                    return Err(Error::InvalidRequest);
+                }
+                required.push(Capability::StructuredOutput);
+                Some(jsonschema::validator_for(schema).map_err(|_| Error::InvalidRequest)?)
+            }
+        };
+        if compact {
+            required.push(Capability::Compaction);
+        }
+        Ok(Self {
+            model: model.to_owned(),
+            required,
+            validator,
+            wall: limits.wall_time.choose(request.limits.wall_time)?,
+            stop: limits.stop_wait.choose(request.limits.stop_wait)?,
+            cleanup: limits.cleanup.choose(request.limits.cleanup)?,
+        })
+    }
+}

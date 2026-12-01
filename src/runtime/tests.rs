@@ -1,0 +1,1172 @@
+use super::*;
+use crate::{CliConfig, CliPolicy, CodexProfileConfig, Limits, OllamaProfileConfig, ProfileConfig};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    sync::atomic::AtomicUsize,
+};
+
+#[derive(Clone)]
+enum Frame {
+    Record(usize, Event),
+    Terminal(FinalStatus),
+    WrongTerminal,
+    RateLimit,
+    Usage(Usage),
+    Approval(bool),
+    ReadError(Diagnostic),
+    Ignored,
+    Wait(Duration),
+    WaitForStop,
+}
+
+struct Script {
+    main: Vec<Frame>,
+    cleanup: Duration,
+    stop: Duration,
+}
+
+impl Script {
+    fn new(main: Vec<Frame>) -> Self {
+        Self {
+            main,
+            cleanup: Duration::ZERO,
+            stop: Duration::ZERO,
+        }
+    }
+}
+
+#[derive(Default)]
+struct Peer {
+    scripts: Mutex<VecDeque<Script>>,
+    dispatches: AtomicUsize,
+    sessions: AtomicUsize,
+    scope: Mutex<Option<Scope>>,
+    route: Option<Transport>,
+    workers: Mutex<HashMap<WorkerKey, usize>>,
+    approvals: Arc<Mutex<Vec<bool>>>,
+}
+
+impl Adapter for Peer {
+    fn transport(&self) -> Transport {
+        self.route.unwrap_or(Transport::OllamaChat)
+    }
+
+    fn check(&self, profile: &ResolvedProfile) -> Task<'_, AdapterCheck> {
+        let scope = self
+            .scope
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap_or_else(|| profile.scope.clone());
+        let model = profile.profile.model.clone();
+        Box::pin(async move {
+            AdapterCheck {
+                report: CheckReport {
+                    transport: StageStatus::Passed,
+                    provider_version: Some("fixture-1".into()),
+                    ..CheckReport::default()
+                },
+                evidence: [
+                    Capability::StructuredOutput,
+                    Capability::NativeSession,
+                    Capability::Compaction,
+                ]
+                .into_iter()
+                .map(|capability| Evidence {
+                    capability,
+                    status: CapabilityStatus::Verified,
+                    model: model.clone(),
+                    provider_version: "fixture-1".into(),
+                    scope: scope.clone(),
+                    expires: Instant::now() + Duration::from_secs(600),
+                })
+                .collect(),
+            }
+        })
+    }
+
+    fn open(&self, work: Work) -> Task<'_, Result<Box<dyn Exchange>, Diagnostic>> {
+        Box::pin(async move {
+            assert_eq!(work.profile.profile.config.transport(), self.transport());
+            assert!(work.compact || !work.request.messages.is_empty());
+            if let Some(id) = &work.native_session {
+                assert!(!id.is_empty());
+            }
+            self.dispatches.fetch_add(1, Ordering::Relaxed);
+            let mut workers = self.workers.lock().unwrap();
+            let next_worker = workers.len();
+            workers.entry(work.worker_key()).or_insert(next_worker);
+            let script = self
+                .scripts
+                .lock()
+                .unwrap()
+                .pop_front()
+                .ok_or(Diagnostic::TransportFailed)?;
+            Ok(Box::new(Scripted {
+                frames: script.main.into(),
+                cleanup: script.cleanup,
+                stop: script.stop,
+                accepted: false,
+                stopped: false,
+                waiting_until: None,
+                id: work.operation_id,
+                approvals: Arc::clone(&self.approvals),
+            }) as Box<dyn Exchange>)
+        })
+    }
+
+    fn session(&self, work: SessionWork) -> Task<'_, Result<String, Error>> {
+        Box::pin(async move {
+            if work.persistent {
+                assert!(work.profile.policy().unwrap().allow_persistence);
+            }
+            let id = self.sessions.fetch_add(1, Ordering::Relaxed);
+            Ok(work.reference.unwrap_or_else(|| format!("session-{id}")))
+        })
+    }
+}
+
+struct Scripted {
+    frames: VecDeque<Frame>,
+    cleanup: Duration,
+    stop: Duration,
+    accepted: bool,
+    stopped: bool,
+    waiting_until: Option<Instant>,
+    id: u64,
+    approvals: Arc<Mutex<Vec<bool>>>,
+}
+
+impl Exchange for Scripted {
+    fn next(&mut self) -> Task<'_, Result<Option<Record>, Diagnostic>> {
+        Box::pin(async move {
+            if !self.accepted {
+                self.accepted = true;
+                return Ok(Some(Record {
+                    bytes: 1,
+                    kind: RecordKind::Accepted,
+                }));
+            }
+            loop {
+                let Some(frame) = self.frames.front() else {
+                    return Ok(None);
+                };
+                let kind = match frame {
+                    Frame::Wait(duration) => {
+                        let until = *self
+                            .waiting_until
+                            .get_or_insert_with(|| Instant::now() + *duration);
+                        tokio::time::sleep_until(until).await;
+                        self.waiting_until = None;
+                        self.frames.pop_front();
+                        continue;
+                    }
+                    Frame::WaitForStop if !self.stopped => std::future::pending().await,
+                    Frame::WaitForStop => {
+                        self.frames.pop_front();
+                        continue;
+                    }
+                    Frame::Terminal(status) => terminal(self.id, *status, false),
+                    Frame::WrongTerminal => terminal(self.id + 1, FinalStatus::Completed, false),
+                    Frame::RateLimit => terminal(self.id, FinalStatus::Failed, true),
+                    Frame::Usage(usage) => RecordKind::Usage(*usage),
+                    Frame::Approval(known_method) => RecordKind::Approval {
+                        known_method: *known_method,
+                        tool: "PRIVATE_TOOL".to_owned(),
+                    },
+                    Frame::ReadError(error) => {
+                        let error = *error;
+                        self.frames.pop_front();
+                        return Err(error);
+                    }
+                    Frame::Ignored => RecordKind::Other,
+                    Frame::Record(bytes, event) => {
+                        let bytes = *bytes;
+                        let kind = match event {
+                            Event::Text(text) => RecordKind::Text(text.clone()),
+                            Event::Progress => RecordKind::Progress,
+                        };
+                        self.frames.pop_front();
+                        return Ok(Some(Record { bytes, kind }));
+                    }
+                };
+                self.frames.pop_front();
+                return Ok(Some(Record { bytes: 1, kind }));
+            }
+        })
+    }
+
+    fn stop(&mut self) -> Task<'_, ()> {
+        Box::pin(async move {
+            if !self.stop.is_zero() {
+                tokio::time::sleep(self.stop).await;
+            }
+            self.stopped = true;
+        })
+    }
+
+    fn approval(&mut self, allow: bool) {
+        self.approvals.lock().unwrap().push(allow);
+    }
+
+    fn cleanup(&mut self) -> Task<'_, bool> {
+        Box::pin(async move {
+            if !self.cleanup.is_zero() {
+                tokio::time::sleep(self.cleanup).await;
+            }
+            true
+        })
+    }
+}
+
+fn terminal(operation_id: u64, status: FinalStatus, rate_limited: bool) -> RecordKind {
+    RecordKind::Terminal {
+        operation_id,
+        status,
+        effective_model: Some("fixture-model-effective".into()),
+        rate_limited,
+    }
+}
+
+fn connector(scripts: Vec<Script>, route: Option<Transport>) -> (Connector, Arc<Peer>) {
+    let peer = Arc::new(Peer {
+        scripts: Mutex::new(scripts.into()),
+        route,
+        ..Peer::default()
+    });
+    (
+        Connector {
+            inner: Arc::new(Runtime {
+                adapters: vec![peer.clone()],
+                ..Runtime::default()
+            }),
+        },
+        peer,
+    )
+}
+
+fn profile() -> Profile {
+    Profile {
+        id: "fixture".into(),
+        revision: 7,
+        model: "fixture-model".into(),
+        config: ProfileConfig::Ollama(OllamaProfileConfig {
+            endpoint: "http://fixture.invalid:8186".into(),
+            credential: None,
+        }),
+        limits: Limits::default(),
+    }
+}
+
+fn cli_profile() -> Profile {
+    Profile {
+        config: ProfileConfig::Codex(CodexProfileConfig {
+            cli: CliConfig {
+                executable: "/bin/sh".into(),
+                search_path: vec!["/bin".into()],
+                workspace: "/tmp".into(),
+                login_home: "/tmp".into(),
+                environment: BTreeMap::new(),
+                credential: None,
+                policy: CliPolicy {
+                    allow_persistence: true,
+                    ..CliPolicy::default()
+                },
+            },
+            home: None,
+        }),
+        ..profile()
+    }
+}
+
+fn text(value: &str) -> Frame {
+    Frame::Record(value.len(), Event::Text(value.into()))
+}
+
+fn completed() -> Frame {
+    Frame::Terminal(FinalStatus::Completed)
+}
+
+async fn run(connector: &Connector, profile: Profile) -> Operation {
+    connector
+        .run_once(profile, Request::text("fixture input"))
+        .await
+        .unwrap()
+}
+
+#[tokio::test(start_paused = true)]
+async fn completes_one_shot_through_public_api() {
+    let (connector, _) = connector(
+        vec![
+            Script::new(vec![
+                text("a"),
+                Frame::Record(1, Event::Progress),
+                text("b"),
+                completed(),
+            ]),
+            Script::new(vec![text("c"), completed()]),
+        ],
+        None,
+    );
+    let operation = run(&connector, profile()).await;
+    let mut events = operation.events().unwrap();
+    assert_eq!(events.recv().await, Some(Event::Text("a".into())));
+    assert_eq!(events.recv().await, Some(Event::Progress));
+    assert_eq!(events.recv().await, Some(Event::Text("b".into())));
+    assert_eq!(events.recv().await, None);
+    let outcome = operation.result().await;
+    assert_eq!(outcome.status, FinalStatus::Completed);
+    assert_eq!(outcome.text, "ab");
+    assert_eq!(outcome.profile_revision, 7);
+    assert_eq!(outcome.provider, Provider::Ollama);
+    assert_eq!(outcome.transport, Transport::OllamaChat);
+    assert_eq!(outcome.requested_model, "fixture-model");
+    assert_eq!(
+        outcome.effective_model.as_deref(),
+        Some("fixture-model-effective")
+    );
+    let next = run(&connector, profile()).await.result().await;
+    assert_ne!(outcome.operation_id, next.operation_id);
+    assert_eq!(next.status, FinalStatus::Completed);
+    assert_eq!(next.text, "c");
+}
+
+#[tokio::test]
+async fn rejects_before_returning_operation() {
+    let connector = Connector::new();
+    assert!(matches!(
+        connector.run_once(profile(), Request::default()).await,
+        Err(Error::InvalidRequest)
+    ));
+    assert!(matches!(
+        connector.run_once(profile(), Request::text("input")).await,
+        Err(Error::AdapterUnavailable)
+    ));
+    assert_eq!(
+        connector.check(&profile()).await.inference,
+        StageStatus::Unknown
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn keeps_readiness_and_capability_evidence_scoped() {
+    let (connector, peer) = connector(Vec::new(), None);
+    let report = connector.check(&profile()).await;
+    assert_eq!(report.configuration, StageStatus::Passed);
+    assert_eq!(report.transport, StageStatus::Passed);
+    assert_eq!(report.inference, StageStatus::Unknown);
+    let request = Request {
+        output: OutputMode::JsonSchema(serde_json::json!({"type":"string"})),
+        options: ProviderOptions::Ollama {
+            model: Some("untested".into()),
+            think: None,
+            prediction_limit: None,
+        },
+        ..Request::text("fixture")
+    };
+    assert!(matches!(
+        connector.run_once(profile(), request).await,
+        Err(Error::CapabilityUnavailable(Capability::StructuredOutput))
+    ));
+    assert_eq!(peer.dispatches.load(Ordering::Relaxed), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn tolerates_additive_fields_and_events() {
+    let (connector, _) = connector(
+        vec![Script::new(vec![
+            Frame::Ignored,
+            text("ok"),
+            Frame::WrongTerminal,
+            completed(),
+            Frame::Ignored,
+        ])],
+        None,
+    );
+    assert_eq!(
+        run(&connector, profile()).await.result().await.status,
+        FinalStatus::Completed
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn requires_one_correlated_terminal() {
+    let (connector, _) = connector(
+        vec![
+            Script::new(vec![text("partial")]),
+            Script::new(vec![completed(), completed()]),
+            Script::new(vec![Frame::WrongTerminal]),
+        ],
+        None,
+    );
+    for _ in 0..3 {
+        let outcome = run(&connector, profile()).await.result().await;
+        assert_eq!(outcome.status, FinalStatus::Uncertain);
+        assert!(outcome.diagnostics.contains(&Diagnostic::InvalidTerminal));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn preserves_exchange_read_failures() {
+    for (frames, provider_status, status, diagnostic) in [
+        (
+            vec![text("partial"), Frame::ReadError(Diagnostic::WireLimit)],
+            None,
+            FinalStatus::Uncertain,
+            Diagnostic::WireLimit,
+        ),
+        (
+            vec![completed(), Frame::ReadError(Diagnostic::TransportFailed)],
+            Some(FinalStatus::Completed),
+            FinalStatus::Failed,
+            Diagnostic::TransportFailed,
+        ),
+        (
+            vec![completed(), Frame::ReadError(Diagnostic::InvalidTerminal)],
+            Some(FinalStatus::Completed),
+            FinalStatus::Uncertain,
+            Diagnostic::InvalidTerminal,
+        ),
+        (
+            vec![
+                Frame::Terminal(FinalStatus::Refused),
+                Frame::ReadError(Diagnostic::TransportFailed),
+            ],
+            Some(FinalStatus::Refused),
+            FinalStatus::Refused,
+            Diagnostic::TransportFailed,
+        ),
+        (
+            vec![
+                text("partial"),
+                Frame::WaitForStop,
+                Frame::ReadError(Diagnostic::TransportFailed),
+            ],
+            None,
+            FinalStatus::Uncertain,
+            Diagnostic::TransportFailed,
+        ),
+    ] {
+        let cancel = frames
+            .iter()
+            .any(|frame| matches!(frame, Frame::WaitForStop));
+        let (connector, _) = connector(vec![Script::new(frames)], None);
+        let operation = run(&connector, profile()).await;
+        if cancel {
+            assert!(operation.events().unwrap().recv().await.is_some());
+            assert_eq!(operation.cancel().await.status, status);
+        }
+        let outcome = operation.result().await;
+        assert_eq!(outcome.status, status);
+        assert_eq!(outcome.provider_status, provider_status);
+        assert_eq!(outcome.diagnostics, [diagnostic]);
+        assert!(outcome.timings.reconciliation.is_some());
+        assert!(outcome.timings.cleanup.is_some());
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn reports_cleanup_failure_independently_of_terminal_integrity() {
+    for (frames, status, diagnostics) in [
+        (
+            vec![completed()],
+            FinalStatus::Failed,
+            vec![Diagnostic::CleanupFailed],
+        ),
+        (
+            vec![completed(), Frame::Wait(Duration::from_secs(99))],
+            FinalStatus::Uncertain,
+            vec![
+                Diagnostic::NoProgressDeadline,
+                Diagnostic::CleanupFailed,
+                Diagnostic::InvalidTerminal,
+            ],
+        ),
+    ] {
+        let (connector, _) = connector(
+            vec![Script {
+                main: frames,
+                cleanup: Duration::from_secs(9),
+                stop: Duration::ZERO,
+            }],
+            None,
+        );
+        let mut profile = profile();
+        profile.limits.no_progress = Duration::from_secs(1);
+        let outcome = run(&connector, profile).await.result().await;
+        assert_eq!(outcome.status, status);
+        assert_eq!(outcome.provider_status, Some(FinalStatus::Completed));
+        assert_eq!(outcome.diagnostics, diagnostics);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn preserves_failure_after_partial_output() {
+    // The synthetic peer separates the successful HTTP envelope from the
+    // eventual provider result reported by the body.
+    let response = concat!(
+        "HTTP/1.1 200 OK\r\n\r\n",
+        "{\"message\":{\"content\":\"partial\"},\"done\":false}\n",
+        "{\"error\":\"fixture failure\"}\n",
+    );
+    let (headers, body) = response.split_once("\r\n\r\n").unwrap();
+    assert!(headers.starts_with("HTTP/1.1 200 "));
+    let mut body = crate::transport::Records::new(body.as_bytes(), 256, 1024);
+    let delta: serde_json::Value =
+        serde_json::from_slice(&body.next().await.unwrap().unwrap()).unwrap();
+    let failure: serde_json::Value =
+        serde_json::from_slice(&body.next().await.unwrap().unwrap()).unwrap();
+    assert!(failure["error"].is_string());
+    let (connector, _) = connector(
+        vec![Script::new(vec![
+            text(delta["message"]["content"].as_str().unwrap()),
+            Frame::Usage(Usage {
+                input_tokens: Some(2),
+                output_tokens: None,
+            }),
+            Frame::Usage(Usage {
+                input_tokens: None,
+                output_tokens: Some(1),
+            }),
+            Frame::Terminal(FinalStatus::Failed),
+        ])],
+        None,
+    );
+    let outcome = run(&connector, profile()).await.result().await;
+    assert_eq!(outcome.status, FinalStatus::Failed);
+    assert_eq!(outcome.text, "partial");
+    assert_eq!(outcome.provider_status, Some(FinalStatus::Failed));
+    assert_eq!(
+        outcome.usage,
+        Usage {
+            input_tokens: Some(2),
+            output_tokens: Some(1)
+        }
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn validates_structured_results_locally() {
+    let (connector, _) = connector(
+        vec![
+            Script::new(vec![text("\"wrong\""), completed()]),
+            Script::new(vec![text("42"), completed()]),
+        ],
+        None,
+    );
+    let request = Request {
+        output: OutputMode::JsonSchema(serde_json::json!({"type":"integer"})),
+        ..Request::text("fixture")
+    };
+    let rejected = connector
+        .run_once(profile(), request.clone())
+        .await
+        .unwrap()
+        .result()
+        .await;
+    assert_eq!(rejected.provider_status, Some(FinalStatus::Completed));
+    assert_eq!(rejected.status, FinalStatus::Failed);
+    assert_eq!(rejected.diagnostics, [Diagnostic::SchemaInvalid]);
+    let accepted = connector
+        .run_once(profile(), request)
+        .await
+        .unwrap()
+        .result()
+        .await;
+    assert_eq!(accepted.structured, Some(serde_json::json!(42)));
+}
+
+#[tokio::test(start_paused = true)]
+async fn preserves_final_result_after_overflow() {
+    for (count, bytes, overflow) in [
+        (1, 16, Frame::Record(1, Event::Progress)),
+        (4, 2, text("c")),
+    ] {
+        let (connector, _) = connector(
+            vec![
+                Script::new(vec![
+                    text("a"),
+                    text("b"),
+                    overflow,
+                    Frame::Wait(Duration::from_secs(1)),
+                    completed(),
+                ]),
+                Script::new(vec![text("independent"), completed()]),
+            ],
+            Some(Transport::CodexAppServer),
+        );
+        let mut profile = cli_profile();
+        profile.limits.event_count = count;
+        profile.limits.event_bytes = bytes;
+        let first = connector
+            .start_session(profile.clone(), SessionOptions::default())
+            .await
+            .unwrap();
+        let second = connector
+            .start_session(profile, SessionOptions::default())
+            .await
+            .unwrap();
+        let operation = first.send(Request::text("first")).await.unwrap();
+        tokio::task::yield_now().await;
+        let independent = second
+            .send(Request::text("second"))
+            .await
+            .unwrap()
+            .result()
+            .await;
+        assert_eq!(independent.status, FinalStatus::Completed);
+        assert_eq!(independent.timings.total, Duration::ZERO);
+        let first_outcome = operation.result().await;
+        assert_eq!(first_outcome.status, FinalStatus::Completed);
+        assert_eq!(first_outcome.timings.total, Duration::from_secs(1));
+        assert!(
+            first_outcome
+                .diagnostics
+                .contains(&Diagnostic::EventOverflow)
+        );
+        assert_eq!(operation.result().await, first_outcome);
+        let mut events = operation.events().unwrap();
+        assert_eq!(events.recv().await, Some(Event::Text("ab".into())));
+        assert_eq!(events.recv().await, None);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn detaches_provisional_delivery() {
+    let (connector, _) = connector(
+        vec![Script::new(vec![
+            text("partial"),
+            Frame::WaitForStop,
+            Frame::Terminal(FinalStatus::Cancelled),
+        ])],
+        None,
+    );
+    let operation = run(&connector, profile()).await;
+    let mut stream = operation.events().unwrap();
+    stream.recv().await.unwrap();
+    drop(stream);
+    assert!(matches!(operation.events(), Err(EventStreamTaken)));
+    assert_eq!(operation.cancel().await.status, FinalStatus::Cancelled);
+    assert_eq!(operation.result().await, operation.result().await);
+}
+
+#[tokio::test(start_paused = true)]
+async fn cancels_before_dispatch() {
+    let (connector, peer) = connector(
+        vec![Script::new(vec![
+            text("first"),
+            Frame::WaitForStop,
+            completed(),
+        ])],
+        None,
+    );
+    let mut profile = profile();
+    profile.limits.active = 1;
+    let first = run(&connector, profile.clone()).await;
+    first.events().unwrap().recv().await.unwrap();
+    let queued = run(&connector, profile).await;
+    assert_eq!(queued.cancel().await.status, FinalStatus::Cancelled);
+    assert_eq!(peer.dispatches.load(Ordering::Relaxed), 1);
+    assert_eq!(first.cancel().await.status, FinalStatus::Completed);
+}
+
+#[tokio::test(start_paused = true)]
+async fn reconciles_cancel_with_terminal() {
+    for terminal_status in [FinalStatus::Cancelled, FinalStatus::Completed] {
+        let (connector, _) = connector(
+            vec![Script::new(vec![
+                text("partial"),
+                Frame::WaitForStop,
+                Frame::Wait(Duration::from_secs(1)),
+                Frame::Terminal(terminal_status),
+            ])],
+            None,
+        );
+        let operation = run(&connector, profile()).await;
+        operation.events().unwrap().recv().await.unwrap();
+        assert_eq!(operation.cancel().await.status, terminal_status);
+        assert_eq!(
+            operation.result().await.timings.reconciliation,
+            Some(Duration::from_secs(1))
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn reports_uncertain_after_local_abort() {
+    let (connector, _) = connector(
+        vec![Script::new(vec![
+            text("partial"),
+            Frame::Wait(Duration::from_secs(60)),
+        ])],
+        None,
+    );
+    let operation = run(&connector, profile()).await;
+    operation.events().unwrap().recv().await.unwrap();
+    assert_eq!(operation.cancel().await.status, FinalStatus::Uncertain);
+    assert_eq!(operation.result().await.provider_status, None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn surfaces_rate_limit_without_retry() {
+    for headers in [
+        "HTTP/1.1 429 Too Many Requests\r\n",
+        "HTTP/1.1 429 Too Many Requests\r\nRetry-After: 120\r\n",
+    ] {
+        let status = headers.split_ascii_whitespace().nth(1).unwrap();
+        let frame = match status {
+            "429" => Frame::RateLimit,
+            _ => panic!("fixture has unexpected HTTP status"),
+        };
+        let (connector, peer) = connector(vec![Script::new(vec![frame])], None);
+        let outcome = run(&connector, profile()).await.result().await;
+        assert_eq!(outcome.status, FinalStatus::Failed);
+        assert_eq!(outcome.diagnostics, [Diagnostic::RateLimited]);
+        assert_eq!(outcome.timings.total, Duration::ZERO);
+        assert_eq!(peer.dispatches.load(Ordering::Relaxed), 1);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn rejects_cross_scope_resume_before_dispatch() {
+    let (connector, peer) = connector(Vec::new(), Some(Transport::CodexAppServer));
+    let original = cli_profile();
+    let session = connector
+        .start_session(original.clone(), SessionOptions { persistent: true })
+        .await
+        .unwrap();
+    let mut revised = original.clone();
+    revised.revision += 1;
+    let mut workspace = original.clone();
+    if let ProfileConfig::Codex(codex) = &mut workspace.config {
+        codex.cli.workspace = "/".into();
+    }
+    for mismatched in [revised, workspace, profile()] {
+        assert!(matches!(
+            connector
+                .resume_session(mismatched, session.handle().unwrap())
+                .await,
+            Err(Error::SessionScopeMismatch)
+        ));
+    }
+    assert_eq!(peer.sessions.load(Ordering::Relaxed), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn serializes_mutations_across_local_handles() {
+    let (connector, peer) = connector(
+        vec![
+            Script::new(vec![text("first"), Frame::WaitForStop, completed()]),
+            Script::new(vec![text("independent"), completed()]),
+            Script::new(vec![text("second"), completed()]),
+            Script::new(vec![completed()]),
+        ],
+        Some(Transport::CodexAppServer),
+    );
+    let mut profile = cli_profile();
+    profile.limits.active = 2;
+    profile.limits.queued = 1;
+    let first = connector
+        .start_session(profile.clone(), SessionOptions { persistent: true })
+        .await
+        .unwrap();
+    let alias = connector
+        .resume_session(profile.clone(), first.handle().unwrap())
+        .await
+        .unwrap();
+    let independent = connector
+        .start_session(profile, SessionOptions::default())
+        .await
+        .unwrap();
+    let running = first.send(Request::text("first")).await.unwrap();
+    running.events().unwrap().recv().await.unwrap();
+    let queued = alias.send(Request::text("second")).await.unwrap();
+    assert!(matches!(
+        alias.send(Request::text("third")).await,
+        Err(Error::QueueFull)
+    ));
+    tokio::task::yield_now().await;
+    assert_eq!(peer.dispatches.load(Ordering::Relaxed), 1);
+    assert_eq!(
+        independent
+            .send(Request::text("independent"))
+            .await
+            .unwrap()
+            .result()
+            .await
+            .text,
+        "independent"
+    );
+    assert_eq!(running.cancel().await.status, FinalStatus::Completed);
+    assert_eq!(queued.result().await.text, "second");
+    assert_eq!(
+        alias
+            .compact(CompactOptions::default())
+            .await
+            .unwrap()
+            .outcome
+            .status,
+        FinalStatus::Completed
+    );
+    assert_ne!(alias.clear().await.unwrap().native_id, alias.native_id);
+}
+
+#[tokio::test(start_paused = true)]
+async fn denies_unauthorized_tool_requests() {
+    let (connector, peer) = connector(
+        vec![
+            Script::new(vec![Frame::Approval(true)]),
+            Script::new(vec![Frame::Approval(false)]),
+        ],
+        Some(Transport::CodexAppServer),
+    );
+    for _ in 0..2 {
+        let outcome = run(&connector, cli_profile()).await.result().await;
+        assert_ne!(outcome.status, FinalStatus::Completed);
+        assert!(outcome.diagnostics.contains(&Diagnostic::ToolDenied));
+    }
+    assert_eq!(*peer.approvals.lock().unwrap(), [false, false]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn enforces_independent_deadlines() {
+    for (wall, progress, diagnostic) in [
+        (1, 10, Diagnostic::WallDeadline),
+        (10, 1, Diagnostic::NoProgressDeadline),
+    ] {
+        let (connector, peer) = connector(
+            vec![Script {
+                main: vec![text("first"), Frame::Wait(Duration::from_secs(99))],
+                stop: Duration::from_secs(2),
+                cleanup: Duration::from_secs(1),
+            }],
+            None,
+        );
+        let mut profile = profile();
+        profile.limits.active = 1;
+        profile.limits.queue_wait = Duration::from_millis(500);
+        profile.limits.wall_time.default = Duration::from_secs(wall);
+        profile.limits.no_progress = Duration::from_secs(progress);
+        let active = run(&connector, profile.clone()).await;
+        active.events().unwrap().recv().await.unwrap();
+        let queued = run(&connector, profile).await.result().await;
+        assert_eq!(queued.status, FinalStatus::Rejected);
+        assert_eq!(queued.diagnostics, [Diagnostic::QueueDeadline]);
+        let outcome = active.result().await;
+        assert_eq!(outcome.status, FinalStatus::Uncertain);
+        assert_eq!(outcome.diagnostics, [diagnostic]);
+        assert_eq!(outcome.timings.total, Duration::from_secs(7));
+        assert_eq!(outcome.timings.reconciliation, Some(Duration::from_secs(5)));
+        assert_eq!(outcome.timings.cleanup, Some(Duration::from_secs(1)));
+        assert_eq!(peer.dispatches.load(Ordering::Relaxed), 1);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn enforces_limits_after_stream_detaches() {
+    for (record, wire, result, diagnostic) in [
+        (1, 64, 64, Diagnostic::RecordLimit),
+        (64, 2, 64, Diagnostic::WireLimit),
+        (64, 64, 1, Diagnostic::ResultLimit),
+    ] {
+        let (connector, _) = connector(vec![Script::new(vec![text("exceeds"), completed()])], None);
+        let mut profile = profile();
+        profile.limits.record_bytes = record;
+        profile.limits.wire_bytes = wire;
+        profile.limits.result_bytes = result;
+        let operation = run(&connector, profile).await;
+        drop(operation.events().unwrap());
+        let outcome = operation.result().await;
+        assert!(outcome.diagnostics.contains(&diagnostic));
+        assert_ne!(outcome.status, FinalStatus::Completed);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn admits_bounded_work_per_profile_and_origin() {
+    let (connector, peer) = connector(
+        (0..MAX_ACTIVE_PER_ENDPOINT)
+            .map(|_| Script::new(vec![text("active"), Frame::WaitForStop, completed()]))
+            .chain([Script::new(vec![text("other origin"), completed()])])
+            .collect(),
+        None,
+    );
+    let mut original = profile();
+    original.limits.active = MAX_ACTIVE_PER_ENDPOINT;
+    original.limits.queued = 0;
+    let mut active = Vec::new();
+    for _ in 0..MAX_ACTIVE_PER_ENDPOINT {
+        let operation = run(&connector, original.clone()).await;
+        operation.events().unwrap().recv().await.unwrap();
+        active.push(operation);
+    }
+    assert!(matches!(
+        connector
+            .run_once(original.clone(), Request::text("extra"))
+            .await,
+        Err(Error::QueueFull)
+    ));
+
+    let mut same_origin = original.clone();
+    same_origin.id = "other caller".into();
+    let ProfileConfig::Ollama(config) = &mut same_origin.config else {
+        unreachable!()
+    };
+    config.endpoint = "http://FIXTURE.invalid:8186/alternate".into();
+    assert!(matches!(
+        connector
+            .run_once(same_origin.clone(), Request::text("no queue"))
+            .await,
+        Err(Error::QueueFull)
+    ));
+    same_origin.limits.queued = 1;
+    let queued = run(&connector, same_origin.clone()).await;
+    assert!(matches!(
+        connector
+            .run_once(same_origin.clone(), Request::text("queue full"))
+            .await,
+        Err(Error::QueueFull)
+    ));
+    tokio::task::yield_now().await;
+    assert_eq!(
+        peer.dispatches.load(Ordering::Relaxed),
+        MAX_ACTIVE_PER_ENDPOINT
+    );
+
+    let ProfileConfig::Ollama(config) = &mut original.config else {
+        unreachable!()
+    };
+    config.endpoint = "http://other.invalid:8186/".into();
+    assert_eq!(
+        run(&connector, original).await.result().await.text,
+        "other origin"
+    );
+    assert_eq!(queued.cancel().await.status, FinalStatus::Cancelled);
+    let queued = run(&connector, same_origin).await;
+    assert_eq!(queued.cancel().await.status, FinalStatus::Cancelled);
+    for operation in active {
+        assert_eq!(operation.cancel().await.status, FinalStatus::Completed);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn admits_waiting_work_when_a_shared_worker_frees() {
+    let (connector, peer) = connector(
+        (0..MAX_ACTIVE_WORKERS)
+            .map(|_| Script::new(vec![text("active"), Frame::WaitForStop, completed()]))
+            .chain([Script::new(vec![text("admitted"), completed()])])
+            .collect(),
+        None,
+    );
+    let mut active = Vec::new();
+    for index in 0..MAX_ACTIVE_WORKERS {
+        let mut profile = profile();
+        let ProfileConfig::Ollama(config) = &mut profile.config else {
+            unreachable!()
+        };
+        config.endpoint = format!("http://origin-{index}.invalid");
+        let operation = run(&connector, profile).await;
+        operation.events().unwrap().recv().await.unwrap();
+        active.push(operation);
+    }
+    let mut waiting_profile = profile();
+    waiting_profile.limits.queued = 1;
+    let waiting = run(&connector, waiting_profile.clone()).await;
+    assert!(matches!(
+        connector
+            .run_once(waiting_profile, Request::text("extra"))
+            .await,
+        Err(Error::QueueFull)
+    ));
+    tokio::task::yield_now().await;
+    assert_eq!(peer.dispatches.load(Ordering::Relaxed), MAX_ACTIVE_WORKERS);
+    assert_eq!(
+        active.pop().unwrap().cancel().await.status,
+        FinalStatus::Completed
+    );
+    assert_eq!(waiting.result().await.text, "admitted");
+    for operation in active {
+        assert_eq!(operation.cancel().await.status, FinalStatus::Completed);
+    }
+}
+
+#[test]
+fn publishes_uncertainty_if_the_runtime_stops() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap();
+    let (operation, mut events) = runtime.block_on(async {
+        let (connector, _) = connector(
+            vec![Script::new(vec![text("started"), Frame::WaitForStop])],
+            None,
+        );
+        let operation = run(&connector, profile()).await;
+        let mut events = operation.events().unwrap();
+        assert_eq!(events.recv().await, Some(Event::Text("started".into())));
+        (operation, events)
+    });
+    drop(runtime);
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        assert_eq!(events.recv().await, None);
+        let outcome = operation.result().await;
+        assert_eq!(outcome.status, FinalStatus::Uncertain);
+        assert_eq!(outcome.diagnostics, [Diagnostic::TransportFailed]);
+    });
+}
+
+#[tokio::test]
+async fn scopes_codex_reuse_to_resolved_home() {
+    let (connector, peer) = connector(
+        (0..4).map(|_| Script::new(vec![completed()])).collect(),
+        Some(Transport::CodexAppServer),
+    );
+    let directories = crate::transport::tests::FixtureDirs::new();
+    let mut original = cli_profile();
+    let ProfileConfig::Codex(codex) = &mut original.config else {
+        unreachable!()
+    };
+    codex.home = Some(directories.first.clone());
+    let cached = ResolvedProfile::resolve(&original).unwrap();
+    *peer.scope.lock().unwrap() = Some(cached.scope);
+    let session = connector
+        .start_session(original.clone(), SessionOptions { persistent: true })
+        .await
+        .unwrap();
+    for _ in 0..2 {
+        assert_eq!(
+            run(&connector, original.clone())
+                .await
+                .result()
+                .await
+                .status,
+            FinalStatus::Completed
+        );
+    }
+    assert_eq!(peer.workers.lock().unwrap().len(), 1);
+    let mut moved = original.clone();
+    let ProfileConfig::Codex(codex) = &mut moved.config else {
+        unreachable!()
+    };
+    codex.home = Some(directories.second.clone());
+    let mut revised = original;
+    revised.revision += 1;
+    for (index, changed) in [moved, revised].into_iter().enumerate() {
+        assert_eq!(
+            run(&connector, changed.clone()).await.result().await.status,
+            FinalStatus::Completed
+        );
+        assert_eq!(peer.workers.lock().unwrap().len(), index + 2);
+        assert!(
+            connector
+                .check(&changed)
+                .await
+                .capabilities
+                .contains(&(Capability::NativeSession, CapabilityStatus::Unknown))
+        );
+        assert!(matches!(
+            connector
+                .resume_session(changed, session.handle().unwrap())
+                .await,
+            Err(Error::SessionScopeMismatch)
+        ));
+    }
+}
+
+#[tokio::test]
+async fn redacts_private_diagnostic_fields() {
+    use tracing::{Event as TraceEvent, Metadata, Subscriber, span};
+
+    const CAPTURE_ID: u64 = u64::MAX / 2;
+    #[derive(Default)]
+    struct Capture(Arc<Mutex<String>>);
+    impl Subscriber for Capture {
+        fn max_level_hint(&self) -> Option<tracing::metadata::LevelFilter> {
+            Some(tracing::metadata::LevelFilter::TRACE)
+        }
+        fn enabled(&self, _: &Metadata<'_>) -> bool {
+            true
+        }
+        fn new_span(&self, _: &span::Attributes<'_>) -> span::Id {
+            span::Id::from_u64(1)
+        }
+        fn record(&self, _: &span::Id, _: &span::Record<'_>) {}
+        fn record_follows_from(&self, _: &span::Id, _: &span::Id) {}
+        fn event(&self, event: &TraceEvent<'_>) {
+            use std::fmt::Write;
+            #[derive(Default)]
+            struct Values {
+                id: Option<u64>,
+                text: String,
+            }
+            impl tracing::field::Visit for Values {
+                fn record_u64(&mut self, field: &tracing::field::Field, value: u64) {
+                    if field.name() == "operation_id" {
+                        self.id = Some(value);
+                    }
+                }
+                fn record_debug(
+                    &mut self,
+                    field: &tracing::field::Field,
+                    value: &dyn std::fmt::Debug,
+                ) {
+                    writeln!(self.text, "{}={value:?}", field.name()).unwrap();
+                }
+            }
+            let mut fields = Values::default();
+            event.record(&mut fields);
+            if matches!(fields.id, Some(id) if id == CAPTURE_ID || id == CAPTURE_ID + 1) {
+                self.0.lock().unwrap().push_str(&fields.text);
+            }
+        }
+        fn enter(&self, _: &span::Id) {}
+        fn exit(&self, _: &span::Id) {}
+    }
+
+    let capture = Capture::default();
+    let output = Arc::clone(&capture.0);
+    tracing::subscriber::set_global_default(capture).unwrap();
+    let (connector, _) = connector(
+        vec![
+            Script::new(vec![text("PRIVATE_OUTPUT"), completed()]),
+            Script::new(vec![text("PRIVATE_OUTPUT"), Frame::Approval(false)]),
+        ],
+        Some(Transport::CodexAppServer),
+    );
+    connector.inner.next_id.store(CAPTURE_ID, Ordering::Relaxed);
+    let mut profile = cli_profile();
+    let ProfileConfig::Codex(codex) = &mut profile.config else {
+        unreachable!()
+    };
+    codex.cli.credential = Some(crate::CredentialRef("PRIVATE_SECRET".into()));
+    codex
+        .cli
+        .environment
+        .insert("PRIVATE_SECRET".into(), "PRIVATE_SECRET".into());
+    profile.model = "PRIVATE_ACCOUNT".into();
+    for expected in [FinalStatus::Completed, FinalStatus::Uncertain] {
+        let outcome = connector
+            .run_once(profile.clone(), Request::text("PRIVATE_PROMPT"))
+            .await
+            .unwrap()
+            .result()
+            .await;
+        assert_eq!(outcome.status, expected);
+    }
+    let output = output.lock().unwrap();
+    assert!(output.contains("Completed"), "captured fields: {output:?}");
+    assert!(output.contains("ToolDenied"), "captured fields: {output:?}");
+    for sentinel in [
+        "PRIVATE_PROMPT",
+        "PRIVATE_OUTPUT",
+        "PRIVATE_SECRET",
+        "PRIVATE_ACCOUNT",
+        "PRIVATE_TOOL",
+        "/tmp",
+    ] {
+        assert!(!output.contains(sentinel));
+    }
+}

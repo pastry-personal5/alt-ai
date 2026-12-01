@@ -1,0 +1,12 @@
+//! Asynchronous connector contracts for application-managed AI requests.
+
+mod api;
+mod operation;
+mod profile;
+mod runtime;
+mod transport;
+
+pub use api::*;
+pub use operation::{EventStream, Operation};
+pub use profile::*;
+pub use runtime::{Connector, Session};

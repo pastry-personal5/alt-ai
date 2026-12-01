@@ -6,6 +6,7 @@ Records owner decisions and changes to the Phase 1 plan.
 
 ## Entries
 
+- 2026-12-01 — Project owner — Added P1-M9 for GU parity and cutover and P1-M10 for BU's Ollama migration. Detailed milestone plans are deferred.
 - 2026-12-01 — Project owner — Requested caller-supplied connector configuration, including a custom Codex home. See the [profile contract](../architecture.md#caller-supplied-configuration).
 - 2026-12-01 — Project owner — Set Ollama's 1.0.0 reference model to `qwen3.6:35b-a3b` for connector testing and capability evidence.
 - 2026-12-01 — Project owner — Approved live smoke testing, the provider-neutral API baseline, the sanitized evidence index, and free adoption of compatible implementation dependencies when needed. Ollama uses the local endpoint on port `8186`.

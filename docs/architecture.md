@@ -2,7 +2,7 @@
 
 Status: Active
 
-This document specifies the `alt-ai` 1.0.0 library contract and the boundaries between callers, the runtime, and provider adapters. The recorded smoke tests establish provider behavior on the reference Mac, and P1-M3 will build the Rust scaffold and exercise the library contract with deterministic fixtures. See the [Phase 1 plan](phase-1/phase-1.md) and [provider evidence](phase-1/evidence/README.md).
+This document specifies the `alt-ai` 1.0.0 library contract and the boundaries between callers, the runtime, and provider adapters. The recorded smoke tests establish provider behavior on the reference Mac. The P1-M3 Rust scaffold exercises the library contract with deterministic fixtures. See the [Phase 1 plan](phase-1/phase-1.md) and [provider evidence](phase-1/evidence/README.md).
 
 ## Architectural goals
 
@@ -117,7 +117,7 @@ Every outcome carries an operation ID, provider, transport, profile revision, re
 ## Request lifecycle
 
 1. **Prepare.** Resolve the caller's revisioned profile into an immutable launch snapshot. Validate content, output mode, provider options, limits, and locally knowable capability requirements before admitting work.
-2. **Admit.** Enforce queue, active-worker, endpoint, profile, and session limits. A cancellation that removes queued work prevents dispatch.
+2. **Admit.** Reserve active capacity across the worker, endpoint, profile, and session limits together. Work waiting on any active limit counts against the profile's queue. A cancellation that removes queued work prevents dispatch.
 3. **Check and dispatch.** Run the bounded route-specific preflight or handshake when required and resolve remaining capability checks before sending the turn. Record dispatch and any stronger acceptance or progress evidence separately.
 4. **Stream.** Decode bounded records and route them by validated IDs. Ignore additive fields and unrelated events while preserving correlation. Queue overflow affects provisional delivery only. An exceeded wire, record, final-output, or operation limit can trigger a stop.
 5. **Reconcile.** Evaluate the matching terminal, applicable process exit or HTTP response checks, and final output. On cancellation, timeout, disconnect, or protocol failure, use the strongest available terminal evidence and preserve unresolved provider state.
@@ -198,7 +198,7 @@ Live smoke tests on the reference Mac establish provider behavior for the record
 
 Dependency adoption follows the repository approval and license rules. Record the exact feature selection and lockfile evidence and run the implementation gate. See the [dependency proposals](phase-1/milestone-02-architecture-architecture.md#dependency-candidates).
 
-P1-M3 starts with public types, profile identity, and fake transports that exercise the operation lifecycle. Use the contract tests to verify result retrieval, cancellation, and session isolation before wiring in live provider behavior. See the [P1-M2 handoff](phase-1/milestone-02-architecture-architecture.md#evidence-and-handoff).
+The P1-M3 scaffold implements public types, profile identity, and the shared operation lifecycle. The built-in connector performs local profile checks and reports unavailable provider routes. Private scripted exchanges verify result retrieval, cancellation, and session isolation. P1-M4 adds the first production adapter through the same boundary. See the [scaffolding handoff](phase-1/milestone-03-scaffolding-architecture.md#handoff-to-p1-m4).
 
 ## Release scope
 
