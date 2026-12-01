@@ -11,6 +11,10 @@ use std::{
 };
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
+fn args(values: &[&str]) -> Vec<OsString> {
+    values.iter().map(OsString::from).collect()
+}
+
 pub(crate) struct FixtureDirs {
     root: PathBuf,
     pub(crate) first: PathBuf,
@@ -152,7 +156,8 @@ async fn uses_profile_codex_home_for_probe_and_worker() {
 
     async fn observe(profile: &ResolvedProfile, role: &str) -> String {
         let command = r#"printf '%s\n%s\n%s\n' "$1" "${CODEX_HOME-unset}" "$HOME""#;
-        let mut child = ChildPeer::spawn(profile, ["-c", command, "fixture", role]).unwrap();
+        let mut child =
+            ChildPeer::spawn(profile, &args(&["-c", command, "fixture", role]), &[]).unwrap();
         let mut output = String::new();
         child
             .take_stdout()
@@ -229,7 +234,7 @@ async fn bounds_supervised_cleanup() {
     let dirs = FixtureDirs::new();
     let profile = ResolvedProfile::resolve(&codex_profile(&dirs, None)).unwrap();
     let command = "trap '' TERM; printf 'ready\\n'; while :; do sleep 30; done";
-    let mut child = ChildPeer::spawn(&profile, ["-c", command]).unwrap();
+    let mut child = ChildPeer::spawn(&profile, &args(&["-c", command]), &[]).unwrap();
     let mut stdout = BufReader::new(child.take_stdout().unwrap());
     let mut ready = String::new();
     timeout(Duration::from_secs(2), stdout.read_line(&mut ready))
@@ -262,7 +267,7 @@ async fn drains_stderr_with_a_bounded_tail() {
     profile.limits.stderr_bytes = 4;
     let profile = ResolvedProfile::resolve(&profile).unwrap();
     let command = "head -c 2097152 /dev/zero >&2 && printf private-tail >&2";
-    let mut child = ChildPeer::spawn(&profile, ["-c", command]).unwrap();
+    let mut child = ChildPeer::spawn(&profile, &args(&["-c", command]), &[]).unwrap();
     let exit = timeout(Duration::from_secs(5), child.wait())
         .await
         .unwrap()
@@ -292,7 +297,7 @@ async fn shutdown_reaps_an_exited_child() {
 
     let dirs = FixtureDirs::new();
     let profile = ResolvedProfile::resolve(&codex_profile(&dirs, None)).unwrap();
-    let mut child = ChildPeer::spawn(&profile, ["-c", "printf done"]).unwrap();
+    let mut child = ChildPeer::spawn(&profile, &args(&["-c", "printf done"]), &[]).unwrap();
     let mut output = String::new();
     child
         .take_stdout()
@@ -364,7 +369,8 @@ async fn interrupt_signals_only_the_cli() {
     let profile = ResolvedProfile::resolve(&codex_profile(&dirs, None)).unwrap();
     let mut child = ChildPeer::spawn(
         &profile,
-        ["-c", r#"exec /usr/bin/perl -e "$1""#, "fixture", script],
+        &args(&["-c", r#"exec /usr/bin/perl -e "$1""#, "fixture", script]),
+        &[],
     )
     .unwrap();
     let mut stdout = BufReader::new(child.take_stdout().unwrap());
@@ -408,7 +414,8 @@ const HELPERS: &str = r#"
 "#;
 
 async fn spawn_helpers(profile: &ResolvedProfile, mode: &str) -> (ChildPeer, Vec<(i32, Process)>) {
-    let mut child = ChildPeer::spawn(profile, ["-c", HELPERS, "fixture", mode]).unwrap();
+    let mut child =
+        ChildPeer::spawn(profile, &args(&["-c", HELPERS, "fixture", mode]), &[]).unwrap();
     let mut stdout = BufReader::new(child.take_stdout().unwrap());
     let mut helpers = Vec::new();
     for _ in 0..2 {
@@ -512,7 +519,7 @@ async fn reports_unstoppable_helpers() {
     let dirs = FixtureDirs::new();
     let profile = ResolvedProfile::resolve(&codex_profile(&dirs, None)).unwrap();
     for (case, clean) in [("present", false), ("failed", false), ("stale", true)] {
-        let mut child = ChildPeer::spawn(&profile, ["-c", "read line"]).unwrap();
+        let mut child = ChildPeer::spawn(&profile, &args(&["-c", "read line"]), &[]).unwrap();
         let replaced = Arc::new(AtomicBool::new(false));
         let signals = Arc::new(Mutex::new(Vec::new()));
         child.inspector = Box::new(FakeInspector {
@@ -557,7 +564,8 @@ async fn drop_stops_known_helpers() {
 async fn dropped_wait_can_resume() {
     let dirs = FixtureDirs::new();
     let profile = ResolvedProfile::resolve(&codex_profile(&dirs, None)).unwrap();
-    let mut child = ChildPeer::spawn(&profile, ["-c", "while :; do sleep 30; done"]).unwrap();
+    let mut child =
+        ChildPeer::spawn(&profile, &args(&["-c", "while :; do sleep 30; done"]), &[]).unwrap();
     tokio::select! {
         biased;
         exit = child.wait() => panic!("unexpected exit: {exit:?}"),
@@ -639,7 +647,7 @@ async fn kill_includes_children_forked_after_the_snapshot() {
     let dirs = FixtureDirs::new();
     let profile = ResolvedProfile::resolve(&codex_profile(&dirs, None)).unwrap();
     for dropped in [false, true] {
-        let mut child = ChildPeer::spawn(&profile, ["-c", "read line"]).unwrap();
+        let mut child = ChildPeer::spawn(&profile, &args(&["-c", "read line"]), &[]).unwrap();
         let inspector = ForkingInspector {
             leader: child.group,
             ..Default::default()
@@ -656,4 +664,232 @@ async fn kill_includes_children_forked_after_the_snapshot() {
             assert!(inspector.sent(pid, libc::SIGKILL), "{dropped} {pid}");
         }
     }
+}
+
+fn pipe(
+    input: tokio::io::DuplexStream,
+    output: tokio::io::DuplexStream,
+    limits: &Limits,
+) -> CliPipe {
+    CliPipe::scripted(input, output, limits, ExitStatus::from_raw(0))
+}
+
+#[tokio::test]
+async fn pipe_reads_while_writing() {
+    use tokio::io::AsyncReadExt;
+
+    let (input, mut peer_input) = tokio::io::duplex(64);
+    let (mut peer_output, output) = tokio::io::duplex(64);
+    let mut pipe = pipe(input, output, &Limits::default());
+    let prompt: Vec<u8> = (0..4096).map(|index| b'a' + (index % 26) as u8).collect();
+    let records: Vec<Vec<u8>> = (0..64)
+        .map(|index| format!("{index:063}").into_bytes())
+        .collect();
+    pipe.queue_prompt(prompt.clone());
+    pipe.close_input();
+    let peer = async {
+        for record in &records {
+            peer_output.write_all(record).await.unwrap();
+            peer_output.write_all(b"\n").await.unwrap();
+        }
+        let mut received = Vec::new();
+        peer_input.read_to_end(&mut received).await.unwrap();
+        drop(peer_output);
+        received
+    };
+    let client = async {
+        let mut seen = Vec::new();
+        while let Some(record) = pipe.next().await.unwrap() {
+            seen.push(record);
+        }
+        seen
+    };
+    let (received, seen) = timeout(Duration::from_secs(2), async { tokio::join!(peer, client) })
+        .await
+        .unwrap();
+    assert_eq!(received, prompt);
+    assert_eq!(seen, records);
+}
+
+/// Polls `next()` until it's pending, then drops it.
+async fn poll_and_drop(pipe: &mut CliPipe) {
+    tokio::select! {
+        biased;
+        result = pipe.next() => panic!("unexpected result: {result:?}"),
+        () = std::future::ready(()) => {}
+    }
+}
+
+#[tokio::test]
+async fn dropped_pipe_poll_keeps_its_place() {
+    use tokio::io::AsyncReadExt;
+
+    let (input, mut peer_input) = tokio::io::duplex(4);
+    let (mut peer_output, output) = tokio::io::duplex(64);
+    let mut pipe = pipe(input, output, &Limits::default());
+    pipe.queue_prompt(b"exact prompt".to_vec());
+    pipe.close_input();
+    peer_output.write_all(b"par").await.unwrap();
+    poll_and_drop(&mut pipe).await;
+
+    let mut first = [0; 4];
+    peer_input.read_exact(&mut first).await.unwrap();
+    assert_eq!(&first, b"exac");
+    let peer = async {
+        let mut rest = Vec::new();
+        peer_input.read_to_end(&mut rest).await.unwrap();
+        peer_output.write_all(b"tial\n").await.unwrap();
+        rest
+    };
+    let (rest, record) = timeout(Duration::from_secs(2), async {
+        tokio::join!(peer, pipe.next())
+    })
+    .await
+    .unwrap();
+    assert_eq!(rest, b"t prompt");
+    assert_eq!(record, Ok(Some(b"partial".to_vec())));
+}
+
+#[tokio::test]
+async fn broken_input_keeps_buffered_result() {
+    let (input, peer_input) = tokio::io::duplex(4);
+    let (mut peer_output, output) = tokio::io::duplex(64);
+    let mut pipe = pipe(input, output, &Limits::default());
+    pipe.queue_prompt(b"longer than the pipe".to_vec());
+    poll_and_drop(&mut pipe).await;
+    peer_output.write_all(b"{\"result\":1}\n").await.unwrap();
+    drop((peer_input, peer_output));
+    assert_eq!(pipe.next().await, Ok(Some(b"{\"result\":1}".to_vec())));
+    assert_eq!(pipe.next().await, Ok(None));
+}
+
+#[tokio::test]
+async fn buffered_returns_only_records_already_read() {
+    let (input, _peer_input) = tokio::io::duplex(4);
+    let (mut peer_output, output) = tokio::io::duplex(64);
+    let mut pipe = pipe(input, output, &Limits::default());
+    peer_output.write_all(b"one\ntwo\nthr").await.unwrap();
+    assert_eq!(pipe.next().await, Ok(Some(b"one".to_vec())));
+    peer_output.write_all(b"ee\n").await.unwrap();
+    assert_eq!(pipe.buffered(), Ok(Some(b"two".to_vec())));
+    assert_eq!(pipe.buffered(), Ok(None));
+    assert_eq!(pipe.next().await, Ok(Some(b"three".to_vec())));
+}
+
+#[tokio::test]
+async fn control_queue_reserves_cancellation() {
+    let (input, _peer_input) = tokio::io::duplex(4);
+    let (_peer_output, output) = tokio::io::duplex(4);
+    let mut pipe = pipe(input, output, &Limits::default());
+    // The prompt has its own limit and doesn't use this budget.
+    pipe.queue_prompt(vec![b'p'; 2 * CONTROL_BYTES]);
+    let normal = vec![b'n'; CONTROL_BYTES - CANCEL_BYTES];
+    assert_eq!(pipe.queue_control(normal, false), Ok(()));
+    assert_eq!(
+        pipe.queue_control(vec![b'x'], false),
+        Err(Diagnostic::TransportFailed)
+    );
+    assert_eq!(pipe.queue_control(vec![b'c'; CANCEL_BYTES], true), Ok(()));
+    assert_eq!(
+        pipe.queue_control(vec![b'c'], true),
+        Err(Diagnostic::TransportFailed)
+    );
+}
+
+fn claude_profile(dirs: &FixtureDirs, environment: &[(&str, &str)]) -> ResolvedProfile {
+    let mut profile = codex_profile(dirs, None);
+    let ProfileConfig::Codex(codex) = profile.config else {
+        unreachable!()
+    };
+    let mut cli = codex.cli;
+    cli.environment = environment
+        .iter()
+        .map(|(name, value)| (name.into(), value.into()))
+        .collect();
+    profile.config = ProfileConfig::Claude(cli);
+    ResolvedProfile::resolve(&profile).unwrap()
+}
+
+#[tokio::test]
+async fn child_environment_is_exact() {
+    let dirs = FixtureDirs::new();
+    let profile = claude_profile(&dirs, &[("LANG", "C"), ("SHARED", "profile")]);
+    let env = [("SHARED", "adapter"), ("ADAPTER", "1")]
+        .map(|(name, value)| (OsString::from(name), OsString::from(value)));
+    let script = args(&["-c", "pwd -P; /usr/bin/env; true"]);
+    let mut pipe = CliPipe::spawn(&profile, &script, &env).unwrap();
+    pipe.close_input();
+    let mut lines = Vec::new();
+    while let Some(record) = pipe.next().await.unwrap() {
+        lines.push(String::from_utf8(record).unwrap());
+    }
+    assert!(pipe.wait().await.unwrap().success());
+    assert!(pipe.shutdown(Duration::from_secs(2)).await);
+
+    let root = dirs.root.canonicalize().unwrap().display().to_string();
+    assert_eq!(lines.remove(0), root);
+    // `/bin/sh` sets these itself.
+    lines.retain(|line| {
+        !["PWD=", "SHLVL=", "_="]
+            .iter()
+            .any(|name| line.starts_with(name))
+    });
+    lines.sort();
+    let mut expected = vec![
+        "ADAPTER=1".to_owned(),
+        format!("HOME={root}"),
+        "LANG=C".to_owned(),
+        "PATH=/bin:/usr/bin".to_owned(),
+        "SHARED=adapter".to_owned(),
+    ];
+    expected.sort();
+    assert_eq!(lines, expected);
+}
+
+#[tokio::test]
+async fn probe_is_bounded_and_cleaned_up() {
+    let dirs = FixtureDirs::new();
+    let mut profile = claude_profile(&dirs, &[]);
+    profile.profile.limits.record_bytes = 8;
+    let run = async |script: &str| probe(&profile, &args(&["-c", script]), &[]).await;
+
+    let (exit, output) = run("printf 12345678; exit 3").await.unwrap();
+    assert_eq!((exit.code(), output), (Some(3), b"12345678".to_vec()));
+    assert!(matches!(
+        run("printf 123456789").await,
+        Err(Diagnostic::RecordLimit)
+    ));
+
+    let pid_file = dirs.first.join("pid");
+    let script = format!(
+        "echo $$ > '{}'; while :; do sleep 30; done",
+        pid_file.display()
+    );
+    let stalled = args(&["-c", &script]);
+    let mut stalled = Box::pin(probe(&profile, &stalled, &[]));
+    let pid = timeout(Duration::from_secs(5), async {
+        loop {
+            tokio::select! {
+                result = &mut stalled => panic!("unexpected result: {result:?}"),
+                () = tokio::time::sleep(Duration::from_millis(10)) => {}
+            }
+            let text = std::fs::read_to_string(&pid_file).unwrap_or_default();
+            if let Ok(pid) = text.trim().parse::<i32>() {
+                break pid;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    let process = SystemInspector.inspect(pid).unwrap().unwrap();
+    let guard = KillOnDrop(vec![(pid, process)]);
+    drop(stalled);
+    std::fs::remove_file(&pid_file).unwrap();
+    timeout(Duration::from_secs(2), async {
+        while !guard.0.iter().all(exited) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
 }

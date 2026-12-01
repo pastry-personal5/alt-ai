@@ -5,6 +5,7 @@ mod ollama;
 mod operation;
 mod profile;
 mod runtime;
+#[allow(dead_code)] // Temporary, until an adapter uses the CLI code.
 mod transport;
 
 pub use api::*;
