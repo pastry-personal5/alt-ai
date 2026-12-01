@@ -4,7 +4,10 @@ use std::{
     collections::BTreeMap,
     os::unix::process::ExitStatusExt,
     path::PathBuf,
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
 };
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
@@ -157,7 +160,7 @@ async fn uses_profile_codex_home_for_probe_and_worker() {
             .read_to_string(&mut output)
             .await
             .unwrap();
-        assert!(child.wait().await.unwrap().exit.success());
+        assert!(child.wait().await.unwrap().success());
         output
     }
     let dirs = FixtureDirs::new();
@@ -260,10 +263,397 @@ async fn drains_stderr_with_a_bounded_tail() {
     let profile = ResolvedProfile::resolve(&profile).unwrap();
     let command = "head -c 2097152 /dev/zero >&2 && printf private-tail >&2";
     let mut child = ChildPeer::spawn(&profile, ["-c", command]).unwrap();
-    let report = timeout(Duration::from_secs(5), child.wait())
+    let exit = timeout(Duration::from_secs(5), child.wait())
         .await
         .unwrap()
         .unwrap();
-    assert!(report.exit.success());
+    assert!(exit.success());
     assert_eq!(child.stderr_tail().await.unwrap(), b"tail".to_vec());
+}
+
+/// Waits until the child has exited, without reaping it.
+fn await_unreaped_exit(pid: i32) {
+    let mut info = std::mem::MaybeUninit::<libc::siginfo_t>::zeroed();
+    // SAFETY: `info` is valid for writes, and `WNOWAIT` leaves the child waitable.
+    let result = unsafe {
+        libc::waitid(
+            libc::P_PID,
+            pid as libc::id_t,
+            info.as_mut_ptr(),
+            libc::WEXITED | libc::WNOWAIT,
+        )
+    };
+    assert_eq!(result, 0, "{}", io::Error::last_os_error());
+}
+
+#[tokio::test]
+async fn shutdown_reaps_an_exited_child() {
+    use tokio::io::AsyncReadExt;
+
+    let dirs = FixtureDirs::new();
+    let profile = ResolvedProfile::resolve(&codex_profile(&dirs, None)).unwrap();
+    let mut child = ChildPeer::spawn(&profile, ["-c", "printf done"]).unwrap();
+    let mut output = String::new();
+    child
+        .take_stdout()
+        .unwrap()
+        .read_to_string(&mut output)
+        .await
+        .unwrap();
+    assert_eq!(output, "done");
+    await_unreaped_exit(child.group);
+    let report = child.shutdown(Duration::from_millis(400)).await.unwrap();
+    assert!(report.exit.success() && report.clean && !report.escalated);
+}
+
+#[test]
+fn preserves_group_permission_errors() {
+    for reaped in [false, true] {
+        for exists in [false, true] {
+            let check = |code| {
+                group_signal_result(io::Error::from_raw_os_error(code), reaped, exists)
+                    .map_err(|error| error.raw_os_error())
+            };
+            let expected = if reaped && !exists {
+                Ok(())
+            } else {
+                Err(Some(libc::EPERM))
+            };
+            assert_eq!(check(libc::EPERM), expected, "{reaped} {exists}");
+            assert_eq!(check(libc::ESRCH), Ok(()));
+            assert_eq!(check(libc::EINVAL), Err(Some(libc::EINVAL)));
+        }
+    }
+}
+
+async fn line(stdout: &mut (impl AsyncBufRead + Unpin)) -> String {
+    let mut line = String::new();
+    timeout(Duration::from_secs(5), stdout.read_line(&mut line))
+        .await
+        .unwrap()
+        .unwrap();
+    line.trim_end().to_owned()
+}
+
+#[tokio::test]
+async fn interrupt_signals_only_the_cli() {
+    // Perl can handle SIGINT even where a shell starts background jobs ignoring it.
+    // SIGUSR1 can be handled before a pending SIGINT, so the helper reports
+    // only after another pass through its loop.
+    let script = r#"
+        $| = 1;
+        my $helper = fork;
+        if ($helper == 0) {
+            $SIG{INT} = sub { print "helper int\n" };
+            my $passes = 0;
+            $SIG{USR1} = sub { $passes = 1 };
+            print "ready\n";
+            while (1) {
+                select undef, undef, undef, 0.05;
+                if ($passes && $passes++ > 2) {
+                    print "helper done\n";
+                    $passes = 0;
+                }
+            }
+        }
+        $SIG{INT} = sub { print "cli int\n"; kill "USR1", $helper };
+        print "ready\n";
+        select undef, undef, undef, 0.05 while 1;
+    "#;
+    let dirs = FixtureDirs::new();
+    let profile = ResolvedProfile::resolve(&codex_profile(&dirs, None)).unwrap();
+    let mut child = ChildPeer::spawn(
+        &profile,
+        ["-c", r#"exec /usr/bin/perl -e "$1""#, "fixture", script],
+    )
+    .unwrap();
+    let mut stdout = BufReader::new(child.take_stdout().unwrap());
+    assert_eq!(line(&mut stdout).await, "ready");
+    assert_eq!(line(&mut stdout).await, "ready");
+    child.interrupt().unwrap();
+    assert_eq!(line(&mut stdout).await, "cli int");
+    assert_eq!(line(&mut stdout).await, "helper done");
+
+    // Control: the helper does report a SIGINT sent to the whole group.
+    signal_group(child.group, libc::SIGINT).unwrap();
+    let mut seen = Vec::new();
+    for _ in 0..3 {
+        seen.push(line(&mut stdout).await);
+    }
+    assert!(seen.contains(&"helper int".to_owned()), "{seen:?}");
+
+    child.shutdown(Duration::from_secs(2)).await.unwrap();
+    child.wait().await.unwrap();
+    assert_eq!(
+        child.interrupt().unwrap_err().kind(),
+        io::ErrorKind::NotFound
+    );
+}
+
+/// Starts one helper in the CLI's group and one in its own group. Both print
+/// their PID and ignore stdin EOF and SIGTERM. The CLI then waits for input.
+const HELPERS: &str = r#"
+    [ "$1" = forced ] && trap '' TERM
+    helper='trap "" TERM HUP; echo $$; while :; do sleep 30; done'
+    /bin/sh -c "$helper" </dev/null &
+    set -m
+    /bin/sh -c "$helper" </dev/null &
+    set +m
+    read go
+    case "$1" in
+        exit) exit 0 ;;
+        crash) kill -KILL $$ ;;
+        forced) while :; do sleep 30; done ;;
+    esac
+"#;
+
+async fn spawn_helpers(profile: &ResolvedProfile, mode: &str) -> (ChildPeer, Vec<(i32, Process)>) {
+    let mut child = ChildPeer::spawn(profile, ["-c", HELPERS, "fixture", mode]).unwrap();
+    let mut stdout = BufReader::new(child.take_stdout().unwrap());
+    let mut helpers = Vec::new();
+    for _ in 0..2 {
+        let pid = line(&mut stdout).await.parse().unwrap();
+        helpers.push((pid, SystemInspector.inspect(pid).unwrap().unwrap()));
+    }
+    let in_group = |(_, process): &&(i32, Process)| process.group == child.group;
+    assert_eq!(helpers.iter().filter(in_group).count(), 1);
+    child.observe();
+    (child, helpers)
+}
+
+/// Also checks the rest of a group led by the process, such as a helper's children.
+fn exited((pid, process): &(i32, Process)) -> bool {
+    let gone = SystemInspector
+        .inspect(*pid)
+        .unwrap()
+        .is_none_or(|current| current.start != process.start);
+    gone && (process.group != *pid
+        || SystemInspector
+            .members(*pid)
+            .unwrap()
+            .iter()
+            .all(|member| SystemInspector.inspect(*member).unwrap().is_none()))
+}
+
+/// Kills any fixture helper that a failing test leaves behind.
+struct KillOnDrop(Vec<(i32, Process)>);
+
+impl Drop for KillOnDrop {
+    fn drop(&mut self) {
+        for helper in &self.0 {
+            if matches!(SystemInspector.inspect(helper.0), Ok(Some(now)) if now.start == helper.1.start)
+            {
+                let _ = SystemInspector.signal(helper.0, libc::SIGKILL);
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn cleanup_stops_helpers() {
+    let dirs = FixtureDirs::new();
+    let profile = ResolvedProfile::resolve(&codex_profile(&dirs, None)).unwrap();
+    for mode in ["exit", "crash", "forced"] {
+        let (mut child, helpers) = spawn_helpers(&profile, mode).await;
+        let guard = KillOnDrop(helpers);
+        if mode != "forced" {
+            let mut stdin = child.take_stdin().unwrap();
+            stdin.write_all(b"go\n").await.unwrap();
+            let exit = timeout(Duration::from_secs(5), child.wait())
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(exit.success(), mode == "exit");
+        }
+        let report = child.shutdown(Duration::from_secs(2)).await.unwrap();
+        assert!(report.clean && report.escalated, "{mode}");
+        assert!(guard.0.iter().all(exited), "{mode}");
+    }
+}
+
+const HELPER: i32 = 999_999;
+
+struct FakeInspector {
+    leader: i32,
+    fail: bool,
+    replaced: Arc<AtomicBool>,
+    signals: Arc<Mutex<Vec<(i32, i32)>>>,
+}
+
+impl Inspector for FakeInspector {
+    fn children(&self, pid: i32) -> io::Result<Vec<i32>> {
+        if self.fail {
+            return Err(io::Error::other("inspection failed"));
+        }
+        let visible = pid == self.leader && !self.replaced.load(Ordering::SeqCst);
+        Ok(if visible { vec![HELPER] } else { Vec::new() })
+    }
+
+    fn members(&self, _: i32) -> io::Result<Vec<i32>> {
+        Ok(Vec::new())
+    }
+
+    fn inspect(&self, pid: i32) -> io::Result<Option<Process>> {
+        Ok((pid == HELPER).then(|| Process {
+            parent: self.leader,
+            group: HELPER,
+            start: (1, u64::from(self.replaced.load(Ordering::SeqCst))),
+        }))
+    }
+
+    fn signal(&self, pid: i32, signal: i32) -> io::Result<()> {
+        self.signals.lock().unwrap().push((pid, signal));
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn reports_unstoppable_helpers() {
+    let dirs = FixtureDirs::new();
+    let profile = ResolvedProfile::resolve(&codex_profile(&dirs, None)).unwrap();
+    for (case, clean) in [("present", false), ("failed", false), ("stale", true)] {
+        let mut child = ChildPeer::spawn(&profile, ["-c", "read line"]).unwrap();
+        let replaced = Arc::new(AtomicBool::new(false));
+        let signals = Arc::new(Mutex::new(Vec::new()));
+        child.inspector = Box::new(FakeInspector {
+            leader: child.group,
+            fail: case == "failed",
+            replaced: Arc::clone(&replaced),
+            signals: Arc::clone(&signals),
+        });
+        child.observe();
+        replaced.store(case == "stale", Ordering::SeqCst);
+        let report = child.shutdown(Duration::from_millis(400)).await.unwrap();
+        assert_eq!(report.clean, clean, "{case}");
+        let signals = signals.lock().unwrap();
+        if case == "present" {
+            assert!(signals.contains(&(HELPER, libc::SIGTERM)));
+            assert!(signals.contains(&(HELPER, libc::SIGKILL)));
+        } else {
+            assert!(signals.is_empty(), "{case}: {signals:?}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn drop_stops_known_helpers() {
+    let dirs = FixtureDirs::new();
+    let profile = ResolvedProfile::resolve(&codex_profile(&dirs, None)).unwrap();
+    let (child, mut processes) = spawn_helpers(&profile, "forced").await;
+    let leader = SystemInspector.inspect(child.group).unwrap().unwrap();
+    processes.push((child.group, leader));
+    let guard = KillOnDrop(processes);
+    drop(child);
+    timeout(Duration::from_secs(2), async {
+        while !guard.0.iter().all(exited) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn dropped_wait_can_resume() {
+    let dirs = FixtureDirs::new();
+    let profile = ResolvedProfile::resolve(&codex_profile(&dirs, None)).unwrap();
+    let mut child = ChildPeer::spawn(&profile, ["-c", "while :; do sleep 30; done"]).unwrap();
+    tokio::select! {
+        biased;
+        exit = child.wait() => panic!("unexpected exit: {exit:?}"),
+        () = std::future::ready(()) => {}
+    }
+    let report = child.shutdown(Duration::from_secs(2)).await.unwrap();
+    assert!(report.clean);
+    assert_eq!(child.wait().await.unwrap(), report.exit);
+}
+
+const FORKED: i32 = 999_998;
+
+/// A helper that forks just after the first snapshot. Once the helper is
+/// killed, its child is reparented and can't be found through it.
+#[derive(Clone, Default)]
+struct ForkingInspector {
+    leader: i32,
+    signals: Arc<Mutex<Vec<(i32, i32)>>>,
+}
+
+impl ForkingInspector {
+    fn sent(&self, pid: i32, signal: i32) -> bool {
+        self.signals.lock().unwrap().contains(&(pid, signal))
+    }
+
+    fn signaled(&self) -> bool {
+        !self.signals.lock().unwrap().is_empty()
+    }
+}
+
+impl Inspector for ForkingInspector {
+    fn children(&self, pid: i32) -> io::Result<Vec<i32>> {
+        let helper_alive = !self.sent(HELPER, libc::SIGKILL);
+        Ok(if pid == self.leader && helper_alive {
+            vec![HELPER]
+        } else if pid == HELPER
+            && helper_alive
+            && self.signaled()
+            && !self.sent(FORKED, libc::SIGKILL)
+        {
+            vec![FORKED]
+        } else {
+            Vec::new()
+        })
+    }
+
+    fn members(&self, _: i32) -> io::Result<Vec<i32>> {
+        Ok(Vec::new())
+    }
+
+    fn inspect(&self, pid: i32) -> io::Result<Option<Process>> {
+        let alive = !self.sent(pid, libc::SIGKILL);
+        let process = |parent| Process {
+            parent,
+            group: HELPER,
+            start: (1, 0),
+        };
+        Ok(match pid {
+            HELPER if alive => Some(process(self.leader)),
+            FORKED if alive && self.signaled() => {
+                let orphan = self.sent(HELPER, libc::SIGKILL);
+                Some(process(if orphan { 1 } else { HELPER }))
+            }
+            _ => None,
+        })
+    }
+
+    fn signal(&self, pid: i32, signal: i32) -> io::Result<()> {
+        // Model a helper that ignores SIGTERM and forks only under SIGKILL handling.
+        if signal != libc::SIGTERM {
+            self.signals.lock().unwrap().push((pid, signal));
+        }
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn kill_includes_children_forked_after_the_snapshot() {
+    let dirs = FixtureDirs::new();
+    let profile = ResolvedProfile::resolve(&codex_profile(&dirs, None)).unwrap();
+    for dropped in [false, true] {
+        let mut child = ChildPeer::spawn(&profile, ["-c", "read line"]).unwrap();
+        let inspector = ForkingInspector {
+            leader: child.group,
+            ..Default::default()
+        };
+        child.inspector = Box::new(inspector.clone());
+        child.observe();
+        if dropped {
+            drop(child);
+        } else {
+            let report = child.shutdown(Duration::from_millis(400)).await.unwrap();
+            assert!(report.clean && report.escalated);
+        }
+        for pid in [HELPER, FORKED] {
+            assert!(inspector.sent(pid, libc::SIGKILL), "{dropped} {pid}");
+        }
+    }
 }
