@@ -17,8 +17,8 @@ This index lists the design and process docs, one line each. Read only the doc y
 | [P1-M3 scaffolding architecture plan](phase-1/milestone-03-scaffolding-architecture.md) | Crate, runtime, offline verification, and the Ollama handoff. |
 | [P1-M4 Ollama overview](phase-1/milestone-04-ollama-overview.md) | Scope, sequence, and completion checklist for the first production adapter. |
 | [P1-M4 Ollama architecture plan](phase-1/milestone-04-ollama-architecture.md) | Ollama exchange, HTTP and credential rules, outcome mapping, and verification. |
-| [P1-M5 CLI connectors overview](phase-1/milestone-05-cli-connectors-overview.md) | Proposed scope, sequence, and completion checklist for the Qwen Code and Claude Code connectors and their tools. |
-| [P1-M5 CLI connectors architecture plan](phase-1/milestone-05-cli-connectors-architecture.md) | Proposed CLI launch, supervision, tool limits and proofs, outcome mapping, and verification. |
+| [P1-M5 CLI connectors overview](phase-1/milestone-05-cli-connectors-overview.md) | Scope, sequence, and completion checklist for the Qwen Code and Claude Code connectors and their tools. |
+| [P1-M5 CLI connectors architecture plan](phase-1/milestone-05-cli-connectors-architecture.md) | CLI launch, supervision, tool limits and proofs, outcome mapping, and verification. |
 | [P1-M6 Codex overview](phase-1/milestone-06-codex-app-server-overview.md) | Scope, prerequisites, sequence, and completion checklist for the Codex connector. |
 | [P1-M6 Codex architecture plan](phase-1/milestone-06-codex-app-server-architecture.md) | Codex adapter, warm pool, tool policy, and implementation tasks. |
 | [P1-M6 Codex findings](phase-1/milestone-06-codex-app-server-findings.md) | Startup, MCP, filesystem, web search, and process reuse results for Codex App Server. |

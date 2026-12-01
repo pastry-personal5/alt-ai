@@ -1,6 +1,6 @@
 # P1-M5 — CLI supervision, Qwen Code, and Claude Code overview
 
-Status: Proposal
+Status: Active
 
 Add Qwen Code over ACP and Claude Code in print mode behind the existing connector API, first without tools and then with allowlisted tools. Tools stay off until live tests prove their limits. See the [architecture plan](milestone-05-cli-connectors-architecture.md) for the design and the owner's decisions.
 
@@ -52,7 +52,7 @@ Each implementation stage includes its tests and leaves the standard gate passin
 8. **Commands.** Prove Claude commands under the full limits. Enable Qwen commands through the opt-in.
 9. **Finish.** Complete the live evidence, docs, and gate.
 
-P1-M5 isn't Done until every stage passes on both CLIs. That means every tool in the [candidate table](milestone-05-cli-connectors-architecture.md#candidate-tools) must pass. The network and login limits don't apply to Qwen commands. If any other tool can't pass, it stays off, and the owner decides what happens to the milestone.
+P1-M5 isn't Done until every stage passes on both CLIs. That means every [core tool](milestone-05-cli-connectors-architecture.md#candidate-tools) must pass. An optional tool that fails stays off and doesn't hold up the milestone. The network and login limits don't apply to Qwen commands. If any other core tool can't pass, it stays off, and the owner decides what happens to the milestone.
 
 ## Completion checklist
 
@@ -99,7 +99,7 @@ Live text evidence, using synthetic input and disposable workspaces:
 
 Live tool evidence (a test that didn't observe the attempt is a failure, not a pass):
 
-- [ ] Every candidate passes its [proof](milestone-05-cli-connectors-architecture.md#proof-for-each-tool) on its CLI. The record lists the version and date, and the adapter's table lists that version.
+- [ ] Every core tool passes its [proof](milestone-05-cli-connectors-architecture.md#proof-for-each-tool) on its CLI. Every optional tool has a recorded result, and stays off if it fails. The record lists the version and date. The adapter's table lists that version for each tool that passed.
 - [ ] On each CLI, the model continues after a denied call, and the app sees `ToolDenied`.
 - [ ] After a Claude or Qwen command run is cancelled, times out, or has its CLI killed, no command processes remain. Background commands are refused.
 - [ ] Qwen commands run only with the opt-in. Both the evidence and the rustdoc say that they can use the network and read any file the user's account can read, including logins, and that the profile's other tool limits can't contain them.
