@@ -23,7 +23,9 @@ See [README.md](README.md) for the overview and [docs/product-scope.md](docs/pro
 
 ## Undecided — ask before inventing
 
-Nothing yet. Add open product and architecture questions here.
+Add open product and architecture questions here.
+
+- **CLI secrets (P1-M5):** how each CLI connector receives a resolved secret, including environment variable names and how to keep secrets away from tools. See the [handoff](docs/phase-1/milestone-04-ollama-architecture.md#handoff-to-p1-m5).
 
 ## Environment
 

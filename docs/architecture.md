@@ -44,7 +44,7 @@ This table describes logical module boundaries. The first scaffold can use fewer
 | `profile` | Resolve and snapshot executable/endpoint, workspace, provider configuration, credential reference, permissions, limits, and revision identity. Never serialize secret values. |
 | `capability` | Represent scoped evidence and freshness for readiness, model, transport, structured output, images, sessions, compaction, and cancellation. Unknown is distinct from unsupported. |
 | `runtime` | Validate requests, enforce admission and resource limits, serialize session mutations, create operation IDs, supervise tasks/processes, and reconcile terminal state. |
-| `stream` | Deliver one bounded provisional event consumer, coalesce adjacent text deltas when safe, signal overflow, and keep final-result retrieval independent of the event queue. |
+| `stream` | Deliver one bounded provisional event consumer, coalesce adjacent text deltas or adjacent progress events, signal overflow, and keep final-result retrieval independent of the event queue. |
 | `session` | Bind opaque native handles to provider, transport, resolved profile scope, and persistence policy. Implement resume, clear, compact, and per-session serialization. |
 | `adapters::{qwen,claude,codex,ollama}` | Translate typed requests to the selected transport, decode frames, map provider status, and expose only verified capabilities. |
 | `transport` | Process/stdio supervision and HTTP request/response limits, deadlines, cancellation, and cleanup primitives. |
@@ -81,7 +81,7 @@ impl Session {
 ### Operation handle
 
 - **Submission and result.** A submission failure before the caller receives an `Operation` returns `Error`. Once a handle exists, `result()` waits for the single final `Outcome`, including failures. Repeated calls return the same outcome independently of provisional delivery.
-- **Provisional events.** The operation handle is non-clonable. `events()` can be taken once and returns `EventStreamTaken` on subsequent calls, including after reader drop. Events are ordered and bounded by count and bytes. Coalescing is limited to adjacent text deltas and preserves their content and order.
+- **Provisional events.** The operation handle is non-clonable. `events()` can be taken once and returns `EventStreamTaken` on subsequent calls, including after reader drop. Events are ordered and bounded by count and bytes. Only adjacent events of the same type can be coalesced. Text deltas keep their content and order. `Progress` events carry no data, so only their count is lost.
 - **Overflow and reader drop.** If the next event would exceed either queue limit after any allowed coalescing, end provisional delivery for that operation and record overflow in the final diagnostics. Dropping the reader also detaches delivery. In either case, supervision continues under the existing wire and time limits and the final outcome remains available.
 - **Cancellation.** `cancel()` requests a stop and waits for reconciliation. Removing work from the queue before dispatch confirms cancellation. After dispatch, a correlated terminal determines the outcome when available, including a completion that wins the race. A cancellation acknowledgement confirms receipt of the stop request. Local abort leaves the outcome `uncertain` when provider state remains unresolved.
 - **Stop and cleanup budgets.** A request may override the profile defaults for cancellation reconciliation and local cleanup up to the corresponding profile ceilings. Cleanup starts after reconciliation or expiry of the stop wait. These budgets are separate from the operation wall deadline and apply independently of event consumption.
@@ -118,7 +118,7 @@ Every outcome carries an operation ID, provider, transport, profile revision, re
 
 1. **Prepare.** Resolve the caller's revisioned profile into an immutable launch snapshot. Validate content, output mode, provider options, limits, and locally knowable capability requirements before admitting work.
 2. **Admit.** Reserve active capacity across the worker, endpoint, profile, and session limits together. Work waiting on any active limit counts against the profile's queue. A cancellation that removes queued work prevents dispatch.
-3. **Check and dispatch.** Run the bounded route-specific preflight or handshake when required and resolve remaining capability checks before sending the turn. Record dispatch and any stronger acceptance or progress evidence separately.
+3. **Check and dispatch.** Run the bounded route-specific preflight or handshake when required and resolve remaining capability checks before sending the turn. Adapters may prepare an exchange, but must not send the turn until the runtime [first polls it](phase-1/milestone-04-ollama-architecture.md#exchange-lifecycle). Record dispatch and any stronger acceptance or progress evidence separately.
 4. **Stream.** Decode bounded records and route them by validated IDs. Ignore additive fields and unrelated events while preserving correlation. Queue overflow affects provisional delivery only. An exceeded wire, record, final-output, or operation limit can trigger a stop.
 5. **Reconcile.** Evaluate the matching terminal, applicable process exit or HTTP response checks, and final output. On cancellation, timeout, disconnect, or protocol failure, use the strongest available terminal evidence and preserve unresolved provider state.
 6. **Finalize.** Perform bounded local cleanup where required and publish one immutable outcome. Surface rate limits without waiting for provider retry delays. The caller schedules any new attempt.
@@ -160,7 +160,7 @@ OpenAI shows how `CODEX_HOME` selects a configuration directory in the [Codex co
 ### Execution and data boundaries
 
 - **CLI launch.** Launch the resolved binary with explicit arguments, working directory, and a child environment built from the profile allowlist and typed settings. Treat prompts and attachments as data. Enforce the profile's effective tool and approval policy, including on resume. Deny approval requests outside policy or whose method is unknown.
-- **HTTP destination.** Apply the profile's destination, redirect, and proxy policies before sending content. Scope credentials to the selected origin and omit them on cross-origin redirects. Backend routing and retention require separate evidence from the deployment.
+- **HTTP destination.** Version 1.0.0 limits Ollama to HTTP and sends credentials only to literal loopback IPs (see the [endpoint policy](phase-1/milestone-04-ollama-architecture.md#endpoint-and-http-policy)). Apply the profile's destination, redirect, and proxy policies before sending content. Scope credentials to the selected origin and omit them on cross-origin redirects. Backend routing and retention require separate evidence from the deployment.
 - **Provider data.** Treat frames, model output, and error text as untrusted. Validate correlation and size before routing records. Default diagnostics and metrics omit prompt text, model output, credentials, raw error bodies, account identifiers, and private paths. Use synthetic fixture content and replace sensitive IDs and paths with stable placeholders.
 
 See the [connector security research](research/connector-security-research.md).
@@ -172,7 +172,7 @@ See the [connector security research](research/connector-security-research.md).
 | Qwen Code | ACP over stdio | Correlate session updates and the original `session/prompt` response. Cancellation is confirmed by that response's stop reason. |
 | Claude Code | Print-mode `stream-json` | Reconcile the matching terminal result with process exit. The live interrupt probe confirmed interruption through `aborted_streaming`. |
 | Codex | App Server over stdio | Record acceptance from `turn/start` and reconcile using `turn/completed` for the same thread and turn. |
-| Ollama | Native `/api/chat` over HTTP | Decode a single JSON response for one-shot or NDJSON for streaming. Check for a qualifying `done: true` record and errors after HTTP success. A local abort leaves provider state uncertain without server evidence. |
+| Ollama | Native `/api/chat` over HTTP | Use NDJSON for every request, whether or not the caller takes the event stream. Check for a qualifying `done: true` record and errors after HTTP success. A local abort leaves provider state uncertain without server evidence. |
 
 The supported CLI version policy targets the installed current major and later releases. Each version still needs qualifying evidence for the selected route and capability. See the [route-specific acceptance and terminal rules](phase-1/milestone-02-architecture-architecture.md#selected-transports).
 
@@ -202,7 +202,7 @@ The P1-M3 scaffold implements public types, profile identity, and the shared ope
 
 ## Release scope
 
-Callers own application prompts, transcripts, and retry scheduling. The release defers LM Studio, a public request-preview API, embeddings, durable provider-hosted batch jobs, response reuse, and broad model discovery. Downstream migrations follow the order in the [product scope](product-scope.md).
+Callers own application prompts, transcripts, and retry scheduling. The release defers LM Studio, HTTPS Ollama endpoints, a public request-preview API, embeddings, durable provider-hosted batch jobs, response reuse, and broad model discovery. Downstream migrations follow the order in the [product scope](product-scope.md).
 
 ## Source documents
 

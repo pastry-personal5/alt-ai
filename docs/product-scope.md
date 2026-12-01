@@ -9,7 +9,7 @@ Records product-wide decisions for `alt-ai`.
 - **Technical stack:** Rust with Cargo.
 - **Target platform:** macOS 27.2.1 on the MacBook Pro (Mac17,7) with an Apple M5 Max chip (arm64).
 - **Package version target:** [Phase 1](phase-1/phase-1.md) targets `alt-ai` version `1.0.0`.
-- **1.0.0 connectors:** Qwen Code, Claude Code, and Codex through their CLIs, and Ollama through its HTTP API. LM Studio is deferred.
+- **1.0.0 connectors:** Qwen Code, Claude Code, and Codex through their CLIs, and Ollama through its API over plain HTTP. Ollama credentials are sent only to literal loopback IPs. HTTPS Ollama endpoints are deferred until after 1.0.0, and LM Studio is also deferred.
 - **1.0.0 Ollama target model:** `qwen3.6:35b-a3b` is the reference model for Ollama connector testing and capability evidence.
 - **1.0.0 API:** Provide common async one-shot text and streaming with typed provider options, bounded provisional streams, and result provenance. Support structured output, native session continuation, and image input where verified. Offer compaction where completion can be confirmed. Callers own message history, and CLI tool permissions use connector profiles. Request validation is internal, with a public request preview deferred.
 - **1.0.0 configuration:** Accept caller-supplied connector profiles with typed provider settings, including a selectable Codex configuration and state directory. See [caller-supplied configuration](architecture.md#caller-supplied-configuration).
