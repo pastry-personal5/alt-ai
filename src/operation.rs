@@ -118,7 +118,7 @@ impl Delivery {
         }
         let coalesce = matches!(
             (&event, state.events.back()),
-            (Event::Text(_), Some(Event::Text(_)))
+            (Event::Text(_), Some(Event::Text(_))) | (Event::Progress, Some(Event::Progress))
         );
         let bytes = state.bytes.saturating_add(event_bytes(&event));
         if bytes > self.byte_limit || (!coalesce && state.events.len() >= self.count_limit) {
@@ -130,7 +130,7 @@ impl Delivery {
         if let (Event::Text(next), Some(Event::Text(previous))) = (&event, state.events.back_mut())
         {
             previous.push_str(next);
-        } else {
+        } else if !coalesce {
             state.events.push_back(event);
         }
         self.wake.notify_one();
@@ -140,5 +140,31 @@ impl Delivery {
     pub(crate) fn close(&self) {
         self.state.lock().expect("delivery lock").closed = true;
         self.wake.notify_one();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn merges_progress_at_capacity_and_preserves_event_order() {
+        let delivery = Arc::new(Delivery::new(3, 4));
+        for event in [
+            Event::Progress,
+            Event::Progress,
+            Event::Text("a".into()),
+            Event::Text("b".into()),
+            Event::Progress,
+            Event::Progress,
+        ] {
+            assert!(!delivery.push(event));
+        }
+        assert!(delivery.push(Event::Text("c".into())));
+        let mut stream = EventStream { delivery };
+        assert_eq!(stream.recv().await, Some(Event::Progress));
+        assert_eq!(stream.recv().await, Some(Event::Text("ab".into())));
+        assert_eq!(stream.recv().await, Some(Event::Progress));
+        assert_eq!(stream.recv().await, None);
     }
 }

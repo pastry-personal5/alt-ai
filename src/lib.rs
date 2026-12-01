@@ -1,6 +1,7 @@
 //! Asynchronous connector contracts for application-managed AI requests.
 
 mod api;
+mod ollama;
 mod operation;
 mod profile;
 mod runtime;

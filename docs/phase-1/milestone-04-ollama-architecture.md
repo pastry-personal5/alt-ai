@@ -84,6 +84,8 @@ Use `reqwest::Url` as the only endpoint parser. Profile validation, origin limit
 
 Move the limit checks and partial-record state out of `Records` into a decoder that accepts byte slices. It returns the number of bytes used and any completed record, and has a separate end-of-input check. `Records` passes it buffered reads. The Ollama exchange passes it data from `Response::chunk()` and keeps any unused bytes. Both paths then enforce the same limits, with no need for `tokio-util` or a stream adapter.
 
+The decoder reports the first exceeded limit in byte order. If the same payload byte exceeds both limits, it reports `RecordLimit`. A newline counts toward the wire limit only.
+
 The HTTP JSON reader also uses `Response::chunk()`, and checks the size limit before adding each chunk. The wire limit applies separately to each version and `/api/show` body, and these bodies don't count toward the chat stream's wire budget. It replaces `single_json`, which has no production use. Move that function's tests to the new reader.
 
 ## Exchange lifecycle
@@ -159,7 +161,7 @@ This table covers `/api/chat`. Change the terminal record's `rate_limited: bool`
 
 The last row includes a dropped connection when the body has neither chunked encoding nor a content length, because the client can't tell that from a normal end.
 
-For non-200 responses, only a 404 body is read, up to the record limit. If it is too large, malformed, or can't be read, treat it as "any other 404". Never keep or log error text. After a non-200 terminal, drop the response, and return `Ok(None)` from the next call. A 503 can come from something other than Ollama's queue, so it doesn't prove that no work ran. Ollama returns 400 for a malformed model name (see the [Ollama record](evidence/ollama.md)), but the status alone doesn't prove that every 400 was rejected before any work ran. Classifying 400s by their error text would be fragile, so they all stay `Failed`.
+For non-200 responses, only a 404 body is read, up to the smaller of the record and wire limits. If it is too large, malformed, can't be read, or the supervisor stops while reading it, report the rejection from the headers without a model diagnostic. Never keep or log error text. After a non-200 terminal, drop the response, and return `Ok(None)` from the next call. A 503 can come from something other than Ollama's queue, so it doesn't prove that no work ran. Ollama returns 400 for a malformed model name (see the [Ollama record](evidence/ollama.md)), but the status alone doesn't prove that every 400 was rejected before any work ran. Classifying 400s by their error text would be fragile, so they all stay `Failed`.
 
 During the `/api/version` request in `open`, 401 and 403 return `AuthenticationFailed`, and 429 returns `RateLimited`. Any other failure, including an invalid version response, returns `TransportFailed`. The outcome is `rejected` in each case.
 
@@ -224,6 +226,8 @@ A throwaway program outside the repository tested this plan's client settings ag
 | A cut-off chunked body is a read error. Without chunked encoding or a content length, the same disconnect looks like a clean end. | Yes |
 | When the peer reads a request on a reused connection and closes without replying, the request fails and isn't sent again. | Yes |
 | On the target platform, `reqwest` adds only packages available under MIT or Apache-2.0. The tree's Unicode-3.0 packages were already there. | No. Check the final lockfile. |
+
+The final dependency graph and license review are recorded in the [dependency evidence](evidence/ollama-dependencies.md). URL normalization reuses Unicode-3.0 ICU-related packages already present for JSON Schema validation.
 
 The limit on `hyper-util` resends comes from reading the `hyper-util` 0.1.21 and `hyper` 1.12.0 source, not from this program.
 

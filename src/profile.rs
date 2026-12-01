@@ -2,6 +2,7 @@ use crate::{Error, Provider, Transport};
 use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::OsString,
+    net::IpAddr,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -50,7 +51,7 @@ pub struct CodexProfileConfig {
 /// Settings for the native Ollama chat route.
 #[derive(Clone, Eq, Hash, PartialEq)]
 pub struct OllamaProfileConfig {
-    /// HTTP or HTTPS endpoint base URL.
+    /// Plain HTTP endpoint base URL. Credentials require a literal loopback IP.
     pub endpoint: String,
     /// Optional stable credential source reference.
     pub credential: Option<CredentialRef>,
@@ -252,24 +253,7 @@ impl ResolvedProfile {
                     });
                 }
             }
-            ProfileConfig::Ollama(config) => {
-                let authority = config
-                    .endpoint
-                    .strip_prefix("http://")
-                    .or_else(|| config.endpoint.strip_prefix("https://"))
-                    .and_then(|endpoint| endpoint.split('/').next())
-                    .ok_or(Error::InvalidProfile)?;
-                if authority.is_empty()
-                    || authority.contains('@')
-                    || config.endpoint.contains(['?', '#', '\\'])
-                    || config
-                        .endpoint
-                        .chars()
-                        .any(|c| c.is_control() || c.is_whitespace())
-                {
-                    return Err(Error::InvalidProfile);
-                }
-            }
+            ProfileConfig::Ollama(config) => resolve_endpoint(config)?,
         }
         Ok(Self {
             scope: Scope {
@@ -294,12 +278,42 @@ impl ResolvedProfile {
         let ProfileConfig::Ollama(config) = &self.profile.config else {
             return None;
         };
-        let (scheme, rest) = config.endpoint.split_once("://")?;
-        let authority = rest.split('/').next()?.to_ascii_lowercase();
-        let default_port = if scheme == "http" { ":80" } else { ":443" };
-        let authority = authority.strip_suffix(default_port).unwrap_or(&authority);
-        Some(format!("{scheme}://{authority}"))
+        reqwest::Url::parse(&config.endpoint)
+            .ok()
+            .map(|url| url.origin().ascii_serialization())
     }
+}
+
+fn resolve_endpoint(config: &mut OllamaProfileConfig) -> Result<(), Error> {
+    let (scheme, rest) = config
+        .endpoint
+        .split_once("://")
+        .ok_or(Error::InvalidProfile)?;
+    let authority = rest.split('/').next().unwrap_or_default();
+    if !scheme.eq_ignore_ascii_case("http")
+        || authority.is_empty()
+        || authority.contains('@')
+        || config.endpoint.contains(['?', '#', '\\'])
+        || config
+            .endpoint
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace())
+    {
+        return Err(Error::InvalidProfile);
+    }
+    let url = reqwest::Url::parse(&config.endpoint).map_err(|_| Error::InvalidProfile)?;
+    if config.credential.is_some() {
+        let host = url.host_str().ok_or(Error::InvalidProfile)?;
+        let ip = host
+            .trim_matches(['[', ']'])
+            .parse::<IpAddr>()
+            .map_err(|_| Error::InvalidProfile)?;
+        if !ip.is_loopback() {
+            return Err(Error::InvalidProfile);
+        }
+    }
+    config.endpoint = url.as_str().trim_end_matches('/').to_owned();
+    Ok(())
 }
 
 fn directory(path: &Path) -> Result<PathBuf, Error> {
@@ -338,4 +352,67 @@ fn resolve_cli(cli: &mut CliConfig) -> Result<(), Error> {
         return Err(Error::InvalidProfile);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn resolve(endpoint: &str, credentialed: bool) -> Result<ResolvedProfile, Error> {
+        ResolvedProfile::resolve(&Profile {
+            id: "profile".into(),
+            revision: 1,
+            model: "model".into(),
+            config: ProfileConfig::Ollama(OllamaProfileConfig {
+                endpoint: endpoint.into(),
+                credential: credentialed.then(|| CredentialRef("token".into())),
+            }),
+            limits: Limits::default(),
+        })
+    }
+
+    #[test]
+    fn normalizes_ollama_scope_and_origin() {
+        let first = resolve("HTTP://127.1:80/proxy///", true).unwrap();
+        let second = resolve("http://127.0.0.1/proxy", true).unwrap();
+        let third = resolve("http://127.0.0.1/alternate", true).unwrap();
+        assert!(first.scope == second.scope);
+        assert!(first.scope != third.scope);
+        assert_eq!(first.endpoint_scope().as_deref(), Some("http://127.0.0.1"));
+        assert_eq!(first.endpoint_scope(), third.endpoint_scope());
+    }
+
+    #[test]
+    fn rejects_invalid_ollama_endpoints_and_unsafe_credential_hosts() {
+        for url in [
+            "https://127.0.0.1",
+            "http:host",
+            "http:///host",
+            "http://@host",
+            "http://user:secret@host",
+            "http://host?",
+            "http://host#",
+            "http://host:bad",
+            "http://host:65536",
+            "http://host /",
+            "http://host/\\else",
+            "http://host/\t",
+        ] {
+            assert!(
+                matches!(resolve(url, false), Err(Error::InvalidProfile)),
+                "{url}"
+            );
+        }
+        for host in ["localhost", "local.test", "192.0.2.1", "[::ffff:127.0.0.1]"] {
+            let url = format!("http://{host}");
+            assert!(
+                matches!(resolve(&url, true), Err(Error::InvalidProfile)),
+                "{url}"
+            );
+            assert!(resolve(&url, false).is_ok(), "{url}");
+        }
+        for host in ["127.0.0.1", "127.1", "[::1]", "0x7f000001", "127.0.0.1."] {
+            assert!(resolve(&format!("http://{host}"), true).is_ok(), "{host}");
+        }
+    }
 }

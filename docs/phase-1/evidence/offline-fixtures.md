@@ -2,7 +2,7 @@
 
 Status: Active
 
-This inventory records available protocol and runtime precedent and names the deterministic cases for P1-M3. Use synthetic content and replace IDs with stable placeholders when creating fixtures.
+This inventory records available protocol and runtime precedent and names the deterministic cases for P1-M3 and P1-M4. Use synthetic content and replace IDs with stable placeholders when creating fixtures.
 
 ## Existing evidence
 
@@ -28,7 +28,7 @@ These probes cover prior adapters, selected framing, and the scheduling behavior
 | `post-acceptance-error` | [`preserves_failure_after_partial_output`](../../../src/runtime/tests.rs) | An error after text or HTTP success becomes a failed final outcome. |
 | `wire-read-failure`, `failure-after-terminal`, `failure-during-stop` | [`preserves_exchange_read_failures`](../../../src/runtime/tests.rs) | Read failures reach the final diagnostics. Malformed terminal evidence yields uncertainty, and failure of a required transport check blocks success even after provider completion. |
 | `schema-invalid` | [`validates_structured_results_locally`](../../../src/runtime/tests.rs) | Locally invalid output produces a failed final outcome while preserving the observed provider terminal. |
-| `queue-count-overflow`, `queue-byte-overflow` | [`preserves_final_result_after_overflow`](../../../src/runtime/tests.rs) | Coalesce only adjacent text and preserve order. Overflow ends provisional delivery. The provider can still complete within wire and time limits, the final outcome carries the overflow diagnostic, and an independent session can finish. |
+| `queue-count-overflow`, `queue-byte-overflow` | [`preserves_final_result_after_overflow`](../../../src/runtime/tests.rs) | Coalesce adjacent text and adjacent progress while preserving their order. Overflow ends provisional delivery. The provider can still complete within wire and time limits, the final outcome carries the overflow diagnostic, and an independent session can finish. |
 | `reader-dropped` | [`detaches_provisional_delivery`](../../../src/runtime/tests.rs) | Taking a second stream fails. A dropped reader leaves cancellation available and repeated result calls return the same outcome. |
 | `cancel-while-queued` | [`cancels_before_dispatch`](../../../src/runtime/tests.rs) | Cancellation before admission produces a terminal cancellation without provider work. |
 | `queue-full`, `shared-origin-limit` | [`admits_bounded_work_per_profile_and_origin`](../../../src/runtime/tests.rs) | An origin-saturated profile rejects waiting work when its queue is disabled or full. Cancellation frees a queue slot, and a different origin can still make progress. |
@@ -49,3 +49,21 @@ These probes cover prior adapters, selected framing, and the scheduling behavior
 | `stderr-flood` | [`drains_stderr_with_a_bounded_tail`](../../../src/transport/tests.rs) | A fake child can finish while emitting more stderr than the retained tail budget. Diagnostics omit raw stderr content. |
 | `diagnostic-sentinels` | [`redacts_private_diagnostic_fields`](../../../src/runtime/tests.rs) | Captured diagnostics omit synthetic prompt, output, secret, account, and private path markers on success and failure. |
 | `profile-tool-denial` | [`denies_unauthorized_tool_requests`](../../../src/runtime/tests.rs) | Requests outside the profile policy or with unknown approval methods cannot receive an implicit allow. |
+
+
+## P1-M4 cases
+
+These tests use scripted exchanges or a local TCP listener and run as part of `cargo test`. No provider access is required.
+
+| Coverage | Evidence |
+|---|---|
+| Public API, history, options, split UTF-8 and buffered thinking | `sends_history_options_and_streams_with_or_without_a_reader` in [Ollama tests](../../../src/ollama/tests.rs) |
+| Progress merging at capacity and final result after overflow | `merges_progress_at_capacity_and_preserves_event_order` in [operation.rs](../../../src/operation.rs), `preserves_final_result_after_overflow` in [runtime tests](../../../src/runtime/tests.rs), and `overflow_detaches_events_and_metadata_has_a_separate_wire_budget` in [Ollama tests](../../../src/ollama/tests.rs) |
+| Frame, HTTP, post-terminal, connection-loss, and bounded-body tables | `handles_all_ollama_frame_types_without_partial_malformed_records`, `maps_chat_status_without_exposing_or_waiting_for_unneeded_error_bodies`, `verifies_post_terminal_contract_for_all_terminal_statuses`, `distinguishes_unreachable_interrupted_and_terminal_free_chat`, `treats_connection_refused_after_version_as_post_dispatch_uncertainty`, `enforces_wire_record_and_result_budgets_without_an_event_reader`, and `bounds_http_json_even_when_data_arrives_in_chunks` in [Ollama tests](../../../src/ollama/tests.rs) |
+| Rejection with a stalled 404 body, 404 wire limit, and contiguous result text | `keeps_chat_rejection_when_the_404_body_stalls`, `bounds_chat_404_bodies_by_the_wire_limit`, and `preserves_the_text_prefix_during_result_limit_reconciliation` in [Ollama tests](../../../src/ollama/tests.rs) |
+| Limit precedence across chunk boundaries | `reports_the_first_exceeded_limit_across_chunk_boundaries` in [transport tests](../../../src/transport/tests.rs) |
+| First poll, cancellation, deadlines, and read resumption | `skips_the_first_poll_when_cancelled_or_expired_at_open` and `cancellation_after_provider_completion_waits_for_clean_end` in [runtime tests](../../../src/runtime/tests.rs). `waiting_for_chat_headers_uses_wall_and_progress_deadlines`, `cancels_before_headers_and_mid_body_and_keeps_other_stream_live`, `terminal_before_stop_needs_clean_eof_for_completion`, and `unpolled_and_dropped_reads_resume_the_same_http_exchange` in [Ollama tests](../../../src/ollama/tests.rs). |
+| Endpoint normalization and per-origin limits | `normalizes_ollama_scope_and_origin` and `rejects_invalid_ollama_endpoints_and_unsafe_credential_hosts` in [profile.rs](../../../src/profile.rs) and `admits_bounded_work_per_profile_and_origin` in [runtime tests](../../../src/runtime/tests.rs) |
+| Proxies, redirects, and no duplicate POST | `ignores_environment_proxies`, `maps_chat_status_without_exposing_or_waiting_for_unneeded_error_bodies`, and the reused-connection case in `distinguishes_unreachable_interrupted_and_terminal_free_chat` in [Ollama tests](../../../src/ollama/tests.rs) |
+| Credential scope, lookup, rotation, timeout, and redaction | `resolves_a_fresh_sensitive_credential_per_operation_or_check`, `fails_missing_or_invalid_credentials_before_using_the_network`, `checks_loopback_before_resolution_and_skips_lookup_without_a_reference`, `drops_inflight_credential_lookups_on_cancel_and_timeout`, `reports_401_and_403_with_a_resolved_credential`, and `redacts_ollama_secrets_inputs_and_outputs` in [Ollama tests](../../../src/ollama/tests.rs) |
+| Readiness and capability gates | `version_failure_short_circuits_chat_and_readiness`, `reports_model_readiness_without_chat_with_bounded_metadata`, `rejects_optional_capabilities_and_native_sessions_without_chat`, and `handles_client_construction_failure_without_dispatch` in [Ollama tests](../../../src/ollama/tests.rs) |

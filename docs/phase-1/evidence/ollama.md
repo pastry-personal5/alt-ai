@@ -19,6 +19,26 @@ Live verification of native `/api/chat` at the reference Mac's configured loopba
 | Image input | `/api/show` advertised vision. A chat request with a generated 32×32 PNG returned a model error that input was unsupported. | Disabled for this profile |
 | Native resume, compaction | The route sends caller-owned messages per request. | Unsupported on native chat |
 
+## P1-M4 connector verification
+
+The [opt-in test](../../../tests/ollama_live.rs) passed on 2026-12-01 against Ollama `0.40.3` at `http://127.0.0.1:8186`. It used the `ollama-loopback-r1` profile, reference model `qwen3.6:35b-a3b`, synthetic text, a 15-second startup deadline, a 90-second no-progress deadline, and a 120-second wall deadline.
+
+```sh
+cargo test --test ollama_live -- --ignored --test-threads=1 --show-output
+```
+
+| Check | Observed result |
+|---|---|
+| Readiness | Configuration, transport, and model passed. Authentication was inapplicable, inference was unknown, and native sessions were unsupported. |
+| Direct HTTP timing probe | `GET /api/ps` showed the model was already loaded. A separate bounded synthetic `POST /api/chat` reached response headers in 223.4 ms. |
+| One-shot | `Completed` with first text in 35.8 ms from connector dispatch. |
+| Stream with thinking disabled | Provisional text arrived before the final `Completed` outcome. First text arrived in 37.1 ms. |
+| Stream with thinking unset | Progress was observed, thinking stayed out of answer text, and delivery stayed below the event limit. First text arrived in 438.7 ms and the operation completed. |
+| Concurrent cancellation | One stream was cancelled after its first text. It ended `Uncertain` without a provider terminal. The other stream completed. The cancelled stream's server-side generation state was unverified. |
+| Prediction limit and unavailable model | A one-token limit produced `Incomplete`. A synthetic missing model produced `Rejected` with `ModelUnavailable`. |
+
+Cold-load timing for the public connector remains unverified. The test left the shared server's loaded model in place. Bearer authentication has [offline evidence](offline-fixtures.md#p1-m4-cases) only.
+
 ## Prior art
 
 The existing BU adapter uses bounded response reads, explicit `done` and `done_reason` validation, structured-content parsing, separate connect and total deadlines, missing-model classification, and sanitized timing diagnostics. The shared connector carries these requirements into its bounded async interface.

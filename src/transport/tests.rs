@@ -97,16 +97,6 @@ async fn decodes_records_across_reads() {
         );
         assert_eq!(actual, expected);
     }
-
-    let object = br#"{"message":{"content":"one shot"},"done":true}"#;
-    assert_eq!(
-        single_json(&object[..], object.len()).await.unwrap()["done"],
-        true
-    );
-    assert_eq!(
-        single_json(&object[..], object.len() - 1).await,
-        Err(Diagnostic::WireLimit)
-    );
 }
 
 #[tokio::test]
@@ -123,6 +113,34 @@ async fn bounds_records_and_rejects_partial_framing() {
         Records::new(&b"abc"[..], 3, 3).next().await,
         Err(Diagnostic::InvalidTerminal)
     );
+}
+
+#[test]
+fn reports_the_first_exceeded_limit_across_chunk_boundaries() {
+    let input = b"ok\nabcdef\n";
+    for (record_limit, wire_limit, expected) in [
+        (4, 6, Diagnostic::WireLimit),
+        (4, 7, Diagnostic::RecordLimit),
+        (4, 8, Diagnostic::RecordLimit),
+        (6, 9, Diagnostic::WireLimit),
+    ] {
+        for split in 0..=input.len() {
+            let mut decoder = RecordDecoder::new(record_limit, wire_limit);
+            let mut error = None;
+            'chunks: for mut chunk in [&input[..split], &input[split..]] {
+                while !chunk.is_empty() {
+                    match decoder.feed(chunk) {
+                        Ok((used, _)) => chunk = &chunk[used..],
+                        Err(diagnostic) => {
+                            error = Some(diagnostic);
+                            break 'chunks;
+                        }
+                    }
+                }
+            }
+            assert_eq!(error, Some(expected), "split at {split}");
+        }
+    }
 }
 
 #[tokio::test]

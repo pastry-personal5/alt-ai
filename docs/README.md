@@ -19,6 +19,7 @@ This index lists the design and process docs, one line each. Read only the doc y
 | [P1-M4 Ollama architecture plan](phase-1/milestone-04-ollama-architecture.md) | Ollama exchange, HTTP and credential rules, outcome mapping, and verification. |
 | [Connector evidence index](phase-1/evidence/README.md) | Sanitized live probe records and offline fixture inventory for connector verification. |
 | [Ollama evidence](phase-1/evidence/ollama.md) | Native chat probes and relevant patterns from the existing local Ollama adapter. |
+| [Ollama dependency evidence](phase-1/evidence/ollama-dependencies.md) | Exact lockfile versions, target features, and license expressions verified for P1-M4. |
 | [Qwen Code evidence](phase-1/evidence/qwen-code.md) | Qwen Code transport probes and capability scope. |
 | [Claude Code evidence](phase-1/evidence/claude-code.md) | Claude print-mode probes and capability scope. |
 | [Codex evidence](phase-1/evidence/codex.md) | Codex App Server probes and capability scope. |

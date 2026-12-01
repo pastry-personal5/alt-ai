@@ -2,7 +2,7 @@
 
 Status: Active
 
-This document specifies the `alt-ai` 1.0.0 library contract and the boundaries between callers, the runtime, and provider adapters. The recorded smoke tests establish provider behavior on the reference Mac. The P1-M3 Rust scaffold exercises the library contract with deterministic fixtures. See the [Phase 1 plan](phase-1/phase-1.md) and [provider evidence](phase-1/evidence/README.md).
+This document specifies the `alt-ai` 1.0.0 library contract and the boundaries between callers, the runtime, and provider adapters. The recorded smoke tests establish provider behavior on the reference Mac. The Rust library implements native Ollama chat and exercises the shared connector contract with deterministic fixtures. See the [Phase 1 plan](phase-1/phase-1.md) and [provider evidence](phase-1/evidence/README.md).
 
 ## Architectural goals
 
@@ -125,6 +125,8 @@ Every outcome carries an operation ID, provider, transport, profile revision, re
 
 Enforce request, record, total wire, event queue, stderr tail, and final-result limits at their respective boundaries. Use monotonic deadlines for queue wait, startup or connection, operation wall time, no-progress where meaningful, and cleanup. A no-progress deadline tracks meaningful protocol or model progress. Record provider generation limits separately from library byte and time enforcement. See the [execution limits research](research/connector-operational-research.md#execution-limits).
 
+When the next text fragment would exceed the result limit, retain the text collected so far. Reconciliation can still record the provider terminal.
+
 ## Profiles, sessions, and trust boundaries
 
 A profile is a capability and security boundary. CLI profiles control executable resolution, captured `PATH`, provider configuration directory, workspace, environment allowlist, persistence, tool permissions, and process limits. HTTP profiles control explicit origin/API flavor, model, credential source, redirects/proxy policy, and request/response limits. Workspace, provider state, and connector scratch space remain distinct.
@@ -160,7 +162,7 @@ OpenAI shows how `CODEX_HOME` selects a configuration directory in the [Codex co
 ### Execution and data boundaries
 
 - **CLI launch.** Launch the resolved binary with explicit arguments, working directory, and a child environment built from the profile allowlist and typed settings. Treat prompts and attachments as data. Enforce the profile's effective tool and approval policy, including on resume. Deny approval requests outside policy or whose method is unknown.
-- **HTTP destination.** Version 1.0.0 limits Ollama to HTTP and sends credentials only to literal loopback IPs (see the [endpoint policy](phase-1/milestone-04-ollama-architecture.md#endpoint-and-http-policy)). Apply the profile's destination, redirect, and proxy policies before sending content. Scope credentials to the selected origin and omit them on cross-origin redirects. Backend routing and retention require separate evidence from the deployment.
+- **HTTP destination.** Version 1.0.0 limits Ollama to HTTP and sends credentials only to literal loopback IPs (see the [endpoint policy](phase-1/milestone-04-ollama-architecture.md#endpoint-and-http-policy)). Normalize the destination before admission and use it for all requests. The Ollama client disables redirects and environment proxies. Resolve a bearer credential once per admitted credentialed operation and once per credentialed readiness check. Backend routing and retention require separate evidence from the deployment.
 - **Provider data.** Treat frames, model output, and error text as untrusted. Validate correlation and size before routing records. Default diagnostics and metrics omit prompt text, model output, credentials, raw error bodies, account identifiers, and private paths. Use synthetic fixture content and replace sensitive IDs and paths with stable placeholders.
 
 See the [connector security research](research/connector-security-research.md).
@@ -192,13 +194,13 @@ The contract has three offline verification layers.
 2. Scripted fake CLIs and HTTP peers for environment isolation, stderr flooding, byte/event overflow, slow consumers, deadlines, cancellation races, cleanup, and profile/workspace mismatch.
 3. Application-facing contract tests covering one terminal per operation, ordered events, idempotent results, queued cancellation, independent session progress, and explicit uncertain states on all public connectors.
 
-Live smoke tests on the reference Mac establish provider behavior for the recorded scope. They use synthetic input, isolated workspaces, authorized profiles and endpoints, and sanitized records. Use the [fixture inventory](phase-1/evidence/offline-fixtures.md#p1-m3-cases) for deterministic library acceptance cases.
+Live smoke tests on the reference Mac establish provider behavior for the recorded scope. They use synthetic input, isolated workspaces, authorized profiles and endpoints, and sanitized records. Use the [fixture inventory](phase-1/evidence/offline-fixtures.md) for deterministic library acceptance cases.
 
 ## Dependency and implementation boundary
 
 Dependency adoption follows the repository approval and license rules. Record the exact feature selection and lockfile evidence and run the implementation gate. See the [dependency proposals](phase-1/milestone-02-architecture-architecture.md#dependency-candidates).
 
-The P1-M3 scaffold implements public types, profile identity, and the shared operation lifecycle. The built-in connector performs local profile checks and reports unavailable provider routes. Private scripted exchanges verify result retrieval, cancellation, and session isolation. P1-M4 adds the first production adapter through the same boundary. See the [scaffolding handoff](phase-1/milestone-03-scaffolding-architecture.md#handoff-to-p1-m4).
+The built-in connector supports Ollama one-shot text, streaming, cancellation reconciliation, and metadata-only readiness through the shared runtime. CLI profiles still report `AdapterUnavailable`. See the [Ollama implementation plan](phase-1/milestone-04-ollama-architecture.md), [dependency evidence](phase-1/evidence/ollama-dependencies.md), and [CLI handoff](phase-1/milestone-04-ollama-architecture.md#handoff-to-p1-m5).
 
 ## Release scope
 

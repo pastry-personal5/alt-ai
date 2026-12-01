@@ -1,4 +1,47 @@
-use std::{fmt, time::Duration};
+use crate::CredentialRef;
+use std::{fmt, future::Future, pin::Pin, time::Duration};
+
+/// Resolves a caller-owned credential reference to its current secret.
+///
+/// The connector calls once per credentialed check or admitted operation.
+/// The returned future must be safe to drop on cancellation or timeout.
+pub trait CredentialResolver: Send + Sync {
+    /// Looks up the secret associated with the configured reference.
+    fn resolve<'a>(
+        &'a self,
+        credential: &'a CredentialRef,
+    ) -> Pin<Box<dyn Future<Output = Result<Secret, CredentialError>> + Send + 'a>>;
+}
+
+/// Opaque secret whose debug representation is redacted.
+///
+/// Dropping the secret does not wipe its memory.
+pub struct Secret(pub(crate) String);
+
+impl Secret {
+    /// Wraps the resolved credential value.
+    pub fn new(value: impl Into<String>) -> Self {
+        Self(value.into())
+    }
+}
+
+impl fmt::Debug for Secret {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Secret([redacted])")
+    }
+}
+
+/// Credential resolution failed. The error carries no private details.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CredentialError;
+
+impl fmt::Display for CredentialError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("credential resolution failed")
+    }
+}
+
+impl std::error::Error for CredentialError {}
 
 /// Provider supported by the connector contract.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -38,7 +81,7 @@ pub enum Role {
 }
 
 /// Ordered content within a message.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub enum Part {
     /// UTF-8 text.
     Text(String),
@@ -61,7 +104,7 @@ pub struct Message {
 }
 
 /// Required shape of the final result.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Default, PartialEq)]
 pub enum OutputMode {
     /// Plain text.
     #[default]
@@ -276,7 +319,7 @@ impl fmt::Display for EventStreamTaken {
 impl std::error::Error for EventStreamTaken {}
 
 /// Provisional information from one operation.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Eq, PartialEq)]
 pub enum Event {
     /// Provisional text delta in provider order.
     Text(String),
@@ -326,6 +369,12 @@ pub enum Diagnostic {
     InvalidTerminal,
     /// The provider returned a rate-limit failure.
     RateLimited,
+    /// The configured credential could not be resolved or used.
+    CredentialUnavailable,
+    /// The endpoint rejected authentication.
+    AuthenticationFailed,
+    /// The endpoint reported that the requested model was unavailable.
+    ModelUnavailable,
     /// The final value did not satisfy the requested schema.
     SchemaInvalid,
     /// The runtime denied a tool approval outside the profile policy.
@@ -367,7 +416,7 @@ pub struct Usage {
 }
 
 /// Immutable final outcome of one submitted operation.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct Outcome {
     /// Runtime-local operation ID.
     pub operation_id: u64,
@@ -423,4 +472,49 @@ pub struct CompactOptions {
 pub struct CompactOutcome {
     /// Evidence for the compaction operation.
     pub outcome: Outcome,
+}
+
+impl fmt::Debug for Part {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Text(_) => "Text([redacted])",
+            Self::Image { .. } => "Image([redacted])",
+        })
+    }
+}
+
+impl fmt::Debug for OutputMode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Text => "Text",
+            Self::JsonSchema(_) => "JsonSchema([redacted])",
+        })
+    }
+}
+
+impl fmt::Debug for Event {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Text(_) => "Text([redacted])",
+            Self::Progress => "Progress",
+        })
+    }
+}
+
+impl fmt::Debug for Outcome {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Outcome")
+            .field("operation_id", &self.operation_id)
+            .field("provider", &self.provider)
+            .field("transport", &self.transport)
+            .field("profile_revision", &self.profile_revision)
+            .field("requested_model", &self.requested_model)
+            .field("effective_model", &self.effective_model)
+            .field("usage", &self.usage)
+            .field("status", &self.status)
+            .field("provider_status", &self.provider_status)
+            .field("diagnostics", &self.diagnostics)
+            .field("timings", &self.timings)
+            .finish_non_exhaustive()
+    }
 }

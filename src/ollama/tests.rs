@@ -1,0 +1,1624 @@
+use super::*;
+use crate::{
+    Connector, CredentialError, CredentialRef, Limits, Message, OllamaProfileConfig, Profile,
+    Request, Secret,
+};
+use std::{
+    future::{Future, poll_fn},
+    sync::{
+        Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
+    task::Poll,
+};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+    net::{TcpListener, TcpStream},
+    time::timeout,
+};
+
+const TEST_TIMEOUT: Duration = Duration::from_secs(5);
+const VERSION: &str = r#"{"version":"fixture"}"#;
+const DONE: &str = "{\"done\":true,\"done_reason\":\"stop\",\"model\":\"effective\"}\n";
+
+#[derive(Debug)]
+struct Call {
+    line: String,
+    headers: Vec<(String, String)>,
+    body: Vec<u8>,
+}
+
+impl Call {
+    fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find_map(|(key, value)| (key == name).then_some(value.as_str()))
+    }
+
+    fn json(&self) -> Value {
+        serde_json::from_slice(&self.body).unwrap()
+    }
+}
+
+struct Socket(BufReader<TcpStream>);
+
+impl Socket {
+    async fn call(&mut self) -> Option<Call> {
+        let mut line = String::new();
+        if self.0.read_line(&mut line).await.unwrap() == 0 {
+            return None;
+        }
+        let mut headers = Vec::new();
+        loop {
+            let mut header = String::new();
+            assert_ne!(self.0.read_line(&mut header).await.unwrap(), 0);
+            if header == "\r\n" {
+                break;
+            }
+            let (name, value) = header.split_once(':').unwrap();
+            headers.push((name.to_ascii_lowercase(), value.trim().to_owned()));
+        }
+        let mut call = Call {
+            line: line.trim_end().into(),
+            headers,
+            body: Vec::new(),
+        };
+        call.body.resize(
+            call.header("content-length")
+                .map_or(0, |len| len.parse().unwrap()),
+            0,
+        );
+        self.0.read_exact(&mut call.body).await.unwrap();
+        Some(call)
+    }
+
+    async fn write(&mut self, bytes: impl AsRef<[u8]>) {
+        self.0.get_mut().write_all(bytes.as_ref()).await.unwrap();
+    }
+
+    async fn reply(&mut self, status: u16, body: &str) {
+        self.write(format!(
+            "HTTP/1.1 {status} Fixture\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        ))
+        .await;
+    }
+
+    async fn stream(&mut self) {
+        self.write("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n")
+            .await;
+    }
+
+    async fn chunk(&mut self, data: impl AsRef<[u8]>) {
+        let data = data.as_ref();
+        let mut chunk = format!("{:x}\r\n", data.len()).into_bytes();
+        chunk.extend_from_slice(data);
+        chunk.extend_from_slice(b"\r\n");
+        self.write(chunk).await;
+    }
+
+    async fn end(&mut self) {
+        self.write("0\r\n\r\n").await;
+    }
+
+    async fn closed(&mut self) {
+        let mut byte = [0];
+        assert!(matches!(self.0.read(&mut byte).await, Ok(0)));
+    }
+}
+
+async fn pending(future: impl Future) -> bool {
+    let mut future = std::pin::pin!(future);
+    poll_fn(|cx| Poll::Ready(future.as_mut().poll(cx).is_pending())).await
+}
+
+async fn accept(listener: &TcpListener) -> Socket {
+    Socket(BufReader::new(listener.accept().await.unwrap().0))
+}
+
+async fn peer() -> (TcpListener, Profile) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let profile = Profile {
+        id: "offline-ollama".into(),
+        revision: 1,
+        model: "default".into(),
+        config: ProfileConfig::Ollama(OllamaProfileConfig {
+            endpoint: format!("http://{}/proxy///", listener.local_addr().unwrap()),
+            credential: None,
+        }),
+        limits: Limits {
+            startup: TEST_TIMEOUT,
+            no_progress: TEST_TIMEOUT,
+            ..Limits::default()
+        },
+    };
+    (listener, profile)
+}
+
+async fn chat(listener: &TcpListener) -> (Socket, Call) {
+    let mut socket = accept(listener).await;
+    let version = socket.call().await.unwrap();
+    assert_eq!(version.line, "GET /proxy/api/version HTTP/1.1");
+    assert_eq!(version.header("authorization"), None);
+    socket.reply(200, VERSION).await;
+    let call = socket.call().await.unwrap();
+    assert_eq!(call.line, "POST /proxy/api/chat HTTP/1.1");
+    (socket, call)
+}
+
+#[tokio::test]
+async fn sends_history_options_and_streams_with_or_without_a_reader() {
+    for read in [true, false] {
+        let (listener, profile) = peer().await;
+        let server = async {
+            let (mut socket, call) = chat(&listener).await;
+            assert_eq!(call.header("content-type"), Some("application/json"));
+            assert_eq!(call.header("authorization"), None);
+            let mut expected = json!({
+                "model": "default",
+                "messages": [
+                    {"role":"system","content":"system"},
+                    {"role":"user","content":"firstsecond"},
+                    {"role":"assistant","content":"previous"},
+                    {"role":"user","content":"last"}
+                ],
+                "stream": true
+            });
+            if read {
+                expected["model"] = json!("override");
+                expected["think"] = json!(false);
+                expected["options"] = json!({"num_predict": 8});
+            }
+            assert_eq!(call.json(), expected);
+            socket.stream().await;
+            let thinking = "{\"message\":{\"thinking\":\"PRIVATE_THINKING\"}}\n".repeat(180);
+            socket.chunk(thinking).await;
+            socket.chunk(b"{\"message\":{\"content\":\"caf\xc3").await;
+            socket.chunk(b"\xa9\"},\"prompt_eval_count\":12}\r\n").await;
+            socket.chunk("{\"eval_count\":2}\n").await;
+            socket.chunk(DONE).await;
+            socket.end().await;
+        };
+        let caller = async {
+            let message = |role, texts: &[&str]| Message {
+                role,
+                parts: texts
+                    .iter()
+                    .map(|text| Part::Text((*text).into()))
+                    .collect(),
+            };
+            let request = Request {
+                messages: vec![
+                    message(Role::System, &["system"]),
+                    message(Role::User, &["first", "second"]),
+                    message(Role::Assistant, &["previous"]),
+                    message(Role::User, &["last"]),
+                ],
+                options: if read {
+                    ProviderOptions::Ollama {
+                        model: Some("override".into()),
+                        think: Some(false),
+                        prediction_limit: Some(8),
+                    }
+                } else {
+                    ProviderOptions::Default
+                },
+                ..Request::default()
+            };
+            let operation = Connector::new().run_once(profile, request).await.unwrap();
+            let outcome = operation.result().await;
+            if read {
+                let mut events = operation.events().unwrap();
+                assert_eq!(events.recv().await, Some(crate::Event::Progress));
+                assert_eq!(events.recv().await, Some(crate::Event::Text("café".into())));
+                assert_eq!(events.recv().await, None);
+            }
+            assert_eq!(outcome.status, FinalStatus::Completed);
+            assert_eq!(outcome.provider_status, Some(FinalStatus::Completed));
+            assert_eq!(outcome.text, "café");
+            assert_eq!(
+                outcome.requested_model,
+                if read { "override" } else { "default" }
+            );
+            assert_eq!(outcome.effective_model.as_deref(), Some("effective"));
+            assert_eq!(
+                outcome.usage,
+                Usage {
+                    input_tokens: Some(12),
+                    output_tokens: Some(2)
+                }
+            );
+            assert!(outcome.diagnostics.is_empty());
+        };
+        timeout(TEST_TIMEOUT, async { tokio::join!(server, caller) })
+            .await
+            .unwrap();
+    }
+}
+
+const LENGTH: &str = "{\"done\":true,\"done_reason\":\"length\"}\n";
+const FAILED: &str = "{\"error\":\"PRIVATE_ERROR\"}\n";
+const TEXT: &str = "{\"message\":{\"content\":\"answer\"}}\n";
+
+async fn use_peer<T>(profile: Profile, server: impl Future<Output = T>) -> (T, crate::Outcome) {
+    let caller = async {
+        Connector::new()
+            .run_once(profile, Request::text("PRIVATE_PROMPT"))
+            .await
+            .unwrap()
+            .result()
+            .await
+    };
+    timeout(TEST_TIMEOUT, async { tokio::join!(server, caller) })
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn overflow_detaches_events_and_metadata_has_a_separate_wire_budget() {
+    let (listener, mut profile) = peer().await;
+    let frames = format!("{{\"message\":{{\"thinking\":\"hidden\"}}}}\n{TEXT}{DONE}");
+    profile.limits.event_count = 1;
+    profile.limits.wire_bytes = frames.len();
+    let (_, outcome) = use_peer(profile, async {
+        let (mut socket, _) = chat(&listener).await;
+        socket.reply(200, &frames).await;
+    })
+    .await;
+    assert_eq!(outcome.status, FinalStatus::Completed);
+    assert_eq!(outcome.text, "answer");
+    assert_eq!(outcome.diagnostics, [Diagnostic::EventOverflow]);
+}
+
+async fn stream_result(frames: &str) -> crate::Outcome {
+    let (listener, profile) = peer().await;
+    use_peer(profile, async {
+        let (mut socket, _) = chat(&listener).await;
+        socket.stream().await;
+        if !frames.is_empty() {
+            socket.chunk(frames).await;
+        }
+        socket.end().await;
+    })
+    .await
+    .1
+}
+
+#[tokio::test]
+async fn handles_all_ollama_frame_types_without_partial_malformed_records() {
+    let combined = concat!(
+        "\r\n \t\n",
+        "{\"unknown\":{},\"model\":null,\"done\":null,\"done_reason\":null,",
+        "\"message\":null,\"prompt_eval_count\":null,\"eval_count\":null}\n",
+        "{\"error\":null,\"message\":{\"content\":null,\"thinking\":null},\"done\":false}\n",
+        "{\"message\":{\"thinking\":\"hidden\",\"content\":\"public\"},\"prompt_eval_count\":4,",
+        "\"eval_count\":2,\"done\":true,\"done_reason\":\"length\",\"model\":\"effective\"}\n"
+    );
+    let outcome = stream_result(combined).await;
+    assert_eq!(outcome.status, FinalStatus::Incomplete);
+    assert_eq!(outcome.provider_status, Some(FinalStatus::Incomplete));
+    assert_eq!(outcome.effective_model.as_deref(), Some("effective"));
+    assert_eq!(outcome.text, "public");
+    assert_eq!(
+        outcome.usage,
+        Usage {
+            input_tokens: Some(4),
+            output_tokens: Some(2)
+        }
+    );
+
+    for frame in [
+        r#"{"error":false,"message":42,"done":2,"model":"effective"}"#,
+        r#"{"error":{"detail":"PRIVATE_ERROR"},"message":{"content":"ignore"},"model":"effective"}"#,
+    ] {
+        let outcome = stream_result(&format!("{frame}\n")).await;
+        assert_eq!(outcome.status, FinalStatus::Failed);
+        assert_eq!(outcome.provider_status, Some(FinalStatus::Failed));
+        assert_eq!(outcome.effective_model.as_deref(), Some("effective"));
+        assert!(outcome.text.is_empty());
+        assert_eq!(outcome.usage, Usage::default());
+        assert!(outcome.diagnostics.is_empty());
+    }
+
+    for tail in ["", r#","done_reason":"unknown""#, r#","done_reason":null"#] {
+        let frame = format!(
+            "{{\"done\":true,\"message\":{{\"content\":\"before error\"}},\"eval_count\":3{tail}}}\n"
+        );
+        let outcome = stream_result(&frame).await;
+        assert_eq!(outcome.status, FinalStatus::Uncertain);
+        assert_eq!(outcome.provider_status, None);
+        assert_eq!(outcome.text, "before error");
+        assert_eq!(outcome.usage.output_tokens, Some(3));
+        assert_eq!(outcome.diagnostics, [Diagnostic::InvalidTerminal]);
+    }
+    for frame in [
+        "{",
+        "null",
+        "[]",
+        r#"{"message":42}"#,
+        r#"{"done":1,"message":{"content":"discard","thinking":"discard"}}"#,
+        r#"{"model":1,"message":{"content":"discard"}}"#,
+        r#"{"done_reason":false,"message":{"content":"discard"}}"#,
+        r#"{"message":{"content":false,"thinking":"discard"}}"#,
+        r#"{"message":{"content":"discard","thinking":[]}}"#,
+        r#"{"message":{"content":"discard"},"prompt_eval_count":-1}"#,
+        r#"{"message":{"content":"discard"},"eval_count":"2"}"#,
+        r#"{"message":{"content":"discard"},"eval_count":2.5}"#,
+    ] {
+        let (listener, profile) = peer().await;
+        let caller = async {
+            let operation = Connector::new()
+                .run_once(profile, Request::text("fixture"))
+                .await
+                .unwrap();
+            let mut events = operation.events().unwrap();
+            let outcome = operation.result().await;
+            assert_eq!(events.recv().await, None, "{frame}");
+            assert!(outcome.text.is_empty(), "{frame}");
+            assert_eq!(outcome.usage, Usage::default(), "{frame}");
+            assert_eq!(outcome.status, FinalStatus::Uncertain, "{frame}");
+            assert_eq!(outcome.provider_status, None, "{frame}");
+            assert_eq!(
+                outcome.diagnostics,
+                [Diagnostic::InvalidTerminal],
+                "{frame}"
+            );
+        };
+        let server = async {
+            let (mut socket, _) = chat(&listener).await;
+            socket.stream().await;
+            socket.chunk(format!("{frame}\n")).await;
+            socket.end().await;
+        };
+        timeout(TEST_TIMEOUT, async { tokio::join!(server, caller) })
+            .await
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn maps_chat_status_without_exposing_or_waiting_for_unneeded_error_bodies() {
+    for (code, body, status, diagnostic) in [
+        (
+            401,
+            "",
+            FinalStatus::Rejected,
+            Some(Diagnostic::AuthenticationFailed),
+        ),
+        (
+            403,
+            "",
+            FinalStatus::Rejected,
+            Some(Diagnostic::AuthenticationFailed),
+        ),
+        (
+            404,
+            r#"{"error":"PRIVATE_ERROR"}"#,
+            FinalStatus::Rejected,
+            Some(Diagnostic::ModelUnavailable),
+        ),
+        (404, r#"{"error":null}"#, FinalStatus::Rejected, None),
+        (404, "PRIVATE_ERROR", FinalStatus::Rejected, None),
+        (404, r#"["PRIVATE_ERROR"]"#, FinalStatus::Rejected, None),
+        (429, "", FinalStatus::Failed, Some(Diagnostic::RateLimited)),
+        (302, "", FinalStatus::Failed, None),
+        (400, "", FinalStatus::Failed, None),
+        (503, "", FinalStatus::Failed, None),
+        (201, "", FinalStatus::Failed, None),
+    ] {
+        let (listener, profile) = peer().await;
+        let (_, outcome) = use_peer(profile, async {
+            let (mut socket, _) = chat(&listener).await;
+            if code == 404 {
+                socket.reply(code, body).await;
+            } else {
+                socket.write(format!(
+                    "HTTP/1.1 {code} Fixture\r\nLocation: http://{}/redirect\r\nRetry-After: 3600\r\nContent-Length: 100000\r\n\r\nPRIVATE_ERROR",
+                    listener.local_addr().unwrap()
+                )).await;
+                socket.closed().await;
+                assert!(pending(listener.accept()).await);
+            }
+        }).await;
+        assert_eq!(outcome.status, status, "{code}");
+        assert_eq!(outcome.provider_status, Some(status), "{code}");
+        assert_eq!(
+            outcome.diagnostics,
+            diagnostic.into_iter().collect::<Vec<_>>(),
+            "{code}"
+        );
+        assert!(outcome.text.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn keeps_chat_rejection_when_the_404_body_stalls() {
+    let (listener, mut profile) = peer().await;
+    profile.limits.no_progress = Duration::from_millis(300);
+    let (_, outcome) = use_peer(profile, async {
+        let (mut socket, _) = chat(&listener).await;
+        socket
+            .write("HTTP/1.1 404 Fixture\r\nContent-Length: 64\r\n\r\n")
+            .await;
+        socket.closed().await;
+    })
+    .await;
+    assert_eq!(outcome.status, FinalStatus::Rejected);
+    assert_eq!(outcome.provider_status, Some(FinalStatus::Rejected));
+    assert_eq!(outcome.diagnostics, [Diagnostic::NoProgressDeadline]);
+}
+
+#[tokio::test]
+async fn bounds_chat_404_bodies_by_the_wire_limit() {
+    let (listener, mut profile) = peer().await;
+    let body = r#"{"error":"synthetic missing model"}"#;
+    profile.limits.wire_bytes = body.len() - 1;
+    let (_, outcome) = use_peer(profile, async {
+        let (mut socket, _) = chat(&listener).await;
+        socket.reply(404, body).await;
+    })
+    .await;
+    assert_eq!(outcome.status, FinalStatus::Rejected);
+    assert_eq!(outcome.provider_status, Some(FinalStatus::Rejected));
+    assert!(outcome.diagnostics.is_empty());
+}
+
+#[tokio::test]
+async fn distinguishes_unreachable_interrupted_and_terminal_free_chat() {
+    let (listener, profile) = peer().await;
+    drop(listener);
+    let (_, outcome) = use_peer(profile, async {}).await;
+    assert_eq!(outcome.status, FinalStatus::Rejected);
+    assert_eq!(outcome.provider_status, None);
+    assert_eq!(outcome.diagnostics, [Diagnostic::TransportFailed]);
+
+    for (headers, data, diagnostic) in [
+        (None, "", Diagnostic::TransportFailed),
+        (
+            Some("Transfer-Encoding: chunked\r\n"),
+            "23\r\n",
+            Diagnostic::TransportFailed,
+        ),
+        (Some(""), TEXT, Diagnostic::InvalidTerminal),
+        (
+            Some("Content-Length: 0\r\n"),
+            "",
+            Diagnostic::InvalidTerminal,
+        ),
+    ] {
+        let (listener, profile) = peer().await;
+        let (_, outcome) = use_peer(profile, async {
+            // chat() requires the POST to arrive on the existing version connection.
+            let (mut socket, _) = chat(&listener).await;
+            if let Some(headers) = headers {
+                socket
+                    .write(format!("HTTP/1.1 200 OK\r\n{headers}\r\n{data}"))
+                    .await;
+            }
+            drop(socket);
+            // Keep the listener alive until the outcome is published so a retry
+            // would be detected even if it opened a fresh connection.
+        })
+        .await;
+        assert!(pending(listener.accept()).await);
+        assert_eq!(outcome.status, FinalStatus::Uncertain);
+        assert_eq!(outcome.provider_status, None);
+        assert_eq!(outcome.diagnostics, [diagnostic]);
+    }
+}
+
+#[tokio::test]
+async fn treats_connection_refused_after_version_as_post_dispatch_uncertainty() {
+    let (listener, profile) = peer().await;
+    let (_, outcome) = use_peer(profile, async move {
+        let mut socket = accept(&listener).await;
+        assert_eq!(
+            socket.call().await.unwrap().line,
+            "GET /proxy/api/version HTTP/1.1"
+        );
+        drop(listener);
+        socket
+            .write(format!(
+                "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{VERSION}",
+                VERSION.len(),
+            ))
+            .await;
+    })
+    .await;
+    assert_eq!(outcome.status, FinalStatus::Uncertain);
+    assert_eq!(outcome.provider_status, None);
+    assert_eq!(outcome.diagnostics, [Diagnostic::TransportFailed]);
+}
+
+#[tokio::test]
+async fn verifies_post_terminal_contract_for_all_terminal_statuses() {
+    for (terminal, provider_status) in [
+        (DONE, FinalStatus::Completed),
+        (LENGTH, FinalStatus::Incomplete),
+        (FAILED, FinalStatus::Failed),
+    ] {
+        for (tail, end, diagnostic, invalidates) in [
+            ("", true, None, false),
+            ("", false, Some(Diagnostic::TransportFailed), false),
+            ("{\n", true, Some(Diagnostic::InvalidTerminal), false),
+            ("{}", true, Some(Diagnostic::InvalidTerminal), false),
+            (TEXT, true, Some(Diagnostic::InvalidTerminal), true),
+            (
+                "{\"message\":{\"thinking\":\"hidden\"}}\n",
+                true,
+                Some(Diagnostic::InvalidTerminal),
+                true,
+            ),
+            (DONE, true, Some(Diagnostic::InvalidTerminal), true),
+        ] {
+            let (listener, profile) = peer().await;
+            let (_, outcome) = use_peer(profile, async {
+                let (mut socket, _) = chat(&listener).await;
+                socket.stream().await;
+                socket.chunk(format!("{terminal}{tail}")).await;
+                if end {
+                    socket.end().await;
+                }
+            })
+            .await;
+            let status = match (provider_status, diagnostic, invalidates) {
+                (_, _, true) | (FinalStatus::Completed, Some(Diagnostic::InvalidTerminal), _) => {
+                    FinalStatus::Uncertain
+                }
+                (FinalStatus::Completed, Some(Diagnostic::TransportFailed), _) => {
+                    FinalStatus::Failed
+                }
+                _ => provider_status,
+            };
+            assert_eq!(outcome.status, status, "{terminal} {tail}");
+            assert_eq!(outcome.provider_status, Some(provider_status));
+            assert_eq!(
+                outcome.diagnostics,
+                diagnostic.into_iter().collect::<Vec<_>>()
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn enforces_wire_record_and_result_budgets_without_an_event_reader() {
+    for terminal in ["", DONE, LENGTH, FAILED] {
+        for diagnostic in [
+            Diagnostic::RecordLimit,
+            Diagnostic::WireLimit,
+            Diagnostic::ResultLimit,
+        ] {
+            if !terminal.is_empty() && diagnostic == Diagnostic::ResultLimit {
+                continue;
+            }
+            let (listener, mut profile) = peer().await;
+            let body = match diagnostic {
+                Diagnostic::RecordLimit => {
+                    profile.limits.record_bytes = 60;
+                    format!("{terminal}{}\n", " ".repeat(61))
+                }
+                Diagnostic::WireLimit => {
+                    profile.limits.wire_bytes = 64;
+                    format!("{terminal}{}", "\n".repeat(65 - terminal.len()))
+                }
+                Diagnostic::ResultLimit => {
+                    profile.limits.result_bytes = 5;
+                    TEXT.to_owned()
+                }
+                _ => unreachable!(),
+            };
+            let (_, outcome) = use_peer(profile, async {
+                let (mut socket, _) = chat(&listener).await;
+                socket.stream().await;
+                socket.chunk(body).await;
+                socket.end().await;
+            })
+            .await;
+            let status = match terminal {
+                DONE | FAILED => FinalStatus::Failed,
+                LENGTH => FinalStatus::Incomplete,
+                _ => FinalStatus::Uncertain,
+            };
+            assert_eq!(outcome.status, status, "{terminal}");
+            assert_eq!(outcome.diagnostics, [diagnostic], "{terminal}");
+        }
+    }
+
+    for chunked in [true, false] {
+        let (listener, mut profile) = peer().await;
+        profile.limits.record_bytes = 24;
+        let (_, outcome) = use_peer(profile, async {
+            let (mut socket, _) = chat(&listener).await;
+            if chunked {
+                socket
+                    .write("HTTP/1.1 404 Fixture\r\nTransfer-Encoding: chunked\r\n\r\n")
+                    .await;
+                socket.chunk("{\"error\":").await;
+            } else {
+                socket
+                    .reply(404, r#"{"error":"over this record limit"}"#)
+                    .await;
+            }
+        })
+        .await;
+        assert_eq!(outcome.status, FinalStatus::Rejected);
+        assert_eq!(outcome.provider_status, Some(FinalStatus::Rejected));
+        assert!(outcome.diagnostics.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn preserves_the_text_prefix_during_result_limit_reconciliation() {
+    let (listener, mut profile) = peer().await;
+    profile.limits.result_bytes = 5;
+    let frames = format!(
+        "{{\"message\":{{\"content\":\"ab\"}}}}\n{TEXT}{{\"message\":{{\"content\":\"cd\"}}}}\n{DONE}"
+    );
+    let (_, outcome) = use_peer(profile, async {
+        let (mut socket, _) = chat(&listener).await;
+        socket.reply(200, &frames).await;
+    })
+    .await;
+    assert_eq!(outcome.text, "ab");
+    assert_eq!(outcome.status, FinalStatus::Failed);
+    assert_eq!(outcome.provider_status, Some(FinalStatus::Completed));
+    assert_eq!(outcome.diagnostics, [Diagnostic::ResultLimit]);
+}
+
+#[tokio::test]
+async fn bounds_http_json_even_when_data_arrives_in_chunks() {
+    let body = r#"{"message":{"content":"one shot"},"done":true}"#;
+    for limit in [body.len(), body.len() - 1] {
+        let (listener, _) = peer().await;
+        let server = async {
+            let mut socket = accept(&listener).await;
+            socket.call().await.unwrap();
+            socket.stream().await;
+            let (start, rest) = body.split_at(7);
+            socket.chunk(start).await;
+            socket.chunk(rest).await;
+            socket.end().await;
+        };
+        let caller = async {
+            let url = format!("http://{}", listener.local_addr().unwrap());
+            let mut response = Client::builder()
+                .no_proxy()
+                .build()
+                .unwrap()
+                .get(url)
+                .send()
+                .await
+                .unwrap();
+            let result = http_json(&mut response, limit).await;
+            if limit == body.len() {
+                assert_eq!(result.unwrap()["done"], true);
+            } else {
+                assert_eq!(result, Err(Diagnostic::WireLimit));
+            }
+        };
+        timeout(TEST_TIMEOUT, async { tokio::join!(server, caller) })
+            .await
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn waiting_for_chat_headers_uses_wall_and_progress_deadlines() {
+    let startup = Duration::from_millis(100);
+    let longer = startup * 3;
+    for deadline in [
+        None,
+        Some(Diagnostic::WallDeadline),
+        Some(Diagnostic::NoProgressDeadline),
+    ] {
+        let (listener, mut profile) = peer().await;
+        profile.limits.startup = startup;
+        match deadline {
+            Some(Diagnostic::WallDeadline) => profile.limits.wall_time.default = longer,
+            Some(Diagnostic::NoProgressDeadline) => profile.limits.no_progress = longer,
+            _ => {}
+        }
+        let (_, outcome) = use_peer(profile, async {
+            let (mut socket, _) = chat(&listener).await;
+            assert!(timeout(startup, socket.closed()).await.is_err());
+            if deadline.is_some() {
+                socket.closed().await;
+            } else {
+                socket.reply(200, DONE).await;
+            }
+        })
+        .await;
+        if let Some(deadline) = deadline {
+            assert_eq!(outcome.status, FinalStatus::Uncertain);
+            assert_eq!(outcome.provider_status, None);
+            assert_eq!(outcome.diagnostics, [deadline]);
+        } else {
+            assert_eq!(outcome.status, FinalStatus::Completed);
+            assert!(outcome.diagnostics.is_empty());
+        }
+    }
+}
+
+#[tokio::test]
+async fn cancels_before_headers_and_mid_body_and_keeps_other_stream_live() {
+    for before_headers in [true, false] {
+        let (listener, profile) = peer().await;
+        let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
+        let server = async {
+            let (mut first, first_call) = chat(&listener).await;
+            assert_eq!(first_call.json()["messages"][0]["content"], "first");
+            if !before_headers {
+                first.stream().await;
+                first.chunk(TEXT).await;
+            }
+            ready_tx.send(()).unwrap();
+            let (mut second, second_call) = chat(&listener).await;
+            assert_eq!(second_call.json()["messages"][0]["content"], "second");
+            second.stream().await;
+            second.chunk(TEXT).await;
+            first.closed().await;
+            second.chunk(DONE).await;
+            second.end().await;
+        };
+        let caller = async {
+            let connector = Connector::new();
+            let first = connector
+                .run_once(profile.clone(), Request::text("first"))
+                .await
+                .unwrap();
+            ready_rx.await.unwrap();
+            if !before_headers {
+                assert_eq!(
+                    first.events().unwrap().recv().await,
+                    Some(crate::Event::Text("answer".into()))
+                );
+            }
+            let second = connector
+                .run_once(profile, Request::text("second"))
+                .await
+                .unwrap();
+            // Wait until the second chat has been sent while the first is still open.
+            assert_eq!(
+                second.events().unwrap().recv().await,
+                Some(crate::Event::Text("answer".into()))
+            );
+            let (cancelled, completed) = tokio::join!(first.cancel(), second.result());
+            assert_eq!(cancelled.status, FinalStatus::Uncertain);
+            assert_eq!(first.result().await.provider_status, None);
+            assert_eq!(completed.status, FinalStatus::Completed);
+            assert_eq!(completed.text, "answer");
+        };
+        timeout(TEST_TIMEOUT, async { tokio::join!(server, caller) })
+            .await
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn terminal_before_stop_needs_clean_eof_for_completion() {
+    let no_progress = Duration::from_millis(100);
+    for (terminal, provider_status) in [
+        (DONE, FinalStatus::Completed),
+        (LENGTH, FinalStatus::Incomplete),
+        (FAILED, FinalStatus::Failed),
+    ] {
+        for clean in [true, false] {
+            let (listener, mut profile) = peer().await;
+            profile.limits.no_progress = no_progress;
+            profile.limits.stop_wait.default = no_progress * 4;
+            let (_, outcome) = use_peer(profile, async {
+                let (mut socket, _) = chat(&listener).await;
+                socket.stream().await;
+                socket.chunk(terminal).await;
+                if clean {
+                    assert!(timeout(no_progress * 2, socket.closed()).await.is_err());
+                    socket.end().await;
+                } else {
+                    socket.closed().await;
+                }
+            })
+            .await;
+            assert_eq!(outcome.provider_status, Some(provider_status));
+            let mut diagnostics = vec![Diagnostic::NoProgressDeadline];
+            let mut status = provider_status;
+            if !clean && provider_status == FinalStatus::Completed {
+                diagnostics.push(Diagnostic::InvalidTerminal);
+                status = FinalStatus::Uncertain;
+            }
+            assert_eq!(outcome.diagnostics, diagnostics);
+            assert_eq!(outcome.status, status);
+        }
+    }
+}
+
+#[tokio::test]
+async fn unpolled_and_dropped_reads_resume_the_same_http_exchange() {
+    let (listener, profile) = peer().await;
+    let (ready, ready_rx) = tokio::sync::oneshot::channel();
+    let (headers, headers_rx) = tokio::sync::oneshot::channel();
+    let (dispatched, dispatched_rx) = tokio::sync::oneshot::channel();
+    let (body, body_rx) = tokio::sync::oneshot::channel();
+    let (terminal, terminal_rx) = tokio::sync::oneshot::channel();
+    let (replied, replied_rx) = tokio::sync::oneshot::channel();
+    let server = async {
+        let mut socket = accept(&listener).await;
+        assert_eq!(
+            socket.call().await.unwrap().line,
+            "GET /proxy/api/version HTTP/1.1"
+        );
+        socket.reply(200, VERSION).await;
+        ready_rx.await.unwrap();
+        assert!(pending(socket.call()).await);
+        assert!(pending(listener.accept()).await);
+        headers.send(()).unwrap();
+        assert_eq!(
+            socket.call().await.unwrap().line,
+            "POST /proxy/api/chat HTTP/1.1"
+        );
+        dispatched.send(()).unwrap();
+        body_rx.await.unwrap();
+        socket.stream().await;
+        terminal_rx.await.unwrap();
+        socket.chunk(TEXT).await;
+        socket.chunk(DONE).await;
+        replied_rx.await.unwrap();
+        socket.end().await;
+        socket.closed().await;
+        assert!(pending(listener.accept()).await);
+    };
+    let caller = async {
+        let adapter = Ollama::new(None);
+        let work = Work {
+            profile: ResolvedProfile::resolve(&profile).unwrap(),
+            request: Request::text("fixture"),
+            model: profile.model,
+            operation_id: 37,
+            native_session: None,
+            compact: false,
+        };
+        let mut exchange = adapter.open(work).await.unwrap();
+        drop(exchange.next());
+        ready.send(()).unwrap();
+        headers_rx.await.unwrap();
+        tokio::select! {
+            biased;
+            received = dispatched_rx => received.unwrap(),
+            _ = exchange.next() => panic!("chat headers arrived before the peer sent them"),
+        }
+        body.send(()).unwrap();
+        let accepted = exchange.next().await.unwrap().unwrap();
+        assert!(matches!(accepted.kind, RecordKind::Accepted));
+        assert!(pending(exchange.next()).await);
+        terminal.send(()).unwrap();
+        let text = exchange.next().await.unwrap().unwrap();
+        assert!(matches!(text.kind, RecordKind::Text(text) if text == "answer"));
+        let done = exchange.next().await.unwrap().unwrap();
+        assert!(matches!(
+            done.kind,
+            RecordKind::Terminal {
+                operation_id: 37,
+                status: FinalStatus::Completed,
+                ..
+            }
+        ));
+        exchange.stop().await;
+        assert!(pending(exchange.next()).await);
+        replied.send(()).unwrap();
+        assert!(exchange.next().await.unwrap().is_none());
+        assert!(exchange.cleanup().await);
+    };
+    timeout(TEST_TIMEOUT, async { tokio::join!(server, caller) })
+        .await
+        .unwrap();
+}
+
+fn credential(profile: &mut Profile) -> &mut OllamaProfileConfig {
+    let ProfileConfig::Ollama(config) = &mut profile.config else {
+        unreachable!()
+    };
+    config.credential = Some(CredentialRef("fixture-reference".into()));
+    config
+}
+
+struct Secrets {
+    remaining: Mutex<VecDeque<Result<Secret, CredentialError>>>,
+    lookups: AtomicUsize,
+}
+
+impl Secrets {
+    fn new(secrets: impl IntoIterator<Item = Result<Secret, CredentialError>>) -> Arc<Self> {
+        Arc::new(Self {
+            remaining: Mutex::new(secrets.into_iter().collect()),
+            lookups: AtomicUsize::new(0),
+        })
+    }
+}
+
+impl CredentialResolver for Secrets {
+    fn resolve<'a>(
+        &'a self,
+        reference: &'a CredentialRef,
+    ) -> Task<'a, Result<Secret, CredentialError>> {
+        Box::pin(async move {
+            assert_eq!(reference.0, "fixture-reference");
+            self.lookups.fetch_add(1, Ordering::Relaxed);
+            self.remaining
+                .lock()
+                .unwrap()
+                .pop_front()
+                .expect("unscripted lookup")
+        })
+    }
+}
+
+#[tokio::test]
+async fn resolves_a_fresh_sensitive_credential_per_operation_or_check() {
+    let (listener, mut profile) = peer().await;
+    credential(&mut profile);
+    let secrets = Secrets::new(["one", "two", "three"].map(|value| Ok(Secret::new(value))));
+    let server = async {
+        let mut socket = accept(&listener).await;
+        for (path, bearer) in [
+            ("chat", "Bearer one"),
+            ("chat", "Bearer two"),
+            ("show", "Bearer three"),
+        ] {
+            let version = socket.call().await.unwrap();
+            assert_eq!(version.line, "GET /proxy/api/version HTTP/1.1");
+            assert_eq!(version.header("authorization"), Some(bearer));
+            socket.reply(200, VERSION).await;
+            let call = socket.call().await.unwrap();
+            assert_eq!(call.line, format!("POST /proxy/api/{path} HTTP/1.1"));
+            assert_eq!(call.header("authorization"), Some(bearer));
+            if path == "show" {
+                assert_eq!(call.json(), json!({"model":"default"}));
+                socket.reply(200, "{}").await;
+            } else {
+                socket.reply(200, DONE).await;
+            }
+        }
+    };
+    let caller = async {
+        let connector = Connector::with_credentials(secrets.clone());
+        for connector in [connector.clone(), connector.clone()] {
+            let outcome = connector
+                .run_once(profile.clone(), Request::text("fixture"))
+                .await
+                .unwrap()
+                .result()
+                .await;
+            assert_eq!(outcome.status, FinalStatus::Completed);
+        }
+        let report = connector.check(&profile).await;
+        assert_eq!(report.authentication, StageStatus::Unknown);
+        assert_eq!(report.model, StageStatus::Passed);
+        assert_eq!(secrets.lookups.load(Ordering::Relaxed), 3);
+    };
+    timeout(TEST_TIMEOUT, async { tokio::join!(server, caller) })
+        .await
+        .unwrap();
+
+    let secrets = Secrets::new([Ok(Secret::new("sensitive"))]);
+    let adapter = Ollama::new(Some(secrets));
+    let profile = ResolvedProfile::resolve(&profile).unwrap();
+    let endpoint = adapter.endpoint(&profile).await.unwrap();
+    let request = endpoint.post("chat", json!({})).build().unwrap();
+    assert!(request.headers()[AUTHORIZATION].is_sensitive());
+}
+
+#[tokio::test]
+async fn fails_missing_or_invalid_credentials_before_using_the_network() {
+    let (listener, mut profile) = peer().await;
+    credential(&mut profile);
+    for bad_secret in [
+        None,
+        Some(Err(CredentialError)),
+        Some(Ok(Secret::new(""))),
+        Some(Ok(Secret::new(" \t "))),
+        Some(Ok(Secret::new("a\nb"))),
+        Some(Ok(Secret::new("a\0b"))),
+    ] {
+        let connector = if let Some(result) = bad_secret {
+            let again = match &result {
+                Ok(secret) => Ok(Secret::new(&secret.0)),
+                Err(error) => Err(*error),
+            };
+            Connector::with_credentials(Secrets::new([result, again]))
+        } else {
+            Connector::new()
+        };
+        let outcome = connector
+            .run_once(profile.clone(), Request::text("fixture"))
+            .await
+            .unwrap()
+            .result()
+            .await;
+        assert_eq!(outcome.status, FinalStatus::Rejected);
+        assert_eq!(outcome.provider_status, None);
+        assert_eq!(outcome.diagnostics, [Diagnostic::CredentialUnavailable]);
+        let report = connector.check(&profile).await;
+        assert_eq!(report.configuration, StageStatus::Passed);
+        assert_eq!(report.authentication, StageStatus::Failed);
+        assert_eq!(report.transport, StageStatus::Unknown);
+    }
+    assert!(pending(listener.accept()).await);
+}
+
+#[tokio::test]
+async fn checks_loopback_before_resolution_and_skips_lookup_without_a_reference() {
+    let secrets = Secrets::new([]);
+    let connector = Connector::with_credentials(secrets.clone());
+    for host in ["localhost", "local.test", "192.0.2.1", "[::ffff:127.0.0.1]"] {
+        let (_, mut profile) = peer().await;
+        credential(&mut profile).endpoint = format!("http://{host}");
+        assert!(matches!(
+            connector
+                .run_once(profile.clone(), Request::text("fixture"))
+                .await,
+            Err(Error::InvalidProfile)
+        ));
+        assert_eq!(
+            connector.check(&profile).await.configuration,
+            StageStatus::Failed
+        );
+    }
+    let (listener, profile) = peer().await;
+    let server = async {
+        let (mut socket, call) = chat(&listener).await;
+        assert_eq!(call.header("authorization"), None);
+        socket.reply(200, DONE).await;
+    };
+    let caller = async {
+        let outcome = connector
+            .run_once(profile, Request::text("fixture"))
+            .await
+            .unwrap()
+            .result()
+            .await;
+        assert_eq!(outcome.status, FinalStatus::Completed);
+    };
+    timeout(TEST_TIMEOUT, async { tokio::join!(server, caller) })
+        .await
+        .unwrap();
+    assert_eq!(secrets.lookups.load(Ordering::Relaxed), 0);
+}
+
+struct StalledResolver {
+    started: tokio::sync::Notify,
+    dropped: AtomicUsize,
+}
+
+#[tokio::test]
+async fn reports_401_and_403_with_a_resolved_credential() {
+    for code in [401, 403] {
+        let (listener, mut profile) = peer().await;
+        credential(&mut profile);
+        let secrets = Secrets::new((0..2).map(|_| Ok(Secret::new("fixture-token"))));
+        let connector = Connector::with_credentials(secrets.clone());
+        let server = async {
+            let mut socket = accept(&listener).await;
+            for route in ["chat", "show"] {
+                let version = socket.call().await.unwrap();
+                assert_eq!(version.line, "GET /proxy/api/version HTTP/1.1");
+                assert_eq!(
+                    version.header("authorization"),
+                    Some("Bearer fixture-token")
+                );
+                socket.reply(200, VERSION).await;
+                let rejected = socket.call().await.unwrap();
+                assert_eq!(rejected.line, format!("POST /proxy/api/{route} HTTP/1.1"));
+                assert_eq!(
+                    rejected.header("authorization"),
+                    Some("Bearer fixture-token")
+                );
+                socket.reply(code, "").await;
+            }
+        };
+        let caller = async {
+            let outcome = connector
+                .run_once(profile.clone(), Request::text("fixture"))
+                .await
+                .unwrap()
+                .result()
+                .await;
+            assert_eq!(outcome.status, FinalStatus::Rejected);
+            assert_eq!(outcome.provider_status, Some(FinalStatus::Rejected));
+            assert_eq!(outcome.diagnostics, [Diagnostic::AuthenticationFailed]);
+            let report = connector.check(&profile).await;
+            assert_eq!(report.transport, StageStatus::Passed);
+            assert_eq!(report.authentication, StageStatus::Failed);
+            assert_eq!(report.model, StageStatus::Unknown);
+            assert_eq!(secrets.lookups.load(Ordering::Relaxed), 2);
+        };
+        timeout(TEST_TIMEOUT, async { tokio::join!(server, caller) })
+            .await
+            .unwrap();
+    }
+}
+
+impl CredentialResolver for StalledResolver {
+    fn resolve<'a>(&'a self, _: &'a CredentialRef) -> Task<'a, Result<Secret, CredentialError>> {
+        struct Lookup<'a>(&'a AtomicUsize);
+        impl Drop for Lookup<'_> {
+            fn drop(&mut self) {
+                self.0.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        Box::pin(async {
+            let _lookup = Lookup(&self.dropped);
+            self.started.notify_one();
+            std::future::pending().await
+        })
+    }
+}
+
+#[tokio::test]
+async fn drops_inflight_credential_lookups_on_cancel_and_timeout() {
+    let (listener, mut profile) = peer().await;
+    credential(&mut profile);
+    let resolver = Arc::new(StalledResolver {
+        started: tokio::sync::Notify::new(),
+        dropped: AtomicUsize::new(0),
+    });
+    let connector = Connector::with_credentials(resolver.clone());
+    let operation = connector
+        .run_once(profile.clone(), Request::text("fixture"))
+        .await
+        .unwrap();
+    timeout(TEST_TIMEOUT, resolver.started.notified())
+        .await
+        .unwrap();
+    assert_eq!(operation.cancel().await.status, FinalStatus::Cancelled);
+    assert_eq!(operation.result().await.provider_status, None);
+    assert_eq!(resolver.dropped.load(Ordering::Relaxed), 1);
+
+    profile.limits.startup = Duration::from_millis(50);
+    let outcome = connector
+        .run_once(profile.clone(), Request::text("fixture"))
+        .await
+        .unwrap()
+        .result()
+        .await;
+    assert_eq!(outcome.status, FinalStatus::Rejected);
+    assert_eq!(outcome.provider_status, None);
+    assert_eq!(outcome.diagnostics, [Diagnostic::StartupDeadline]);
+    assert_eq!(resolver.dropped.load(Ordering::Relaxed), 2);
+
+    let report = connector.check(&profile).await;
+    assert_eq!(report.configuration, StageStatus::Passed);
+    assert_eq!(report.authentication, StageStatus::Unknown);
+    assert_eq!(report.transport, StageStatus::Unknown);
+    assert_eq!(report.model, StageStatus::Unknown);
+    assert_eq!(report.inference, StageStatus::Unknown);
+    assert_eq!(resolver.dropped.load(Ordering::Relaxed), 3);
+    assert!(pending(listener.accept()).await);
+}
+
+#[test]
+fn ignores_environment_proxies() {
+    let trap = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let proxy = format!("http://{}", trap.local_addr().unwrap());
+    crate::runtime::tests::run_isolated_test(
+        "ollama::tests::uses_peer_with_proxy_environment",
+        &[
+            ("HTTP_PROXY", &proxy),
+            ("http_proxy", &proxy),
+            ("ALL_PROXY", &proxy),
+            ("all_proxy", &proxy),
+            ("NO_PROXY", ""),
+            ("no_proxy", ""),
+        ],
+    );
+    trap.set_nonblocking(true).unwrap();
+    assert!(matches!(trap.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock));
+}
+
+#[tokio::test]
+#[ignore = "run in isolation by ignores_environment_proxies"]
+async fn uses_peer_with_proxy_environment() {
+    assert!(!std::env::var("HTTP_PROXY").unwrap().is_empty());
+    assert_eq!(stream_result(DONE).await.status, FinalStatus::Completed);
+}
+
+#[test]
+fn redacts_ollama_secrets_inputs_and_outputs() {
+    crate::runtime::tests::run_isolated_test("ollama::tests::capture_ollama_logs", &[]);
+}
+
+#[tokio::test]
+#[ignore = "run in isolation by redacts_ollama_secrets_inputs_and_outputs"]
+async fn capture_ollama_logs() {
+    const PROMPT: &str = "PRIVATE_OLLAMA_PROMPT";
+    const OUTPUT: &str = "PRIVATE_OLLAMA_RESULT";
+    const TOKEN: &str = "PRIVATE_OLLAMA_TOKEN";
+    const ERROR: &str = "PRIVATE_OLLAMA_SERVER_ERROR";
+    const THINKING: &str = "PRIVATE_OLLAMA_THINKING";
+    let logs = crate::runtime::tests::capture_logs();
+    let (listener, mut profile) = peer().await;
+    credential(&mut profile);
+    let server = async {
+        let mut socket = accept(&listener).await;
+        for missing in [false, true] {
+            let version = socket.call().await.unwrap();
+            assert_eq!(
+                version.header("authorization"),
+                Some(format!("Bearer {TOKEN}").as_str())
+            );
+            socket.reply(200, VERSION).await;
+            let chat = socket.call().await.unwrap();
+            assert_eq!(
+                chat.header("authorization"),
+                Some(format!("Bearer {TOKEN}").as_str())
+            );
+            assert_eq!(chat.json()["messages"][0]["content"], PROMPT);
+            if missing {
+                socket.reply(404, &json!({"error":ERROR}).to_string()).await;
+            } else {
+                socket.reply(200, &format!("{{\"message\":{{\"content\":\"{OUTPUT}\",\"thinking\":\"{THINKING}\"}}}}\n{DONE}")).await;
+            }
+        }
+    };
+    let caller = async {
+        let sentinels = [PROMPT, OUTPUT, TOKEN, ERROR, THINKING];
+        let check_formatted = |formatted: String| {
+            for sentinel in sentinels {
+                assert!(!formatted.contains(sentinel));
+            }
+        };
+        let secret = Secret::new(TOKEN);
+        check_formatted(format!("{secret:?} {CredentialError:?} {CredentialError}"));
+        let connector =
+            Connector::with_credentials(Secrets::new([Ok(secret), Ok(Secret::new(TOKEN))]));
+        for missing in [false, true] {
+            let request = Request::text(PROMPT);
+            check_formatted(format!("{request:?}"));
+            let operation = connector.run_once(profile.clone(), request).await.unwrap();
+            let mut events = operation.events().unwrap();
+            if !missing {
+                assert_eq!(events.recv().await, Some(crate::Event::Progress));
+                let event = events.recv().await.unwrap();
+                assert_eq!(event, crate::Event::Text(OUTPUT.into()));
+                check_formatted(format!("{event:?}"));
+            }
+            let outcome = operation.result().await;
+            if missing {
+                assert_eq!(outcome.diagnostics, [Diagnostic::ModelUnavailable]);
+                assert_eq!(outcome.status, FinalStatus::Rejected);
+                assert!(outcome.text.is_empty());
+            } else {
+                assert_eq!(outcome.status, FinalStatus::Completed);
+                assert_eq!(outcome.text, OUTPUT);
+            }
+            check_formatted(format!("{outcome:#?}"));
+        }
+        let logs = logs.lock().unwrap();
+        assert!(logs.contains("connector operation finalized"));
+        assert!(logs.contains("Completed"));
+        assert!(logs.contains("ModelUnavailable"));
+        check_formatted(logs.clone());
+    };
+    timeout(TEST_TIMEOUT, async { tokio::join!(server, caller) })
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn version_failure_short_circuits_chat_and_readiness() {
+    for (code, body, diagnostic, transport, authentication) in [
+        (
+            401,
+            "",
+            Diagnostic::AuthenticationFailed,
+            StageStatus::Unknown,
+            StageStatus::Failed,
+        ),
+        (
+            403,
+            "",
+            Diagnostic::AuthenticationFailed,
+            StageStatus::Unknown,
+            StageStatus::Failed,
+        ),
+        (
+            429,
+            "",
+            Diagnostic::RateLimited,
+            StageStatus::Unknown,
+            StageStatus::Inapplicable,
+        ),
+        (
+            302,
+            "",
+            Diagnostic::TransportFailed,
+            StageStatus::Failed,
+            StageStatus::Inapplicable,
+        ),
+        (
+            503,
+            "",
+            Diagnostic::TransportFailed,
+            StageStatus::Failed,
+            StageStatus::Inapplicable,
+        ),
+        (
+            200,
+            "not JSON",
+            Diagnostic::TransportFailed,
+            StageStatus::Failed,
+            StageStatus::Inapplicable,
+        ),
+        (
+            200,
+            r#"{"version":""}"#,
+            Diagnostic::TransportFailed,
+            StageStatus::Failed,
+            StageStatus::Inapplicable,
+        ),
+        (
+            200,
+            r#"{"version":123}"#,
+            Diagnostic::TransportFailed,
+            StageStatus::Failed,
+            StageStatus::Inapplicable,
+        ),
+        (
+            200,
+            "[]",
+            Diagnostic::TransportFailed,
+            StageStatus::Failed,
+            StageStatus::Inapplicable,
+        ),
+        (
+            200,
+            r#"{"version":"over the fixture version size limit"}"#,
+            Diagnostic::TransportFailed,
+            StageStatus::Failed,
+            StageStatus::Inapplicable,
+        ),
+    ] {
+        let (listener, mut profile) = peer().await;
+        profile.limits.wire_bytes = 32;
+        let server = async {
+            for _ in 0..2 {
+                let mut socket = accept(&listener).await;
+                assert_eq!(
+                    socket.call().await.unwrap().line,
+                    "GET /proxy/api/version HTTP/1.1"
+                );
+                socket.reply(code, body).await;
+                socket.closed().await;
+            }
+        };
+        let caller = async {
+            let report = Connector::new().check(&profile).await;
+            assert_eq!(report.configuration, StageStatus::Passed);
+            assert_eq!(report.transport, transport, "{code} {body}");
+            assert_eq!(report.authentication, authentication);
+            assert_eq!(report.model, StageStatus::Unknown);
+            assert_eq!(report.inference, StageStatus::Unknown);
+            assert_eq!(report.provider_version, None);
+            assert_eq!(report.capabilities.len(), 5);
+            assert!(
+                report
+                    .capabilities
+                    .iter()
+                    .all(|(_, status)| *status == CapabilityStatus::Unknown)
+            );
+            let outcome = Connector::new()
+                .run_once(profile, Request::text("fixture"))
+                .await
+                .unwrap()
+                .result()
+                .await;
+            assert_eq!(outcome.status, FinalStatus::Rejected, "{code} {body}");
+            assert_eq!(outcome.provider_status, None);
+            assert_eq!(outcome.diagnostics, [diagnostic]);
+        };
+        timeout(TEST_TIMEOUT, async { tokio::join!(server, caller) })
+            .await
+            .unwrap();
+    }
+    let (listener, profile) = peer().await;
+    drop(listener);
+    let report = Connector::new().check(&profile).await;
+    assert_eq!(report.configuration, StageStatus::Passed);
+    assert_eq!(report.transport, StageStatus::Failed);
+    assert_eq!(report.authentication, StageStatus::Inapplicable);
+    assert_eq!(report.model, StageStatus::Unknown);
+}
+
+#[tokio::test]
+async fn reports_model_readiness_without_chat_with_bounded_metadata() {
+    for (code, body, model, auth) in [
+        (200, "{}", StageStatus::Passed, StageStatus::Inapplicable),
+        (200, "[{}]", StageStatus::Unknown, StageStatus::Inapplicable),
+        (
+            200,
+            "invalid JSON",
+            StageStatus::Unknown,
+            StageStatus::Inapplicable,
+        ),
+        (
+            200,
+            r#"{"metadata":"too large for the wire limit"}"#,
+            StageStatus::Unknown,
+            StageStatus::Inapplicable,
+        ),
+        (
+            404,
+            r#"{"error":"missing"}"#,
+            StageStatus::Failed,
+            StageStatus::Inapplicable,
+        ),
+        (
+            404,
+            r#"{"error":"too large for the wire limit"}"#,
+            StageStatus::Unknown,
+            StageStatus::Inapplicable,
+        ),
+        (
+            404,
+            r#"{"error":123}"#,
+            StageStatus::Unknown,
+            StageStatus::Inapplicable,
+        ),
+        (
+            404,
+            "generic error",
+            StageStatus::Unknown,
+            StageStatus::Inapplicable,
+        ),
+        (401, "", StageStatus::Unknown, StageStatus::Failed),
+        (403, "", StageStatus::Unknown, StageStatus::Failed),
+        (429, "", StageStatus::Unknown, StageStatus::Inapplicable),
+        (503, "", StageStatus::Unknown, StageStatus::Inapplicable),
+    ] {
+        let (listener, mut profile) = peer().await;
+        profile.limits.wire_bytes = 24;
+        let server = async {
+            let mut socket = accept(&listener).await;
+            let request = socket.call().await.unwrap();
+            assert_eq!(request.line, "GET /proxy/api/version HTTP/1.1");
+            assert!(request.header("authorization").is_none());
+            socket.reply(200, VERSION).await;
+            let show = socket.call().await.unwrap();
+            assert_eq!(show.line, "POST /proxy/api/show HTTP/1.1");
+            assert!(show.header("authorization").is_none());
+            assert_eq!(show.json(), json!({"model":"default"}));
+            socket.reply(code, body).await;
+            socket.closed().await;
+            assert!(pending(listener.accept()).await);
+        };
+        let caller = async {
+            let report = Connector::new().check(&profile).await;
+            assert_eq!(report.configuration, StageStatus::Passed);
+            assert_eq!(report.transport, StageStatus::Passed);
+            assert_eq!(report.authentication, auth);
+            assert_eq!(report.model, model, "{code} {body}");
+            assert_eq!(report.inference, StageStatus::Unknown);
+            assert_eq!(report.provider_version.as_deref(), Some("fixture"));
+            assert_eq!(
+                report.capabilities,
+                [
+                    (Capability::StructuredOutput, CapabilityStatus::Unknown),
+                    (Capability::ImageInput, CapabilityStatus::Unknown),
+                    (Capability::NativeSession, CapabilityStatus::Unsupported),
+                    (Capability::Compaction, CapabilityStatus::Unsupported),
+                    (Capability::Cancellation, CapabilityStatus::Unknown),
+                ]
+            );
+        };
+        timeout(TEST_TIMEOUT, async { tokio::join!(server, caller) })
+            .await
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn rejects_optional_capabilities_and_native_sessions_without_chat() {
+    let (listener, mut profile) = peer().await;
+    credential(&mut profile);
+    let server = async {
+        let mut socket = accept(&listener).await;
+        for _ in 0..3 {
+            let version = socket.call().await.unwrap();
+            assert_eq!(version.line, "GET /proxy/api/version HTTP/1.1");
+            assert_eq!(version.header("authorization"), Some("Bearer test"));
+            socket.reply(200, VERSION).await;
+            let show = socket.call().await.unwrap();
+            assert_eq!(show.line, "POST /proxy/api/show HTTP/1.1");
+            assert_eq!(show.header("authorization"), Some("Bearer test"));
+            assert_eq!(show.json(), json!({"model":"default"}));
+            socket.reply(200, "{}").await;
+        }
+        socket.closed().await;
+        assert!(pending(listener.accept()).await);
+    };
+    let caller = async {
+        let secrets = Secrets::new((0..3).map(|_| Ok(Secret::new("test"))));
+        let connector = Connector::with_credentials(secrets.clone());
+        let requests = [
+            (
+                Request {
+                    output: OutputMode::JsonSchema(json!({"type":"object"})),
+                    ..Request::text("fixture")
+                },
+                Capability::StructuredOutput,
+            ),
+            (
+                Request {
+                    messages: vec![Message {
+                        role: Role::User,
+                        parts: vec![Part::Image {
+                            media_type: "image/png".into(),
+                            bytes: vec![1],
+                        }],
+                    }],
+                    ..Request::default()
+                },
+                Capability::ImageInput,
+            ),
+        ];
+        for (request, capability) in requests {
+            assert!(matches!(connector.run_once(profile.clone(), request).await,
+                Err(Error::CapabilityUnavailable(actual)) if actual == capability));
+        }
+        assert!(matches!(
+            connector
+                .start_session(profile.clone(), crate::SessionOptions::default())
+                .await,
+            Err(Error::CapabilityUnavailable(Capability::NativeSession))
+        ));
+        assert!(matches!(
+            connector
+                .start_session(profile.clone(), crate::SessionOptions { persistent: true })
+                .await,
+            Err(Error::SessionUnavailable)
+        ));
+        let handle = crate::SessionHandle {
+            scope: ResolvedProfile::resolve(&profile).unwrap().scope,
+            model: profile.model.clone(),
+            native_id: "fixture".into(),
+        };
+        let mut changed = profile.clone();
+        changed.revision += 1;
+        assert!(matches!(
+            connector.resume_session(changed, handle.clone()).await,
+            Err(Error::SessionScopeMismatch)
+        ));
+        assert!(matches!(
+            connector.resume_session(profile, handle).await,
+            Err(Error::SessionUnavailable)
+        ));
+        assert_eq!(secrets.lookups.load(Ordering::Relaxed), 3);
+    };
+    timeout(TEST_TIMEOUT, async { tokio::join!(server, caller) })
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn handles_client_construction_failure_without_dispatch() {
+    let (listener, profile) = peer().await;
+    let profile = ResolvedProfile::resolve(&profile).unwrap();
+    let adapter = Ollama {
+        client: None,
+        resolver: None,
+    };
+    let report = adapter.check(&profile).await.report;
+    assert_eq!(report.transport, StageStatus::Failed);
+    assert_eq!(report.authentication, StageStatus::Inapplicable);
+    let work = Work {
+        model: profile.profile.model.clone(),
+        profile,
+        request: Request::text("fixture"),
+        operation_id: 0,
+        native_session: None,
+        compact: false,
+    };
+    assert!(matches!(
+        adapter.open(work).await,
+        Err(Diagnostic::TransportFailed)
+    ));
+    assert!(pending(listener.accept()).await);
+}

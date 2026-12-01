@@ -19,18 +19,20 @@ use tokio::{
 };
 use tracing::instrument::WithSubscriber;
 
-type Task<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+pub(crate) type Task<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 pub(crate) trait Adapter: Send + Sync {
     fn transport(&self) -> Transport;
-    fn check(&self, profile: &ResolvedProfile) -> Task<'_, AdapterCheck>;
-    // Cancellation-safe startup. Dispatch happens inside the returned exchange.
+    fn check<'a>(&'a self, profile: &'a ResolvedProfile) -> Task<'a, AdapterCheck>;
+    // Cancellation-safe startup. No work may be sent before the first poll
+    // of the returned exchange's next() future.
     fn open(&self, work: Work) -> Task<'_, Result<Box<dyn Exchange>, Diagnostic>>;
     fn session(&self, work: SessionWork) -> Task<'_, Result<String, Error>>;
 }
 
 pub(crate) trait Exchange: Send {
-    // Must be cancellation-safe. Clean EOF follows the route's terminal/exit
+    // Dispatch may start on the first poll. Dropping the future must preserve
+    // exchange state. Clean EOF follows the route's terminal/exit
     // checks. Report framing, I/O, and exit failures as diagnostics.
     fn next(&mut self) -> Task<'_, Result<Option<Record>, Diagnostic>>;
     fn stop(&mut self) -> Task<'_, ()>;
@@ -54,13 +56,14 @@ pub(crate) struct Evidence {
     pub(crate) expires: Instant,
 }
 
-#[cfg_attr(not(test), allow(dead_code))] // Consumed by adapter implementations.
 pub(crate) struct Work {
     pub(crate) profile: ResolvedProfile,
     pub(crate) request: Request,
     pub(crate) model: String,
     pub(crate) operation_id: u64,
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) native_session: Option<String>,
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) compact: bool,
 }
 
@@ -94,8 +97,6 @@ pub(crate) struct Record {
     pub(crate) kind: RecordKind,
 }
 
-// Production route implementations arrive in later milestones.
-#[allow(dead_code)]
 pub(crate) enum RecordKind {
     Accepted,
     Progress,
@@ -105,8 +106,9 @@ pub(crate) enum RecordKind {
         operation_id: u64,
         status: FinalStatus,
         effective_model: Option<String>,
-        rate_limited: bool,
+        diagnostic: Option<Diagnostic>,
     },
+    #[cfg_attr(not(test), allow(dead_code))]
     Approval {
         known_method: bool,
         tool: String,
@@ -116,9 +118,8 @@ pub(crate) enum RecordKind {
 
 /// Application entry point for readiness checks, one-shot requests, and sessions.
 ///
-/// Async methods run within a Tokio runtime. The scaffold reports provider
-/// routes as unavailable until their production adapters are introduced.
-#[derive(Clone, Default)]
+/// Async methods require a Tokio runtime with I/O and time drivers enabled.
+#[derive(Clone)]
 pub struct Connector {
     inner: Arc<Runtime>,
 }
@@ -137,10 +138,10 @@ struct Runtime {
 const MAX_ACTIVE_WORKERS: usize = 32;
 const MAX_ACTIVE_PER_ENDPOINT: usize = 8;
 
-impl Default for Runtime {
-    fn default() -> Self {
+impl Runtime {
+    fn new(adapters: Vec<Arc<dyn Adapter>>) -> Self {
         Self {
-            adapters: Vec::new(),
+            adapters,
             next_id: AtomicU64::new(0),
             profiles: Mutex::default(),
             sessions: Mutex::default(),
@@ -221,10 +222,33 @@ impl AdmissionGates {
     }
 }
 
+impl Default for Connector {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Connector {
     /// Creates a connector using this build's provider routes.
     pub fn new() -> Self {
-        Self::default()
+        Self::ollama(None)
+    }
+
+    /// Creates a connector with a caller-supplied credential resolver.
+    ///
+    /// Each credentialed readiness check resolves once. Each credentialed
+    /// operation resolves again after admission, under the startup deadline.
+    /// Lookups are dropped on cancellation or timeout.
+    pub fn with_credentials(resolver: Arc<dyn CredentialResolver>) -> Self {
+        Self::ollama(Some(resolver))
+    }
+
+    fn ollama(resolver: Option<Arc<dyn CredentialResolver>>) -> Self {
+        Self {
+            inner: Arc::new(Runtime::new(vec![Arc::new(crate::ollama::Ollama::new(
+                resolver,
+            ))])),
+        }
     }
 
     fn adapter(&self, profile: &ResolvedProfile) -> Result<Arc<dyn Adapter>, Error> {
@@ -607,20 +631,27 @@ impl Supervisor {
             }
         };
         self.outcome.timings.startup = Some(startup_started.elapsed());
-        self.dispatched = Some(Instant::now());
-        // Without terminal evidence, an opened exchange may already have
-        // dispatched work even if acceptance hasn't been observed.
-        self.outcome.status = FinalStatus::Uncertain;
         let mut progress = Instant::now() + limits.no_progress;
         let must_stop = loop {
             let next = tokio::select! {
                 biased;
-                () = stopped(&mut stop) => break true,
-                () = tokio::time::sleep_until(wall.min(progress)) => {
+                () = stopped(&mut stop) => {
+                    if self.dispatched.is_none() {
+                        self.outcome.status = FinalStatus::Cancelled;
+                    }
+                    break true;
+                }
+                () = wait_until(wall.min(progress)) => {
                     self.diagnostic(if wall <= progress { Diagnostic::WallDeadline } else { Diagnostic::NoProgressDeadline });
                     break true;
                 }
-                next = exchange.next() => next,
+                next = async {
+                    if self.dispatched.is_none() {
+                        self.dispatched = Some(Instant::now());
+                        self.outcome.status = FinalStatus::Uncertain;
+                    }
+                    exchange.next().await
+                } => next,
             };
             let record = match next {
                 Ok(Some(record)) => record,
@@ -650,7 +681,7 @@ impl Supervisor {
             tokio::task::consume_budget().await;
         };
 
-        if must_stop && !self.invalid_terminal {
+        if must_stop && self.dispatched.is_some() && !self.invalid_terminal {
             let start = Instant::now();
             let _ = timeout(self.prepared.stop, async {
                 exchange.stop().await;
@@ -723,6 +754,9 @@ impl Supervisor {
                 Flow::Progress
             }
             RecordKind::Text(text) if !self.terminal_seen => {
+                if self.outcome.diagnostics.contains(&Diagnostic::ResultLimit) {
+                    return Flow::Continue;
+                }
                 if self.outcome.text.len().saturating_add(text.len()) > limits.result_bytes {
                     self.diagnostic(Diagnostic::ResultLimit);
                     return Flow::Stop;
@@ -758,16 +792,18 @@ impl Supervisor {
             RecordKind::Terminal {
                 status,
                 effective_model,
-                rate_limited,
+                diagnostic,
                 ..
             } if !self.terminal_seen => {
                 self.terminal_seen = true;
                 self.outcome.provider_status = Some(status);
                 self.outcome.effective_model = effective_model;
                 self.outcome.status = status;
-                if rate_limited {
-                    self.diagnostic(Diagnostic::RateLimited);
-                    self.outcome.status = FinalStatus::Failed;
+                if let Some(diagnostic) = diagnostic {
+                    self.diagnostic(diagnostic);
+                    if diagnostic == Diagnostic::RateLimited {
+                        self.outcome.status = FinalStatus::Failed;
+                    }
                 }
                 Flow::Progress
             }
@@ -858,6 +894,12 @@ enum Flow {
     Stop,
 }
 
+async fn wait_until(deadline: Instant) {
+    if Instant::now() < deadline {
+        tokio::time::sleep_until(deadline).await;
+    }
+}
+
 async fn stopped(stop: &mut watch::Receiver<bool>) {
     if stop.wait_for(|requested| *requested).await.is_err() {
         std::future::pending::<()>().await;
@@ -865,7 +907,7 @@ async fn stopped(stop: &mut watch::Receiver<bool>) {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 fn shared<K: Eq + std::hash::Hash, V>(
     map: &Mutex<HashMap<K, Weak<V>>>,

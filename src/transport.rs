@@ -1,5 +1,4 @@
 //! Bounded primitives for provider adapters and their offline fixture peers.
-#![allow(dead_code)] // The first production adapter is wired in P1-M4.
 
 use crate::{Diagnostic, ProfileConfig, profile::ResolvedProfile};
 use std::{
@@ -16,22 +15,18 @@ use tokio::{
     time::timeout,
 };
 
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) struct Records<R> {
     input: R,
-    consumed: usize,
-    record_limit: usize,
-    wire_limit: usize,
-    record: Vec<u8>,
+    decoder: RecordDecoder,
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 impl<R: AsyncBufRead + Unpin> Records<R> {
     pub(crate) fn new(input: R, record_limit: usize, wire_limit: usize) -> Self {
         Self {
             input,
-            consumed: 0,
-            record_limit,
-            wire_limit,
-            record: Vec::new(),
+            decoder: RecordDecoder::new(record_limit, wire_limit),
         }
     }
 
@@ -43,50 +38,88 @@ impl<R: AsyncBufRead + Unpin> Records<R> {
                 .await
                 .map_err(|_| Diagnostic::TransportFailed)?;
             if current.is_empty() {
-                return if self.record.is_empty() {
-                    Ok(None)
-                } else {
-                    Err(Diagnostic::InvalidTerminal)
-                };
+                return self.decoder.end().map(|()| None);
             }
-            let delimiter = current.iter().position(|byte| *byte == b'\n');
-            let payload = delimiter.unwrap_or(current.len());
-            let used = payload + usize::from(delimiter.is_some());
-            if self.record.len().saturating_add(payload) > self.record_limit {
-                return Err(Diagnostic::RecordLimit);
-            }
-            if self.consumed.saturating_add(used) > self.wire_limit {
-                return Err(Diagnostic::WireLimit);
-            }
-            self.record.extend_from_slice(&current[..payload]);
+            let (used, record) = self.decoder.feed(current)?;
             self.input.consume(used);
-            self.consumed += used;
-            if delimiter.is_some() {
-                if self.record.last() == Some(&b'\r') {
-                    self.record.pop();
-                }
-                return Ok(Some(std::mem::take(&mut self.record)));
+            if record.is_some() {
+                return Ok(record);
             }
         }
     }
 }
 
-pub(crate) async fn single_json<R: AsyncRead + Unpin>(
-    input: R,
+pub(crate) struct RecordDecoder {
+    consumed: usize,
+    record_limit: usize,
+    wire_limit: usize,
+    partial: Vec<u8>,
+}
+
+impl RecordDecoder {
+    pub(crate) fn new(record_limit: usize, wire_limit: usize) -> Self {
+        Self {
+            consumed: 0,
+            record_limit,
+            wire_limit,
+            partial: Vec::new(),
+        }
+    }
+
+    pub(crate) fn feed(&mut self, bytes: &[u8]) -> Result<(usize, Option<Vec<u8>>), Diagnostic> {
+        let record_remaining = self.record_limit - self.partial.len();
+        let wire_remaining = self.wire_limit - self.consumed;
+        // Look one byte past the tighter limit. A newline counts only on the wire.
+        let probe_len = record_remaining.min(wire_remaining).saturating_add(1);
+        let bytes = &bytes[..bytes.len().min(probe_len)];
+        let delimiter = bytes.iter().position(|byte| *byte == b'\n');
+        let payload = delimiter.unwrap_or(bytes.len());
+        let used = payload + usize::from(delimiter.is_some());
+        if payload > record_remaining {
+            return Err(Diagnostic::RecordLimit);
+        }
+        if used > wire_remaining {
+            return Err(Diagnostic::WireLimit);
+        }
+        self.partial.extend_from_slice(&bytes[..payload]);
+        self.consumed += used;
+        let record = delimiter.map(|_| {
+            if self.partial.last() == Some(&b'\r') {
+                self.partial.pop();
+            }
+            std::mem::take(&mut self.partial)
+        });
+        Ok((used, record))
+    }
+
+    pub(crate) fn end(&self) -> Result<(), Diagnostic> {
+        if self.partial.is_empty() {
+            Ok(())
+        } else {
+            Err(Diagnostic::InvalidTerminal)
+        }
+    }
+}
+
+pub(crate) async fn http_json(
+    response: &mut reqwest::Response,
     byte_limit: usize,
 ) -> Result<serde_json::Value, Diagnostic> {
-    let mut input = input.take((byte_limit as u64).saturating_add(1));
     let mut bytes = Vec::new();
-    input
-        .read_to_end(&mut bytes)
+    while let Some(chunk) = response
+        .chunk()
         .await
-        .map_err(|_| Diagnostic::TransportFailed)?;
-    if bytes.len() > byte_limit {
-        return Err(Diagnostic::WireLimit);
+        .map_err(|_| Diagnostic::TransportFailed)?
+    {
+        if bytes.len().saturating_add(chunk.len()) > byte_limit {
+            return Err(Diagnostic::WireLimit);
+        }
+        bytes.extend_from_slice(&chunk);
     }
     serde_json::from_slice(&bytes).map_err(|_| Diagnostic::InvalidTerminal)
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) struct ChildPeer {
     child: Child,
     group: i32,
@@ -94,6 +127,7 @@ pub(crate) struct ChildPeer {
     cleaned: bool,
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 impl ChildPeer {
     pub(crate) fn spawn(
         profile: &ResolvedProfile,
@@ -148,6 +182,7 @@ impl ChildPeer {
         self.child.stdout.take()
     }
 
+    #[allow(dead_code)]
     pub(crate) fn take_stdin(&mut self) -> Option<tokio::process::ChildStdin> {
         self.child.stdin.take()
     }
@@ -196,11 +231,13 @@ impl Drop for ChildPeer {
     }
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) struct ChildReport {
     pub(crate) exit: ExitStatus,
     pub(crate) escalated: bool,
 }
 
+#[allow(dead_code)]
 fn signal_group(group: i32, signal: i32) -> io::Result<()> {
     // The child was spawned as the leader of a new process group. Negating
     // its positive ID sends the signal to that group.
@@ -215,6 +252,7 @@ fn signal_group(group: i32, signal: i32) -> io::Result<()> {
     }
 }
 
+#[allow(dead_code)]
 fn group_exists(group: i32) -> bool {
     // Signal zero only checks whether the group still has members.
     if unsafe { libc::kill(-group, 0) } == 0 {
@@ -223,6 +261,7 @@ fn group_exists(group: i32) -> bool {
     io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
 }
 
+#[allow(dead_code)]
 async fn drain_tail(
     mut input: impl AsyncRead + Unpin,
     capacity: usize,

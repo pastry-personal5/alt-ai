@@ -17,6 +17,7 @@ enum Frame {
     Ignored,
     Wait(Duration),
     WaitForStop,
+    Notify(Arc<Notify>),
 }
 
 struct Script {
@@ -38,7 +39,9 @@ impl Script {
 #[derive(Default)]
 struct Peer {
     scripts: Mutex<VecDeque<Script>>,
-    dispatches: AtomicUsize,
+    dispatches: Arc<AtomicUsize>,
+    startup_delay: Duration,
+    stop_on_open: Mutex<Option<watch::Sender<bool>>>,
     sessions: AtomicUsize,
     scope: Mutex<Option<Scope>>,
     route: Option<Transport>,
@@ -51,7 +54,7 @@ impl Adapter for Peer {
         self.route.unwrap_or(Transport::OllamaChat)
     }
 
-    fn check(&self, profile: &ResolvedProfile) -> Task<'_, AdapterCheck> {
+    fn check<'a>(&'a self, profile: &'a ResolvedProfile) -> Task<'a, AdapterCheck> {
         let scope = self
             .scope
             .lock()
@@ -92,7 +95,12 @@ impl Adapter for Peer {
             if let Some(id) = &work.native_session {
                 assert!(!id.is_empty());
             }
-            self.dispatches.fetch_add(1, Ordering::Relaxed);
+            if !self.startup_delay.is_zero() {
+                tokio::time::sleep(self.startup_delay).await;
+            }
+            if let Some(stop) = self.stop_on_open.lock().unwrap().take() {
+                stop.send_replace(true);
+            }
             let mut workers = self.workers.lock().unwrap();
             let next_worker = workers.len();
             workers.entry(work.worker_key()).or_insert(next_worker);
@@ -103,6 +111,7 @@ impl Adapter for Peer {
                 .pop_front()
                 .ok_or(Diagnostic::TransportFailed)?;
             Ok(Box::new(Scripted {
+                dispatches: Arc::clone(&self.dispatches),
                 frames: script.main.into(),
                 cleanup: script.cleanup,
                 stop: script.stop,
@@ -127,6 +136,7 @@ impl Adapter for Peer {
 }
 
 struct Scripted {
+    dispatches: Arc<AtomicUsize>,
     frames: VecDeque<Frame>,
     cleanup: Duration,
     stop: Duration,
@@ -141,6 +151,7 @@ impl Exchange for Scripted {
     fn next(&mut self) -> Task<'_, Result<Option<Record>, Diagnostic>> {
         Box::pin(async move {
             if !self.accepted {
+                self.dispatches.fetch_add(1, Ordering::Relaxed);
                 self.accepted = true;
                 return Ok(Some(Record {
                     bytes: 1,
@@ -161,14 +172,21 @@ impl Exchange for Scripted {
                         self.frames.pop_front();
                         continue;
                     }
+                    Frame::Notify(notification) => {
+                        notification.notify_one();
+                        self.frames.pop_front();
+                        continue;
+                    }
                     Frame::WaitForStop if !self.stopped => std::future::pending().await,
                     Frame::WaitForStop => {
                         self.frames.pop_front();
                         continue;
                     }
-                    Frame::Terminal(status) => terminal(self.id, *status, false),
-                    Frame::WrongTerminal => terminal(self.id + 1, FinalStatus::Completed, false),
-                    Frame::RateLimit => terminal(self.id, FinalStatus::Failed, true),
+                    Frame::Terminal(status) => terminal(self.id, *status, None),
+                    Frame::WrongTerminal => terminal(self.id + 1, FinalStatus::Completed, None),
+                    Frame::RateLimit => {
+                        terminal(self.id, FinalStatus::Failed, Some(Diagnostic::RateLimited))
+                    }
                     Frame::Usage(usage) => RecordKind::Usage(*usage),
                     Frame::Approval(known_method) => RecordKind::Approval {
                         known_method: *known_method,
@@ -219,12 +237,12 @@ impl Exchange for Scripted {
     }
 }
 
-fn terminal(operation_id: u64, status: FinalStatus, rate_limited: bool) -> RecordKind {
+fn terminal(operation_id: u64, status: FinalStatus, diagnostic: Option<Diagnostic>) -> RecordKind {
     RecordKind::Terminal {
         operation_id,
         status,
         effective_model: Some("fixture-model-effective".into()),
-        rate_limited,
+        diagnostic,
     }
 }
 
@@ -236,10 +254,7 @@ fn connector(scripts: Vec<Script>, route: Option<Transport>) -> (Connector, Arc<
     });
     (
         Connector {
-            inner: Arc::new(Runtime {
-                adapters: vec![peer.clone()],
-                ..Runtime::default()
-            }),
+            inner: Arc::new(Runtime::new(vec![peer.clone()])),
         },
         peer,
     )
@@ -339,11 +354,13 @@ async fn rejects_before_returning_operation() {
         Err(Error::InvalidRequest)
     ));
     assert!(matches!(
-        connector.run_once(profile(), Request::text("input")).await,
+        connector
+            .run_once(cli_profile(), Request::text("input"))
+            .await,
         Err(Error::AdapterUnavailable)
     ));
     assert_eq!(
-        connector.check(&profile()).await.inference,
+        connector.check(&cli_profile()).await.inference,
         StageStatus::Unknown
     );
 }
@@ -1096,12 +1113,9 @@ pub(crate) fn run_isolated_test(name: &str, env: &[(&str, &str)]) {
     );
 }
 
-#[tokio::test]
-#[ignore = "run in isolation by redacts_private_diagnostic_fields"]
-async fn capture_private_diagnostic_fields() {
+pub(crate) fn capture_logs() -> Arc<Mutex<String>> {
     use tracing::{Event as TraceEvent, Metadata, Subscriber, span};
 
-    const CAPTURE_ID: u64 = u64::MAX / 2;
     #[derive(Default)]
     struct Capture(Arc<Mutex<String>>);
     impl Subscriber for Capture {
@@ -1118,30 +1132,19 @@ async fn capture_private_diagnostic_fields() {
         fn record_follows_from(&self, _: &span::Id, _: &span::Id) {}
         fn event(&self, event: &TraceEvent<'_>) {
             use std::fmt::Write;
-            #[derive(Default)]
-            struct Values {
-                id: Option<u64>,
-                text: String,
-            }
+            struct Values(String);
             impl tracing::field::Visit for Values {
-                fn record_u64(&mut self, field: &tracing::field::Field, value: u64) {
-                    if field.name() == "operation_id" {
-                        self.id = Some(value);
-                    }
-                }
                 fn record_debug(
                     &mut self,
                     field: &tracing::field::Field,
                     value: &dyn std::fmt::Debug,
                 ) {
-                    writeln!(self.text, "{}={value:?}", field.name()).unwrap();
+                    writeln!(self.0, "{}={value:?}", field.name()).unwrap();
                 }
             }
-            let mut fields = Values::default();
+            let mut fields = Values(String::new());
             event.record(&mut fields);
-            if matches!(fields.id, Some(id) if id == CAPTURE_ID || id == CAPTURE_ID + 1) {
-                self.0.lock().unwrap().push_str(&fields.text);
-            }
+            self.0.lock().unwrap().push_str(&fields.0);
         }
         fn enter(&self, _: &span::Id) {}
         fn exit(&self, _: &span::Id) {}
@@ -1150,6 +1153,13 @@ async fn capture_private_diagnostic_fields() {
     let capture = Capture::default();
     let output = Arc::clone(&capture.0);
     tracing::subscriber::set_global_default(capture).unwrap();
+    output
+}
+
+#[tokio::test]
+#[ignore = "run in isolation by redacts_private_diagnostic_fields"]
+async fn capture_private_diagnostic_fields() {
+    let output = capture_logs();
     let (connector, _) = connector(
         vec![
             Script::new(vec![text("PRIVATE_OUTPUT"), completed()]),
@@ -1157,7 +1167,6 @@ async fn capture_private_diagnostic_fields() {
         ],
         Some(Transport::CodexAppServer),
     );
-    connector.inner.next_id.store(CAPTURE_ID, Ordering::Relaxed);
     let mut profile = cli_profile();
     let ProfileConfig::Codex(codex) = &mut profile.config else {
         unreachable!()
@@ -1189,5 +1198,72 @@ async fn capture_private_diagnostic_fields() {
         "/tmp",
     ] {
         assert!(!output.contains(sentinel));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn skips_the_first_poll_when_cancelled_or_expired_at_open() {
+    for cancel in [true, false] {
+        let wall = Duration::from_secs(1);
+        let peer = Arc::new(Peer {
+            scripts: Mutex::new([Script::new(vec![completed()])].into()),
+            startup_delay: if cancel { Duration::ZERO } else { wall },
+            ..Peer::default()
+        });
+        let connector = Connector {
+            inner: Arc::new(Runtime::new(vec![peer.clone()])),
+        };
+        let mut request = Request::text("fixture");
+        request.limits.wall_time = Some(wall);
+        let operation = connector.run_once(profile(), request).await.unwrap();
+        if cancel {
+            *peer.stop_on_open.lock().unwrap() = Some(operation.stop.clone());
+        }
+        let result = operation.result().await;
+        assert_eq!(peer.dispatches.load(Ordering::Relaxed), 0);
+        assert_eq!(result.provider_status, None);
+        assert_eq!(result.timings.reconciliation, None);
+        assert!(result.timings.cleanup.is_some());
+        if cancel {
+            assert_eq!(result.status, FinalStatus::Cancelled);
+            assert!(result.diagnostics.is_empty());
+        } else {
+            assert_eq!(result.status, FinalStatus::Rejected);
+            assert_eq!(result.diagnostics, [Diagnostic::WallDeadline]);
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn cancellation_after_provider_completion_waits_for_clean_end() {
+    for clean in [true, false] {
+        let terminal_consumed = Arc::new(Notify::new());
+        let wait = if clean {
+            Frame::WaitForStop
+        } else {
+            Frame::Wait(Duration::from_secs(60))
+        };
+        let (connector, _) = connector(
+            vec![Script::new(vec![
+                completed(),
+                Frame::Notify(terminal_consumed.clone()),
+                wait,
+            ])],
+            None,
+        );
+        let operation = run(&connector, profile()).await;
+        terminal_consumed.notified().await;
+        let report = operation.cancel().await;
+        let outcome = operation.result().await;
+        assert_eq!(outcome.provider_status, Some(FinalStatus::Completed));
+        assert_eq!(report.status, outcome.status);
+        if clean {
+            assert_eq!(outcome.status, FinalStatus::Completed);
+            assert!(outcome.diagnostics.is_empty());
+        } else {
+            assert_eq!(outcome.status, FinalStatus::Uncertain);
+            assert_eq!(outcome.diagnostics, [Diagnostic::InvalidTerminal]);
+            assert_eq!(outcome.timings.reconciliation, Some(Duration::from_secs(5)));
+        }
     }
 }
