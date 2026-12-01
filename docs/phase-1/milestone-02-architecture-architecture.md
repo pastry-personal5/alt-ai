@@ -9,7 +9,7 @@ Record P1-M2's transport choices, dependency candidates, and verification handof
 - A provider capability is **verified** only when a passing live check records the provider, transport, version, model (when applicable), profile, and workspace. Deterministic fixtures verify library behavior against the recorded contract. Advertised or protocol-declared capabilities remain `unknown` until exercised.
 - A provider failure after request acceptance is not a successful cancellation. Preserve the terminal state as `cancelled`, `failed`, or `uncertain` according to the evidence available to the adapter.
 - Unknown additive fields and events are tolerated; missing or contradictory request IDs, terminal status, or required output fields are protocol failures.
-- Version eligibility is a routing policy, not compatibility proof. The installed current major and later releases may be probed, but each supported transport and capability must retain version-pinned evidence.
+- Version eligibility is a routing policy, not compatibility proof. The installed current major and later releases may be probed, but each supported transport and capability must retain version-pinned evidence, except for [Qwen and Claude tool limits](../architecture.md#execution-and-data-boundaries).
 - Dependency candidates are listed below with their intended responsibilities and license requirements. Adoption requires license evidence and an update to the lockfile and affected documentation.
 
 ## Public API and module responsibilities
