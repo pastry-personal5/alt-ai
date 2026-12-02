@@ -54,3 +54,8 @@ Keep each commit focused. Example:
 
     Nested list items were flattened into a single level. Keep the nesting
     so the parsed document matches the source.
+
+## Release versioning
+
+Use the `v` prefix for the Git tag and the GitHub release title, such as
+`v1.0.0`. Use the bare version in `Cargo.toml`, such as `version = "1.0.0"`.
