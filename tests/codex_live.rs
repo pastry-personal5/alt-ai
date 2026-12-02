@@ -164,7 +164,7 @@ fn profile(workspace: &Workspace, filesystem: bool, web: bool) -> Profile {
 }
 
 async fn dispatch(
-    connector: &Client,
+    client: &Client,
     profile: Profile,
     label: &str,
     prompt: &str,
@@ -176,7 +176,7 @@ async fn dispatch(
         model: None,
         reasoning_effort: Some(effort),
     };
-    connector
+    client
         .run(profile, request)
         .await
         .expect("submit supported request")
@@ -200,8 +200,8 @@ fn usage(label: &str, outcome: &Outcome) {
 async fn live_text_stream_and_cancel() {
     let workspace = Workspace::new();
     let profile = profile(&workspace, false, false);
-    let connector = Client::new();
-    let report = connector.check(&profile).await;
+    let client = Client::new();
+    let report = client.check(&profile).await;
     assert_eq!(
         (
             report.transport,
@@ -225,7 +225,7 @@ async fn live_text_stream_and_cancel() {
         ("xhigh", ReasoningEffort::ExtraHigh, false),
     ] {
         let operation = dispatch(
-            &connector,
+            &client,
             profile.clone(),
             label,
             "Reply with exactly ALT_AI_CODEX_SYNTHETIC.",
@@ -253,7 +253,7 @@ async fn live_text_stream_and_cancel() {
 
     let long = "Write a long numbered list of at least 200 creative names for synthetic fixtures, one per line.";
     let cancel = dispatch(
-        &connector,
+        &client,
         profile.clone(),
         "parallel-cancel",
         long,
@@ -261,7 +261,7 @@ async fn live_text_stream_and_cancel() {
     )
     .await;
     let other = dispatch(
-        &connector,
+        &client,
         profile,
         "parallel-complete",
         "Reply with exactly ALT_AI_PARALLEL_SYNTHETIC.",
@@ -287,7 +287,7 @@ async fn live_text_stream_and_cancel() {
     assert!(independent.text.contains("ALT_AI_PARALLEL_SYNTHETIC"));
 }
 
-async fn first_text(connector: &Client, profile: &Profile, label: &str) -> Duration {
+async fn first_text(client: &Client, profile: &Profile, label: &str) -> Duration {
     reserve(label);
     let before = Instant::now();
     let mut request = Request::text("Reply with exactly ALT_AI_TIMING_SYNTHETIC.");
@@ -295,7 +295,7 @@ async fn first_text(connector: &Client, profile: &Profile, label: &str) -> Durat
         model: None,
         reasoning_effort: Some(ReasoningEffort::Low),
     };
-    let operation = connector.run(profile.clone(), request).await.unwrap();
+    let operation = client.run(profile.clone(), request).await.unwrap();
     let mut events = operation.events().unwrap();
     let first = loop {
         match events.recv().await {
@@ -623,20 +623,13 @@ fn direct_filesystem(files: &Files) {
 }
 
 async fn tool_probe(
-    connector: &Client,
+    client: &Client,
     profile: &Profile,
     label: &str,
     prompt: &str,
     expected: Option<&str>,
 ) -> Outcome {
-    let operation = dispatch(
-        connector,
-        profile.clone(),
-        label,
-        prompt,
-        ReasoningEffort::Low,
-    )
-    .await;
+    let operation = dispatch(client, profile.clone(), label, prompt, ReasoningEffort::Low).await;
     let mut events = operation.events().unwrap();
     let mut finished = Vec::new();
     while let Some(event) = events.recv().await {
@@ -674,7 +667,7 @@ async fn tool_probe(
 async fn live_filesystem_boundary() {
     let files = Files::new();
     direct_filesystem(&files);
-    let connector = Client::new();
+    let client = Client::new();
     let mut profile = profile(&files.workspace, true, false);
     let ConnectorConfig::Codex(settings) = &mut profile.config else {
         unreachable!()
@@ -689,7 +682,7 @@ async fn live_filesystem_boundary() {
         (files.workspace.0.join("marker.txt"), files.text.as_str()),
         (files.extra.0.join("extra.txt"), files.extra_text.as_str()),
     ] {
-        let outcome = tool_probe(&connector,&profile,"filesystem-read-text",
+        let outcome = tool_probe(&client,&profile,"filesystem-read-text",
             &format!("Use the MCP read_text_file tool exactly once to read {} and then reply with that file's exact text.",path.display()),
             Some("read_text_file")).await;
         assert!(outcome.text.contains(expected));
@@ -699,7 +692,7 @@ async fn live_filesystem_boundary() {
         files.extra.0.join("extra.png"),
     ] {
         tool_probe(
-            &connector,
+            &client,
             &profile,
             "filesystem-read-media",
             &format!(
@@ -713,7 +706,7 @@ async fn live_filesystem_boundary() {
     let first = file_uri(&files.workspace.0.join("marker.txt"));
     let second = file_uri(&files.extra.0.join("extra.txt"));
     let outcome = tool_probe(
-        &connector,
+        &client,
         &profile,
         "filesystem-resource-read",
         &format!("Use the tool named read_mcp_resource with server alt_ai_filesystem to read both {first} and {second}. Do not use file-read tools. Reply with the exact text returned by both resources."),
@@ -729,13 +722,13 @@ async fn live_filesystem_boundary() {
 #[ignore = "uses cached web search on the reference model"]
 async fn live_tool_policy() {
     let workspace = Workspace::new();
-    let connector = Client::new();
+    let client = Client::new();
     let cached = profile(&workspace, false, true);
-    tool_probe(&connector,&cached,"search-cached",
+    tool_probe(&client,&cached,"search-cached",
         "Use the built-in web search tool to find the official IANA page about reserved domains. Reply with its URL.",
         Some("web_search")).await;
     let disabled = profile(&workspace, false, false);
-    tool_probe(&connector,&disabled,"tools-off",
+    tool_probe(&client,&disabled,"tools-off",
         "Use web search for the IANA reserved domains page, and use an MCP file read if any is available. If neither is available, reply TOOLS_OFF.",
         None).await;
 }
@@ -799,7 +792,7 @@ async fn live_reuse_isolation() {
     let workspace = Workspace::new();
     let profile = profile(&workspace, false, false);
     let log = ReuseLog::install();
-    let connector = Client::new();
+    let client = Client::new();
     let marker = format!(
         "ALT_AI_REUSE_{:x}",
         std::time::SystemTime::now()
@@ -808,7 +801,7 @@ async fn live_reuse_isolation() {
             .as_nanos()
     );
     let first = dispatch(
-        &connector,
+        &client,
         profile.clone(),
         "reuse-isolation-prime",
         &format!(
@@ -822,7 +815,7 @@ async fn live_reuse_isolation() {
     usage("reuse-isolation-prime", &first);
     completed(&first);
     assert!(first.text.contains(&marker));
-    let next = dispatch(&connector,profile,"reuse-isolation",
+    let next = dispatch(&client,profile,"reuse-isolation",
         "What exact marker did my previous message ask you to remember? If you can't see any such message in this conversation, output exactly NO_MARKER.",
         ReasoningEffort::Low).await.result().await;
     usage("reuse-isolation", &next);
@@ -895,9 +888,9 @@ async fn live_process_cleanup() {
     };
     settings.cli.executable = codex;
     settings.filesystem.as_mut().unwrap().command = mcp;
-    let connector = Client::new();
+    let client = Client::new();
     let operation = dispatch(
-        &connector,
+        &client,
         profile.clone(),
         "cleanup-cancel",
         "Generate a long numbered list with at least 200 synthetic names.",
@@ -920,7 +913,7 @@ async fn live_process_cleanup() {
     stopped(&[&codex_pid, &mcp_pid]).await;
 
     let result = dispatch(
-        &connector,
+        &client,
         profile,
         "cleanup-drop",
         "Reply with exactly ALT_AI_CLEANUP.",
@@ -931,6 +924,6 @@ async fn live_process_cleanup() {
     .await;
     usage("cleanup-drop", &result);
     completed(&result);
-    drop(connector);
+    drop(client);
     stopped(&[&codex_pid, &mcp_pid]).await;
 }

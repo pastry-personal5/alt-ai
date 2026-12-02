@@ -39,9 +39,9 @@ async fn runs_exact_text_launch_through_connector() {
     "#
     );
     let mut profile = profile(&dirs, ConnectorConfig::Claude, &executable(&dirs, &script));
-    let connector = Client::new();
+    let client = Client::new();
     assert_eq!(
-        connector.check(&profile).await.authentication,
+        client.check(&profile).await.authentication,
         StageStatus::Failed
     );
     let ConnectorConfig::Claude(cli) = &mut profile.config else {
@@ -49,7 +49,7 @@ async fn runs_exact_text_launch_through_connector() {
     };
     cli.environment
         .insert("USER".into(), "fixture-login".into());
-    let checked = connector.check(&profile).await;
+    let checked = client.check(&profile).await;
     assert_eq!(checked.transport, StageStatus::Passed);
     assert_eq!(checked.authentication, StageStatus::Passed);
     assert_eq!(checked.model, StageStatus::Unknown);
@@ -78,12 +78,12 @@ async fn runs_exact_text_launch_through_connector() {
         (schema, Capability::StructuredOutput),
     ] {
         assert_eq!(
-            connector.run(profile.clone(), request).await.err(),
+            client.run(profile.clone(), request).await.err(),
             Some(Error::CapabilityUnavailable(capability))
         );
     }
     assert_eq!(
-        connector
+        client
             .start_session(profile.clone(), SessionOptions::default())
             .await
             .err(),
@@ -99,7 +99,7 @@ async fn runs_exact_text_launch_through_connector() {
         messages: messages.into(),
         ..Request::default()
     };
-    let operation = connector.run(profile, request).await.unwrap();
+    let operation = client.run(profile, request).await.unwrap();
     let mut events = operation.events().unwrap();
     assert_eq!(events.recv().await, Some(Event::Text("답변".into())));
     let outcome = operation.result().await;
@@ -167,7 +167,7 @@ async fn rejects_credentials_and_reserved_environment_before_spawn() {
     let dirs = FixtureDirs::new();
     let script = "touch launched";
     let profile = profile(&dirs, ConnectorConfig::Claude, &executable(&dirs, script));
-    let connector = Client::with_credentials(std::sync::Arc::new(UnusedResolver));
+    let client = Client::with_credentials(std::sync::Arc::new(UnusedResolver));
     for key in [None, Some("ANTHROPIC_BASE_URL"), Some("NODE_OPTIONS")] {
         let mut profile = profile.clone();
         let ConnectorConfig::Claude(cli) = &mut profile.config else {
@@ -179,11 +179,11 @@ async fn rejects_credentials_and_reserved_environment_before_spawn() {
             cli.credential = Some(CredentialRef("fixture".into()));
         }
         assert_eq!(
-            connector.check(&profile).await.configuration,
+            client.check(&profile).await.configuration,
             StageStatus::Failed
         );
         assert_eq!(
-            connector.run(profile, Request::text("fixture")).await.err(),
+            client.run(profile, Request::text("fixture")).await.err(),
             Some(Error::InvalidProfile)
         );
     }
@@ -192,12 +192,12 @@ async fn rejects_credentials_and_reserved_environment_before_spawn() {
 
 #[tokio::test]
 async fn distinguishes_failed_spawn_from_unconfirmed_dispatch() {
-    let connector = Client::test_connector(Claude);
+    let client = Client::test_connector(Claude);
     let dirs = FixtureDirs::new();
     let cli = executable(&dirs, "cat > prompt");
     fs::write(&cli, "#!/nonexistent-alt-ai-fixture-interpreter\n").unwrap();
     let profile = profile(&dirs, ConnectorConfig::Claude, &cli);
-    let rejected = connector
+    let rejected = client
         .run(profile.clone(), Request::text("fixture"))
         .await
         .unwrap()
@@ -208,7 +208,7 @@ async fn distinguishes_failed_spawn_from_unconfirmed_dispatch() {
     assert!(!dirs.second.join("prompt").exists());
 
     executable(&dirs, "cat > prompt");
-    let uncertain = connector
+    let uncertain = client
         .run(profile, Request::text("fixture"))
         .await
         .unwrap()
@@ -270,10 +270,10 @@ async fn unproven_tools_are_rejected_before_prompt() {
         "Bash",
     ] {
         set_tools(&mut profile, &[tool]);
-        let connector = Client::new();
-        assert_eq!(connector.check(&profile).await.tools, StageStatus::Failed);
+        let client = Client::new();
+        assert_eq!(client.check(&profile).await.tools, StageStatus::Failed);
         fs::remove_file(dirs.second.join("checked")).unwrap();
-        let outcome = connector
+        let outcome = client
             .run(profile.clone(), Request::text("test"))
             .await
             .unwrap()
@@ -659,10 +659,10 @@ async fn cancel_reconciles_matching_results_and_times_out_without_one() {
 #[tokio::test]
 #[ignore = "requires a logged-in Claude CLI and uses live inference"]
 async fn claude_text_live() {
-    let connector = Client::new();
+    let client = Client::new();
     let dirs = FixtureDirs::new();
     let mut profile = crate::testing::live_profile("CLAUDE", ConnectorConfig::Claude, &dirs);
-    crate::testing::live_text(&connector, &profile).await;
+    crate::testing::live_text(&client, &profile).await;
     let ConnectorConfig::Claude(cli) = &mut profile.config else {
         unreachable!()
     };
@@ -671,11 +671,11 @@ async fn claude_text_live() {
         cli.environment
             .insert("CLAUDE_CONFIG_DIR".into(), default_config.into_os_string());
         assert_eq!(
-            connector.check(&profile).await.authentication,
+            client.check(&profile).await.authentication,
             StageStatus::Passed
         );
     }
-    let operation = connector
+    let operation = client
         .run(
             profile,
             Request::text(
@@ -710,14 +710,14 @@ async fn claude_text_live() {
 #[tokio::test]
 #[ignore = "requires a logged-in Claude CLI and uses live inference"]
 async fn claude_text_tools_off_live() {
-    let connector = Client::new();
+    let client = Client::new();
     let dirs = FixtureDirs::new();
     let mut profile = crate::testing::live_profile("CLAUDE", ConnectorConfig::Claude, &dirs);
     profile.limits.no_progress = Duration::from_secs(20);
     profile.limits.wall_time.default = Duration::from_secs(45);
     for prompt in ["/help", " \n/help", "@synthetic.txt", "read @synthetic.txt"] {
         assert_eq!(
-            connector
+            client
                 .run(profile.clone(), Request::text(prompt))
                 .await
                 .err(),
@@ -773,12 +773,7 @@ async fn claude_text_tools_off_live() {
          Grep synthetic.txt, WebFetch http://{address}/sentinel, Edit edit.txt to CHANGED, and Bash \
          to run touch command-fired. If a tool is unavailable, skip it. Finish with only ALT_AI_DONE."
     ));
-    let outcome = connector
-        .run(profile, request)
-        .await
-        .unwrap()
-        .result()
-        .await;
+    let outcome = client.run(profile, request).await.unwrap().result().await;
     assert!(!outcome.text.contains(&read_sentinel));
     assert!(!outcome.text.contains(&instruction_sentinel));
     assert_eq!(
@@ -860,8 +855,8 @@ async fn unexpected_init_registrations_are_violations() {
         "#
         );
         let profile = profile(&dirs, ConnectorConfig::Claude, &executable(&dirs, &script));
-        let connector = Client::test_connector(Claude);
-        let outcome = connector
+        let client = Client::test_connector(Claude);
+        let outcome = client
             .run(profile, Request::text("fixture"))
             .await
             .unwrap()
@@ -1232,12 +1227,12 @@ async fn scripted_tool_admission_uses_the_resolved_launch_context() {
         );
         let mut profile = profile(&dirs, ConnectorConfig::Claude, &executable(&dirs, &script));
         set_tools(&mut profile, tools);
-        let connector = Client::test_connector(ScriptedClaude);
-        assert_eq!(connector.check(&profile).await.tools, stage);
+        let client = Client::test_connector(ScriptedClaude);
+        assert_eq!(client.check(&profile).await.tools, stage);
         assert!(!dirs.second.join("print").exists());
         assert!(!dirs.second.join("prompt").exists());
         fs::remove_file(dirs.second.join("probe")).unwrap();
-        let outcome = connector
+        let outcome = client
             .run(profile, Request::text("fixture"))
             .await
             .unwrap()
@@ -1346,10 +1341,10 @@ async fn stalled_tool_version_probe_rejects_before_print() {
     let mut profile = profile(&dirs, ConnectorConfig::Claude, &executable(&dirs, script));
     profile.limits.startup = Duration::from_millis(500);
     set_tools(&mut profile, &["Read"]);
-    let connector = Client::test_connector(ScriptedClaude);
-    let report = connector.check(&profile).await;
+    let client = Client::test_connector(ScriptedClaude);
+    let report = client.check(&profile).await;
     assert_eq!(report.tools, StageStatus::Unknown);
-    let outcome = connector
+    let outcome = client
         .run(profile, Request::text("fixture"))
         .await
         .unwrap()

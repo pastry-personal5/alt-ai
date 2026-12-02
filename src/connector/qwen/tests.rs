@@ -28,8 +28,8 @@ async fn ready_transport_does_not_open_a_session_or_send_a_prompt() {
     "#
     );
     let profile = profile(&dirs, ConnectorConfig::Qwen, &executable(&dirs, &script));
-    let connector = Client::new();
-    let report = connector.check(&profile).await;
+    let client = Client::new();
+    let report = client.check(&profile).await;
     assert_eq!(report.transport, StageStatus::Passed);
     assert_eq!(report.authentication, StageStatus::Unknown);
     assert_eq!(report.model, StageStatus::Unknown);
@@ -87,15 +87,13 @@ async fn rejects_nonempty_tool_allowlist_before_starting_qwen() {
     };
     cli.policy.allowed_tools.insert("read_file".into());
 
-    let connector = Client::test_connector(Qwen);
+    let client = Client::test_connector(Qwen);
     assert_eq!(
-        connector.check(&profile).await.configuration,
+        client.check(&profile).await.configuration,
         StageStatus::Failed
     );
     assert!(matches!(
-        connector
-            .run(profile, Request::text("PRIVATE_PROMPT"))
-            .await,
+        client.run(profile, Request::text("PRIVATE_PROMPT")).await,
         Err(Error::InvalidProfile)
     ));
     assert!(!dirs.second.join("started").exists());
@@ -109,10 +107,10 @@ async fn rejects_leading_slash_commands_before_starting_qwen() {
         ConnectorConfig::Qwen,
         &executable(&dirs, "touch started"),
     );
-    let connector = Client::new();
+    let client = Client::new();
     for text in ["/compact", " \u{feff}\n/compact"] {
         assert!(matches!(
-            connector.run(profile.clone(), Request::text(text)).await,
+            client.run(profile.clone(), Request::text(text)).await,
             Err(Error::InvalidRequest)
         ));
     }
@@ -146,8 +144,8 @@ async fn rejects_invalid_initialize_without_opening_a_session() {
             "#
         );
         let profile = profile(&dirs, ConnectorConfig::Qwen, &executable(&dirs, &script));
-        let connector = Client::test_connector(Qwen);
-        let outcome = connector
+        let client = Client::test_connector(Qwen);
+        let outcome = client
             .run(profile.clone(), Request::text("PRIVATE_PROMPT"))
             .await
             .unwrap()
@@ -162,10 +160,7 @@ async fn rejects_invalid_initialize_without_opening_a_session() {
         let requests = fs::read_to_string(dirs.second.join("requests")).unwrap();
         let frame: Value = serde_json::from_str(&requests).unwrap();
         assert_eq!(frame["method"], "initialize");
-        assert_eq!(
-            connector.check(&profile).await.transport,
-            StageStatus::Failed
-        );
+        assert_eq!(client.check(&profile).await.transport, StageStatus::Failed);
     }
 }
 
@@ -466,13 +461,8 @@ async fn stock_tools_and_client_permission_requests_do_not_interrupt_text() {
         role: Role::User,
         parts: vec![Part::Text("cd @fixture /literal ".into())],
     });
-    let connector = Client::new();
-    let outcome = connector
-        .run(profile, request)
-        .await
-        .unwrap()
-        .result()
-        .await;
+    let client = Client::new();
+    let outcome = client.run(profile, request).await.unwrap().result().await;
     assert_eq!(outcome.status, FinalStatus::Completed, "{outcome:?}");
     assert_eq!(outcome.provider_status, Some(FinalStatus::Completed));
     assert_eq!(outcome.effective_model.as_deref(), Some("fixture-model"));
@@ -701,8 +691,8 @@ async fn unqualified_capabilities_never_open_an_acp_session() {
     "#
     );
     let profile = profile(&dirs, ConnectorConfig::Qwen, &executable(&dirs, &script));
-    let connector = Client::test_connector(Qwen);
-    let report = connector.check(&profile).await;
+    let client = Client::test_connector(Qwen);
+    let report = client.check(&profile).await;
     assert!(
         report
             .capabilities
@@ -721,11 +711,11 @@ async fn unqualified_capabilities_never_open_an_acp_session() {
         (structured, Capability::StructuredOutput),
     ] {
         assert!(
-            matches!(connector.run(profile.clone(), request).await, Err(Error::CapabilityUnavailable(actual)) if actual == expected)
+            matches!(client.run(profile.clone(), request).await, Err(Error::CapabilityUnavailable(actual)) if actual == expected)
         );
     }
     assert!(matches!(
-        connector
+        client
             .start_session(profile, SessionOptions { persistent: false })
             .await,
         Err(Error::CapabilityUnavailable(Capability::NativeSession))
@@ -746,9 +736,9 @@ async fn timed_out_or_dropped_readiness_cleans_up_the_process_group() {
         if !dropped {
             profile.limits.startup = Duration::from_millis(250);
         }
-        let connector = Client::test_connector(Qwen);
+        let client = Client::test_connector(Qwen);
         if dropped {
-            let operation = tokio::spawn(async move { connector.check(&profile).await });
+            let operation = tokio::spawn(async move { client.check(&profile).await });
             tokio::time::timeout(Duration::from_secs(2), async {
                 while fs::read_to_string(dirs.second.join("process-ids"))
                     .ok()
@@ -762,7 +752,7 @@ async fn timed_out_or_dropped_readiness_cleans_up_the_process_group() {
             operation.abort();
             assert!(operation.await.unwrap_err().is_cancelled());
         } else {
-            let report = connector.check(&profile).await;
+            let report = client.check(&profile).await;
             assert_eq!(report.configuration, StageStatus::Passed);
             assert_eq!(report.transport, StageStatus::Unknown);
         }
@@ -833,8 +823,8 @@ async fn qwen_text_live() {
 async fn qwen_text_live_cancellation() {
     let dirs = FixtureDirs::new();
     let profile = live_profile(&dirs);
-    let connector = Client::new();
-    let operation = connector
+    let client = Client::new();
+    let operation = client
         .run(
             profile,
             Request::text(

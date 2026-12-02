@@ -95,9 +95,9 @@ async fn probe() {
 #[ignore = "requires the reference Ollama endpoint and model"]
 async fn reference_ollama_connector() {
     probe().await;
-    let connector = Client::new();
+    let client = Client::new();
     let profile = profile();
-    let report = connector.check(&profile).await;
+    let report = client.check(&profile).await;
     assert_eq!(report.configuration, StageStatus::Passed);
     assert_eq!(report.transport, StageStatus::Passed);
     assert_eq!(report.authentication, StageStatus::Inapplicable);
@@ -114,7 +114,7 @@ async fn reference_ollama_connector() {
         profile.id
     );
 
-    let operation = connector
+    let operation = client
         .run(
             profile.clone(),
             request("Reply with exactly the word READY.", Some(false), 32),
@@ -135,7 +135,7 @@ async fn reference_ollama_connector() {
         } else {
             "Reply with exactly the word READY."
         };
-        let operation = connector
+        let operation = client
             .run(profile.clone(), request(prompt, think, 512))
             .await
             .unwrap();
@@ -175,7 +175,7 @@ async fn reference_ollama_connector() {
         );
     }
 
-    let long = connector
+    let long = client
         .run(
             profile.clone(),
             request(
@@ -186,7 +186,7 @@ async fn reference_ollama_connector() {
         )
         .await
         .unwrap();
-    let short = connector
+    let short = client
         .run(
             profile.clone(),
             request("Reply with exactly the word READY.", Some(false), 32),
@@ -215,7 +215,7 @@ async fn reference_ollama_connector() {
         cancelled.status, survivor.status
     );
 
-    let limited = connector
+    let limited = client
         .run(
             profile.clone(),
             request(
@@ -233,7 +233,7 @@ async fn reference_ollama_connector() {
 
     let mut missing = profile;
     missing.model = "alt-ai-synthetic-missing-model:fixture".into();
-    let missing = connector
+    let missing = client
         .run(missing, request("Reply with one word.", Some(false), 4))
         .await
         .unwrap()

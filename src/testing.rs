@@ -68,10 +68,10 @@ pub(crate) fn live_profile(
     profile
 }
 
-pub(crate) async fn live_text(connector: &crate::Client, profile: &Profile) {
+pub(crate) async fn live_text(client: &crate::Client, profile: &Profile) {
     use crate::{CapabilityStatus, Event, FinalStatus, Provider, Request, StageStatus};
 
-    let report = connector.check(profile).await;
+    let report = client.check(profile).await;
     assert_eq!(report.transport, StageStatus::Passed, "{report:?}");
     let claude = profile.config.provider() == Provider::Claude;
     if claude {
@@ -107,10 +107,7 @@ pub(crate) async fn live_text(connector: &crate::Client, profile: &Profile) {
             assert!(text.contains(marker));
         }
     };
-    let operation = connector
-        .run(profile.clone(), request.clone())
-        .await
-        .unwrap();
+    let operation = client.run(profile.clone(), request.clone()).await.unwrap();
     let mut events = operation.events().unwrap();
     let mut text = String::new();
     while let Some(event) = events.recv().await {
@@ -123,7 +120,7 @@ pub(crate) async fn live_text(connector: &crate::Client, profile: &Profile) {
     check_text(&text);
     assert_eq!(text, outcome.text);
 
-    let outcome = connector
+    let outcome = client
         .run(profile.clone(), request)
         .await
         .unwrap()

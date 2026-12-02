@@ -207,7 +207,7 @@ fn scoped(thread: &str, turn: &str, data: Value) -> Value {
 async fn codex_completes_text_through_connector_and_reuses_worker() {
     let dirs = FixtureDirs::new();
     let (connector, mut launches) = fixture();
-    let connector = Client::test_connector(connector);
+    let client = Client::test_connector(connector);
     let provider = tokio::spawn(async move {
         let mut peer = launches.recv().await.unwrap();
         peer.initialize("alt-ai/0.172.0 (synthetic; arm64)").await;
@@ -282,7 +282,7 @@ async fn codex_completes_text_through_connector_and_reuses_worker() {
             model: Some("overridden".into()),
             reasoning_effort: Some(effort),
         };
-        let operation = connector.run(profile(&dirs), request).await.unwrap();
+        let operation = client.run(profile(&dirs), request).await.unwrap();
         let mut stream = operation.events().unwrap();
         let mut text = String::new();
         while let Some(event) = stream.recv().await {
@@ -300,7 +300,7 @@ async fn codex_completes_text_through_connector_and_reuses_worker() {
             (Some(12), Some(3))
         );
     }
-    drop(connector);
+    drop(client);
     provider.await.unwrap();
 }
 
@@ -308,7 +308,7 @@ async fn codex_completes_text_through_connector_and_reuses_worker() {
 async fn codex_denies_request_before_acceptance() {
     let dirs = FixtureDirs::new();
     let (connector, mut launches) = fixture();
-    let connector = Client::test_connector(connector);
+    let client = Client::test_connector(connector);
     let provider = tokio::spawn(async move {
         let mut peer = launches.recv().await.unwrap();
         peer.initialize("alt-ai/0.172.0").await;
@@ -328,7 +328,7 @@ async fn codex_denies_request_before_acceptance() {
         peer.complete("thread", "turn", "completed").await;
         peer.closed().await;
     });
-    let operation = connector
+    let operation = client
         .run(profile(&dirs), Request::text("hello"))
         .await
         .unwrap();
@@ -342,7 +342,7 @@ async fn codex_denies_request_before_acceptance() {
 async fn codex_waits_for_matching_interrupt() {
     let dirs = FixtureDirs::new();
     let (connector, mut launches) = fixture();
-    let connector = Client::test_connector(connector);
+    let client = Client::test_connector(connector);
     let (ready, streaming) = tokio::sync::oneshot::channel();
     let (finished, may_finish) = tokio::sync::oneshot::channel();
     let provider = tokio::spawn(async move {
@@ -367,7 +367,7 @@ async fn codex_waits_for_matching_interrupt() {
         peer.complete("thread", "turn", "interrupted").await;
         peer.closed().await;
     });
-    let operation = connector
+    let operation = client
         .run(profile(&dirs), Request::text("hello"))
         .await
         .unwrap();
@@ -387,7 +387,7 @@ async fn codex_waits_for_matching_interrupt() {
 async fn codex_readiness_uses_a_fresh_worker_without_a_turn() {
     let dirs = FixtureDirs::new();
     let (connector, mut launches) = fixture();
-    let connector = Client::test_connector(connector);
+    let client = Client::test_connector(connector);
     let provider = tokio::spawn(async move {
         let mut peer = launches.recv().await.unwrap();
         peer.initialize("alt-ai/0.172.0").await;
@@ -404,7 +404,7 @@ async fn codex_readiness_uses_a_fresh_worker_without_a_turn() {
             .await;
         peer.closed().await;
     });
-    let report = connector.check(&profile(&dirs)).await;
+    let report = client.check(&profile(&dirs)).await;
     assert_eq!(
         (
             report.transport,
@@ -437,7 +437,7 @@ async fn codex_readiness_retires_an_invalid_rpc_stream() {
     ] {
         let dirs = FixtureDirs::new();
         let (connector, mut launches) = fixture();
-        let connector = Client::test_connector(connector);
+        let client = Client::test_connector(connector);
         let provider = tokio::spawn(async move {
             let mut peer = launches.recv().await.unwrap();
             peer.initialize("alt-ai/0.172.0").await;
@@ -454,7 +454,7 @@ async fn codex_readiness_retires_an_invalid_rpc_stream() {
             }
             peer.closed().await;
         });
-        let report = connector.check(&profile(&dirs)).await;
+        let report = client.check(&profile(&dirs)).await;
         assert_eq!(report.transport, StageStatus::Passed);
         assert_eq!(report.provider_version.as_deref(), Some("0.172.0"));
         assert_eq!(report.authentication, StageStatus::Unknown);
@@ -716,17 +716,17 @@ fn scopes_workers_to_process_settings() {
 async fn rejects_unsupported_codex_roles() {
     let dirs = FixtureDirs::new();
     let (connector, mut launches) = fixture();
-    let connector = Client::test_connector(connector);
+    let client = Client::test_connector(connector);
     for role in [crate::Role::System, crate::Role::Assistant] {
         let mut request = Request::text("synthetic");
         request.messages[0].role = role;
         assert!(matches!(
-            connector.run(profile(&dirs), request).await,
+            client.run(profile(&dirs), request).await,
             Err(Error::InvalidRequest)
         ));
     }
     assert!(launches.try_recv().is_err());
-    let _operation = connector
+    let _operation = client
         .run(profile(&dirs), Request::text("synthetic"))
         .await
         .unwrap();
@@ -855,7 +855,7 @@ async fn policy_rejects_unconfirmed_threads() {
     ] {
         let dirs = FixtureDirs::new();
         let (connector, mut launches) = fixture();
-        let connector = Client::test_connector(connector);
+        let client = Client::test_connector(connector);
         let provider = tokio::spawn(async move {
             let mut peer = launches.recv().await.unwrap();
             if variant == "remote-missing" {
@@ -1014,7 +1014,7 @@ async fn policy_rejects_unconfirmed_threads() {
                 .allowed_tools
                 .extend(["read_text_file".into(), "read_media_file".into()]);
         }
-        let outcome = connector
+        let outcome = client
             .run(profile, Request::text("not-dispatched"))
             .await
             .unwrap()
@@ -1038,7 +1038,7 @@ async fn policy_rejects_unconfirmed_threads() {
 async fn codex_pool_retires_idle_policy_changes() {
     let dirs = FixtureDirs::new();
     let (connector, mut launches) = fixture();
-    let connector = Client::test_connector(connector);
+    let client = Client::test_connector(connector);
     let (parked, wait_for_parked) = tokio::sync::oneshot::channel();
     let (retired, wait_for_retired) = tokio::sync::oneshot::channel();
     let provider = tokio::spawn(async move {
@@ -1067,19 +1067,19 @@ async fn codex_pool_retires_idle_policy_changes() {
         peer.unsubscribe("thread-new").await;
         peer.closed().await;
     });
-    let operation = connector
+    let operation = client
         .run(profile(&dirs), Request::text("synthetic"))
         .await
         .unwrap();
     assert_eq!(operation.result().await.status, FinalStatus::Completed);
     parked.send(()).unwrap();
     wait_for_retired.await.unwrap();
-    let operation = connector
+    let operation = client
         .run(profile(&dirs), Request::text("synthetic"))
         .await
         .unwrap();
     assert_eq!(operation.result().await.status, FinalStatus::Completed);
-    drop(connector);
+    drop(client);
     provider.await.unwrap();
 }
 
@@ -1087,7 +1087,7 @@ async fn codex_pool_retires_idle_policy_changes() {
 async fn codex_drops_worker_if_unsubscribe_receives_request() {
     let dirs = FixtureDirs::new();
     let (connector, mut launches) = fixture();
-    let connector = Client::test_connector(connector);
+    let client = Client::test_connector(connector);
     let provider = tokio::spawn(async move {
         for thread in ["disqualified", "new"] {
             let mut peer = launches.recv().await.unwrap();
@@ -1103,7 +1103,7 @@ async fn codex_drops_worker_if_unsubscribe_receives_request() {
         }
     });
     for _ in 0..2 {
-        let operation = connector
+        let operation = client
             .run(profile(&dirs), Request::text("synthetic"))
             .await
             .unwrap();
@@ -1116,7 +1116,7 @@ async fn codex_drops_worker_if_unsubscribe_receives_request() {
 async fn codex_retries_once_if_a_reused_worker_loses_transport_before_thread() {
     let dirs = FixtureDirs::new();
     let (connector, mut launches) = fixture();
-    let connector = Client::test_connector(connector);
+    let client = Client::test_connector(connector);
     let provider = tokio::spawn(async move {
         let mut peer = launches.recv().await.unwrap();
         peer.initialize("alt-ai/0.172.0").await;
@@ -1138,7 +1138,7 @@ async fn codex_retries_once_if_a_reused_worker_loses_transport_before_thread() {
         retry.closed().await;
     });
     for expected in [FinalStatus::Completed, FinalStatus::Failed] {
-        let operation = connector
+        let operation = client
             .run(profile(&dirs), Request::text("synthetic"))
             .await
             .unwrap();
@@ -1151,7 +1151,7 @@ async fn codex_retries_once_if_a_reused_worker_loses_transport_before_thread() {
 async fn codex_replaces_a_reused_worker_that_exceeds_new_limits() {
     let dirs = FixtureDirs::new();
     let (connector, mut launches) = fixture();
-    let connector = Client::test_connector(connector);
+    let client = Client::test_connector(connector);
     let (partial, sent) = tokio::sync::oneshot::channel();
     let provider = tokio::spawn(async move {
         let mut peer = launches.recv().await.unwrap();
@@ -1176,7 +1176,7 @@ async fn codex_replaces_a_reused_worker_that_exceeds_new_limits() {
         retry.unsubscribe("retry").await;
     });
     let mut profile = profile(&dirs);
-    let first = connector
+    let first = client
         .run(profile.clone(), Request::text("first"))
         .await
         .unwrap();
@@ -1185,7 +1185,7 @@ async fn codex_replaces_a_reused_worker_that_exceeds_new_limits() {
     // Let the idle task read the partial record.
     tokio::time::sleep(Duration::from_millis(50)).await;
     profile.limits.record_bytes = 600;
-    let second = connector
+    let second = client
         .run(profile, Request::text("second"))
         .await
         .unwrap()
@@ -1199,7 +1199,7 @@ async fn codex_replaces_a_reused_worker_that_exceeds_new_limits() {
 async fn codex_does_not_interrupt_after_an_invalid_completion() {
     let dirs = FixtureDirs::new();
     let (connector, mut launches) = fixture();
-    let connector = Client::test_connector(connector);
+    let client = Client::test_connector(connector);
     let provider = tokio::spawn(async move {
         let mut peer = launches.recv().await.unwrap();
         peer.initialize("alt-ai/0.172.0").await;
@@ -1215,7 +1215,7 @@ async fn codex_does_not_interrupt_after_an_invalid_completion() {
         peer.complete("thread", "turn", "completed").await;
         peer.closed().await;
     });
-    let outcome = connector
+    let outcome = client
         .run(profile(&dirs), Request::text("synthetic"))
         .await
         .unwrap()
@@ -1231,7 +1231,7 @@ async fn codex_does_not_retry_transport_loss_after_observing_a_policy_violation(
     for params in [json!({}), json!({"threadId":"unacknowledged"})] {
         let dirs = FixtureDirs::new();
         let (connector, mut launches) = fixture();
-        let connector = Client::test_connector(connector);
+        let client = Client::test_connector(connector);
         let provider = tokio::spawn(async move {
             let mut peer = launches.recv().await.unwrap();
             peer.initialize("alt-ai/0.172.0").await;
@@ -1256,15 +1256,12 @@ async fn codex_does_not_retry_transport_loss_after_observing_a_policy_violation(
             launches
         });
         let profile = profile(&dirs);
-        let first = connector
+        let first = client
             .run(profile.clone(), Request::text("first"))
             .await
             .unwrap();
         assert_eq!(first.result().await.status, FinalStatus::Completed);
-        let second = connector
-            .run(profile, Request::text("second"))
-            .await
-            .unwrap();
+        let second = client.run(profile, Request::text("second")).await.unwrap();
         let outcome = second.result().await;
         assert_eq!(outcome.status, FinalStatus::Rejected);
         assert_eq!(outcome.diagnostics, [Diagnostic::ToolUnavailable]);
@@ -1281,7 +1278,7 @@ async fn codex_maps_rpc_rejection_and_missing_terminal() {
     ] {
         let dirs = FixtureDirs::new();
         let (connector, mut launches) = fixture();
-        let connector = Client::test_connector(connector);
+        let client = Client::test_connector(connector);
         let provider = tokio::spawn(async move {
             let mut peer = launches.recv().await.unwrap();
             peer.initialize("alt-ai/0.172.0").await;
@@ -1301,7 +1298,7 @@ async fn codex_maps_rpc_rejection_and_missing_terminal() {
                 _ => peer.accept(&start, "turn").await,
             }
         });
-        let outcome = connector
+        let outcome = client
             .run(profile(&dirs), Request::text("synthetic"))
             .await
             .unwrap()
@@ -1441,7 +1438,7 @@ async fn worker_writes_large_prompt_while_reading_notifications() {
 async fn pool_separates_simultaneous_turns_and_retires_after_twenty() {
     let dirs = FixtureDirs::new();
     let (connector, mut launches) = fixture();
-    let connector = Client::test_connector(connector);
+    let client = Client::test_connector(connector);
     let provider = tokio::spawn(async move {
         let mut peers = [
             launches.recv().await.unwrap(),
@@ -1476,24 +1473,24 @@ async fn pool_separates_simultaneous_turns_and_retires_after_twenty() {
         peers[0].closed().await;
     });
     let prof = profile(&dirs);
-    let first = connector
+    let first = client
         .run(prof.clone(), Request::text("one"))
         .await
         .unwrap();
-    let second = connector
+    let second = client
         .run(prof.clone(), Request::text("two"))
         .await
         .unwrap();
     assert_eq!(first.result().await.status, FinalStatus::Completed);
     assert_eq!(second.result().await.status, FinalStatus::Completed);
     for _ in 2..=20 {
-        let operation = connector
+        let operation = client
             .run(prof.clone(), Request::text("continue"))
             .await
             .unwrap();
         assert_eq!(operation.result().await.status, FinalStatus::Completed);
     }
-    drop(connector);
+    drop(client);
     provider.await.unwrap();
 }
 
@@ -1557,7 +1554,7 @@ async fn pool_enforces_idle_capacity_and_deadline() {
 async fn codex_optional_requests_do_not_start_threads() {
     let dirs = FixtureDirs::new();
     let (connector, mut launches) = fixture();
-    let connector = Client::test_connector(connector);
+    let client = Client::test_connector(connector);
     let provider = tokio::spawn(async move {
         for _ in 0..3 {
             let mut peer = launches.recv().await.unwrap();
@@ -1577,7 +1574,7 @@ async fn codex_optional_requests_do_not_start_threads() {
         bytes: vec![1],
     });
     assert!(matches!(
-        connector.run(profile.clone(), request).await,
+        client.run(profile.clone(), request).await,
         Err(Error::CapabilityUnavailable(crate::Capability::ImageInput))
     ));
     let request = Request {
@@ -1585,13 +1582,13 @@ async fn codex_optional_requests_do_not_start_threads() {
         ..Request::text("synthetic")
     };
     assert!(matches!(
-        connector.run(profile.clone(), request).await,
+        client.run(profile.clone(), request).await,
         Err(Error::CapabilityUnavailable(
             crate::Capability::StructuredOutput
         ))
     ));
     assert!(matches!(
-        connector
+        client
             .start_session(profile.clone(), Default::default())
             .await,
         Err(Error::CapabilityUnavailable(
@@ -1599,7 +1596,7 @@ async fn codex_optional_requests_do_not_start_threads() {
         ))
     ));
     assert!(matches!(
-        connector
+        client
             .start_session(profile, crate::SessionOptions { persistent: true })
             .await,
         Err(Error::SessionUnavailable)
@@ -1618,7 +1615,7 @@ async fn capture_codex_diagnostics() {
     let logs = crate::testing::capture_logs();
     let dirs = FixtureDirs::new();
     let (connector, mut launches) = fixture();
-    let connector = Client::test_connector(connector);
+    let client = Client::test_connector(connector);
     let provider = tokio::spawn(async move {
         let mut peer = launches.recv().await.unwrap();
         peer.initialize("alt-ai/0.172.0 (PRIVATE_ACCOUNT)").await;
@@ -1651,7 +1648,7 @@ async fn capture_codex_diagnostics() {
         peer.closed().await;
     });
     for expected in [FinalStatus::Completed, FinalStatus::Failed] {
-        let operation = connector
+        let operation = client
             .run(profile(&dirs), Request::text("PRIVATE_PROMPT"))
             .await
             .unwrap();
@@ -1674,7 +1671,7 @@ async fn capture_codex_diagnostics() {
 async fn codex_keeps_a_completion_that_precedes_interrupt_acceptance() {
     let dirs = FixtureDirs::new();
     let (connector, mut launches) = fixture();
-    let connector = Client::test_connector(connector);
+    let client = Client::test_connector(connector);
     let (submitted, submitted_rx) = tokio::sync::oneshot::channel();
     let (allow_finish, allow_finish_rx) = tokio::sync::oneshot::channel();
     let peer = tokio::spawn(async move {
@@ -1688,7 +1685,7 @@ async fn codex_keeps_a_completion_that_precedes_interrupt_acceptance() {
         peer.accept(&start, "turn").await;
         peer.closed().await;
     });
-    let operation = connector
+    let operation = client
         .run(profile(&dirs), Request::text("synthetic"))
         .await
         .unwrap();
@@ -1709,7 +1706,7 @@ async fn pool_applies_current_record_and_wire_limits() {
     for record_limit in [true, false] {
         let dirs = FixtureDirs::new();
         let (connector, mut launches) = fixture();
-        let connector = Client::test_connector(connector);
+        let client = Client::test_connector(connector);
         let peer = tokio::spawn(async move {
             let mut peer = launches.recv().await.unwrap();
             peer.initialize("alt-ai/0.172.0").await;
@@ -1735,7 +1732,7 @@ async fn pool_applies_current_record_and_wire_limits() {
         let profile = profile(&dirs);
         let mut limits = profile.clone();
         limits.limits.wire_bytes = 2200;
-        let first = connector
+        let first = client
             .run(limits.clone(), Request::text("synthetic"))
             .await
             .unwrap()
@@ -1747,7 +1744,7 @@ async fn pool_applies_current_record_and_wire_limits() {
             // The pipe keeps the oversized record buffered, so interrupt may
             // race its failure. Treat shutdown as the definitive observation.
         }
-        let second = connector
+        let second = client
             .run(limits, Request::text("synthetic"))
             .await
             .unwrap()
@@ -1759,7 +1756,7 @@ async fn pool_applies_current_record_and_wire_limits() {
         } else {
             assert_eq!(second.status, FinalStatus::Completed, "{second:?}");
         }
-        drop(connector);
+        drop(client);
         peer.await.unwrap();
     }
 }
@@ -1871,7 +1868,7 @@ async fn codex_readiness_checks_reported_versions_and_authentication() {
     ] {
         let dirs = FixtureDirs::new();
         let (connector, mut launches) = fixture();
-        let connector = Client::test_connector(connector);
+        let client = Client::test_connector(connector);
         let provider = tokio::spawn(async move {
             let mut peer = launches.recv().await.unwrap();
             let request = peer.expect("initialize").await;
@@ -1887,7 +1884,7 @@ async fn codex_readiness_checks_reported_versions_and_authentication() {
             }
             peer.closed().await;
         });
-        let report = connector.check(&profile(&dirs)).await;
+        let report = client.check(&profile(&dirs)).await;
         assert_eq!(report.transport, expected_transport);
         assert_eq!(report.provider_version.as_deref(), expected_version);
         assert_eq!(
@@ -1970,7 +1967,7 @@ async fn codex_stops_on_inflight_policy_violations() {
     ] {
         let dirs = FixtureDirs::new();
         let (connector, mut launches) = fixture();
-        let connector = Client::test_connector(connector);
+        let client = Client::test_connector(connector);
         let provider = tokio::spawn(async move {
             let mut peer = launches.recv().await.unwrap();
             peer.initialize("alt-ai/0.172.0").await;
@@ -1982,7 +1979,7 @@ async fn codex_stops_on_inflight_policy_violations() {
             peer.reply(&interrupt, json!({})).await;
             // Acknowledgement without the matching terminal is inconclusive.
         });
-        let outcome = connector
+        let outcome = client
             .run(profile(&dirs), Request::text("synthetic"))
             .await
             .unwrap()
@@ -1998,7 +1995,7 @@ async fn codex_stops_on_inflight_policy_violations() {
 async fn codex_readiness_times_out_with_partial_results_and_closes_worker() {
     let dirs = FixtureDirs::new();
     let (connector, mut launches) = fixture();
-    let connector = Client::test_connector(connector);
+    let client = Client::test_connector(connector);
     let provider = tokio::spawn(async move {
         let mut peer = launches.recv().await.unwrap();
         peer.initialize("alt-ai/0.172.0").await;
@@ -2007,7 +2004,7 @@ async fn codex_readiness_times_out_with_partial_results_and_closes_worker() {
     });
     let mut profile = profile(&dirs);
     profile.limits.startup = Duration::from_secs(1);
-    let report = connector.check(&profile).await;
+    let report = client.check(&profile).await;
     assert_eq!(report.transport, StageStatus::Passed);
     assert_eq!(report.authentication, StageStatus::Unknown);
     assert_eq!(report.model, StageStatus::Unknown);
@@ -2019,7 +2016,7 @@ async fn codex_readiness_times_out_with_partial_results_and_closes_worker() {
 async fn codex_dropped_readiness_closes_pending_worker() {
     let dirs = FixtureDirs::new();
     let (connector, mut launches) = fixture();
-    let connector = Client::test_connector(connector);
+    let client = Client::test_connector(connector);
     let profile = profile(&dirs);
     let (sent, received) = tokio::sync::oneshot::channel();
     let provider = tokio::spawn(async move {
@@ -2028,7 +2025,7 @@ async fn codex_dropped_readiness_closes_pending_worker() {
         sent.send(()).unwrap();
         peer.closed().await;
     });
-    let mut check = Box::pin(connector.check(&profile));
+    let mut check = Box::pin(client.check(&profile));
     tokio::select! {
         _ = &mut check => panic!("check finished without initialize response"),
         result = received => result.unwrap(),
@@ -2294,7 +2291,7 @@ async fn codex_schema_validates_the_completed_item_independently_of_streamed_tex
     let mut profile = profile(&dirs);
     profile.model = "gpt-5.6-luna".into();
     let (connector, mut launches) = fixture();
-    let connector = Client::test_connector(connector);
+    let client = Client::test_connector(connector);
     let provider = tokio::spawn(async move {
         let mut peer = launches.recv().await.unwrap();
         peer.initialize("alt-ai/0.172.0").await;
@@ -2339,7 +2336,7 @@ async fn codex_schema_validates_the_completed_item_independently_of_streamed_tex
         output: OutputMode::JsonSchema(json!({"const":42})),
         ..Request::text("synthetic input")
     };
-    let operation = connector.run(profile, request).await.unwrap();
+    let operation = client.run(profile, request).await.unwrap();
     let mut events = operation.events().unwrap();
     let mut provisional = String::new();
     while let Some(event) = events.recv().await {
@@ -2351,6 +2348,6 @@ async fn codex_schema_validates_the_completed_item_independently_of_streamed_tex
     assert_eq!(provisional, "0");
     assert_eq!(outcome.status, FinalStatus::Completed);
     assert_eq!(outcome.structured, Some(json!(42)));
-    drop(connector);
+    drop(client);
     provider.await.unwrap();
 }

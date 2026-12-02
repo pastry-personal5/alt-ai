@@ -43,18 +43,15 @@ fn text_request(prompt: &str) -> Request {
     }
 }
 
-async fn schema(connector: &Client, profile: Profile, request: Request) {
-    let report = connector.check(&profile).await;
+async fn schema(client: &Client, profile: Profile, request: Request) {
+    let report = client.check(&profile).await;
     assert!(
         report
             .capabilities
             .contains(&(Capability::StructuredOutput, CapabilityStatus::Verified)),
         "{report:?}"
     );
-    let operation = connector
-        .run(profile.clone(), request.clone())
-        .await
-        .unwrap();
+    let operation = client.run(profile.clone(), request.clone()).await.unwrap();
     let mut events = operation.events().unwrap();
     let mut provisional = String::new();
     while let Some(event) = events.recv().await {
@@ -70,12 +67,7 @@ async fn schema(connector: &Client, profile: Profile, request: Request) {
     );
     assert_eq!(outcome.structured, Some(json!({"marker":"SYNTHETIC"})));
     assert_eq!(serde_json::from_str(&provisional).ok(), outcome.structured);
-    let outcome = connector
-        .run(profile, request)
-        .await
-        .unwrap()
-        .result()
-        .await;
+    let outcome = client.run(profile, request).await.unwrap().result().await;
     assert_eq!(outcome.status, FinalStatus::Completed, "{outcome:?}");
     assert_eq!(outcome.structured, Some(json!({"marker":"SYNTHETIC"})));
 }
@@ -107,8 +99,8 @@ async fn codex_schema_live() {
 async fn codex_images_live() {
     let dirs = FixtureDirs::new();
     let profile = codex_profile(&dirs, false);
-    let connector = Client::new();
-    let report = connector.check(&profile).await;
+    let client = Client::new();
+    let report = client.check(&profile).await;
     assert!(
         report
             .capabilities
@@ -122,7 +114,7 @@ async fn codex_images_live() {
             bytes: bytes.to_vec(),
             media_type: "image/png".into(),
         });
-        let outcome = connector
+        let outcome = client
             .run(profile.clone(), request)
             .await
             .unwrap()
@@ -151,12 +143,7 @@ async fn codex_images_live() {
             media_type: "image/png".into(),
         });
     }
-    let outcome = connector
-        .run(profile, request)
-        .await
-        .unwrap()
-        .result()
-        .await;
+    let outcome = client.run(profile, request).await.unwrap().result().await;
     assert_eq!(outcome.status, FinalStatus::Completed, "{outcome:?}");
     let tokens = outcome.text.to_ascii_lowercase();
     assert!(
@@ -172,15 +159,15 @@ async fn codex_images_live() {
 async fn codex_retained_live() {
     let dirs = FixtureDirs::new();
     let profile = codex_profile(&dirs, true);
-    let connector = Client::new();
-    let report = connector.check(&profile).await;
+    let client = Client::new();
+    let report = client.check(&profile).await;
     assert!(
         report
             .capabilities
             .contains(&(Capability::NativeSession, CapabilityStatus::Verified)),
         "{report:?}"
     );
-    let session = connector
+    let session = client
         .start_session(profile.clone(), SessionOptions { persistent: true })
         .await
         .unwrap();
@@ -195,7 +182,7 @@ async fn codex_retained_live() {
     assert_eq!(seeded.status, FinalStatus::Completed, "{seeded:?}");
     let handle = session.handle().unwrap();
     drop(session);
-    let session = connector
+    let session = client
         .clone()
         .resume_session(profile.clone(), handle.clone())
         .await
@@ -284,8 +271,8 @@ async fn ollama_images_live() {
         }),
         limits: Limits::default(),
     };
-    let connector = Client::new();
-    let report = connector.check(&profile).await;
+    let client = Client::new();
+    let report = client.check(&profile).await;
     assert!(
         report
             .capabilities
@@ -307,7 +294,7 @@ async fn ollama_images_live() {
             bytes: bytes.to_vec(),
             media_type: "image/png".into(),
         });
-        let outcome = connector
+        let outcome = client
             .run(profile.clone(), request)
             .await
             .unwrap()

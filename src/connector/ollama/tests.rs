@@ -760,8 +760,8 @@ async fn cancels_before_headers_and_mid_body_and_keeps_other_stream_live() {
             second.end().await;
         };
         let caller = async {
-            let connector = Client::new();
-            let first = connector
+            let client = Client::new();
+            let first = client
                 .run(profile.clone(), Request::text("first"))
                 .await
                 .unwrap();
@@ -772,10 +772,7 @@ async fn cancels_before_headers_and_mid_body_and_keeps_other_stream_live() {
                     Some(crate::Event::Text("answer".into()))
                 );
             }
-            let second = connector
-                .run(profile, Request::text("second"))
-                .await
-                .unwrap();
+            let second = client.run(profile, Request::text("second")).await.unwrap();
             // Wait until the second chat has been sent while the first is still open.
             assert_eq!(
                 second.events().unwrap().recv().await,
@@ -978,9 +975,9 @@ async fn resolves_a_fresh_sensitive_credential_per_operation_or_check() {
         }
     };
     let caller = async {
-        let connector = Client::with_credentials(secrets.clone());
-        for connector in [connector.clone(), connector.clone()] {
-            let outcome = connector
+        let client = Client::with_credentials(secrets.clone());
+        for client in [client.clone(), client.clone()] {
+            let outcome = client
                 .run(profile.clone(), Request::text("fixture"))
                 .await
                 .unwrap()
@@ -988,7 +985,7 @@ async fn resolves_a_fresh_sensitive_credential_per_operation_or_check() {
                 .await;
             assert_eq!(outcome.status, FinalStatus::Completed);
         }
-        let report = connector.check(&profile).await;
+        let report = client.check(&profile).await;
         assert_eq!(report.authentication, StageStatus::Unknown);
         assert_eq!(report.model, StageStatus::Passed);
         assert_eq!(report.tools, StageStatus::Inapplicable);
@@ -1018,7 +1015,7 @@ async fn fails_missing_or_invalid_credentials_before_using_the_network() {
         Some(Ok(Secret::new("a\nb"))),
         Some(Ok(Secret::new("a\0b"))),
     ] {
-        let connector = if let Some(result) = bad_secret {
+        let client = if let Some(result) = bad_secret {
             let again = match &result {
                 Ok(secret) => Ok(Secret::new(&secret.0)),
                 Err(error) => Err(*error),
@@ -1027,7 +1024,7 @@ async fn fails_missing_or_invalid_credentials_before_using_the_network() {
         } else {
             Client::new()
         };
-        let outcome = connector
+        let outcome = client
             .run(profile.clone(), Request::text("fixture"))
             .await
             .unwrap()
@@ -1036,7 +1033,7 @@ async fn fails_missing_or_invalid_credentials_before_using_the_network() {
         assert_eq!(outcome.status, FinalStatus::Rejected);
         assert_eq!(outcome.provider_status, None);
         assert_eq!(outcome.diagnostics, [Diagnostic::CredentialUnavailable]);
-        let report = connector.check(&profile).await;
+        let report = client.check(&profile).await;
         assert_eq!(report.configuration, StageStatus::Passed);
         assert_eq!(report.authentication, StageStatus::Failed);
         assert_eq!(report.transport, StageStatus::Unknown);
@@ -1047,18 +1044,16 @@ async fn fails_missing_or_invalid_credentials_before_using_the_network() {
 #[tokio::test]
 async fn checks_loopback_before_resolution_and_skips_lookup_without_a_reference() {
     let secrets = Secrets::new([]);
-    let connector = Client::with_credentials(secrets.clone());
+    let client = Client::with_credentials(secrets.clone());
     for host in ["localhost", "local.test", "192.0.2.1", "[::ffff:127.0.0.1]"] {
         let (_, mut profile) = peer().await;
         credential(&mut profile).endpoint = format!("http://{host}");
         assert!(matches!(
-            connector
-                .run(profile.clone(), Request::text("fixture"))
-                .await,
+            client.run(profile.clone(), Request::text("fixture")).await,
             Err(Error::InvalidProfile)
         ));
         assert_eq!(
-            connector.check(&profile).await.configuration,
+            client.check(&profile).await.configuration,
             StageStatus::Failed
         );
     }
@@ -1069,7 +1064,7 @@ async fn checks_loopback_before_resolution_and_skips_lookup_without_a_reference(
         socket.reply(200, DONE).await;
     };
     let caller = async {
-        let outcome = connector
+        let outcome = client
             .run(profile, Request::text("fixture"))
             .await
             .unwrap()
@@ -1094,7 +1089,7 @@ async fn reports_401_and_403_with_a_resolved_credential() {
         let (listener, mut profile) = peer().await;
         credential(&mut profile);
         let secrets = Secrets::new((0..2).map(|_| Ok(Secret::new("fixture-token"))));
-        let connector = Client::with_credentials(secrets.clone());
+        let client = Client::with_credentials(secrets.clone());
         let server = async {
             let mut socket = accept(&listener).await;
             for route in ["chat", "show"] {
@@ -1115,7 +1110,7 @@ async fn reports_401_and_403_with_a_resolved_credential() {
             }
         };
         let caller = async {
-            let outcome = connector
+            let outcome = client
                 .run(profile.clone(), Request::text("fixture"))
                 .await
                 .unwrap()
@@ -1124,7 +1119,7 @@ async fn reports_401_and_403_with_a_resolved_credential() {
             assert_eq!(outcome.status, FinalStatus::Rejected);
             assert_eq!(outcome.provider_status, Some(FinalStatus::Rejected));
             assert_eq!(outcome.diagnostics, [Diagnostic::AuthenticationFailed]);
-            let report = connector.check(&profile).await;
+            let report = client.check(&profile).await;
             assert_eq!(report.transport, StageStatus::Passed);
             assert_eq!(report.authentication, StageStatus::Failed);
             assert_eq!(report.model, StageStatus::Unknown);
@@ -1160,8 +1155,8 @@ async fn drops_inflight_credential_lookups_on_cancel_and_timeout() {
         started: tokio::sync::Notify::new(),
         dropped: AtomicUsize::new(0),
     });
-    let connector = Client::with_credentials(resolver.clone());
-    let operation = connector
+    let client = Client::with_credentials(resolver.clone());
+    let operation = client
         .run(profile.clone(), Request::text("fixture"))
         .await
         .unwrap();
@@ -1173,7 +1168,7 @@ async fn drops_inflight_credential_lookups_on_cancel_and_timeout() {
     assert_eq!(resolver.dropped.load(Ordering::Relaxed), 1);
 
     profile.limits.startup = Duration::from_millis(50);
-    let outcome = connector
+    let outcome = client
         .run(profile.clone(), Request::text("fixture"))
         .await
         .unwrap()
@@ -1184,7 +1179,7 @@ async fn drops_inflight_credential_lookups_on_cancel_and_timeout() {
     assert_eq!(outcome.diagnostics, [Diagnostic::StartupDeadline]);
     assert_eq!(resolver.dropped.load(Ordering::Relaxed), 2);
 
-    let report = connector.check(&profile).await;
+    let report = client.check(&profile).await;
     assert_eq!(report.configuration, StageStatus::Passed);
     assert_eq!(report.authentication, StageStatus::Unknown);
     assert_eq!(report.transport, StageStatus::Unknown);
@@ -1267,12 +1262,11 @@ async fn capture_ollama_logs() {
         };
         let secret = Secret::new(TOKEN);
         check_formatted(format!("{secret:?} {CredentialError:?} {CredentialError}"));
-        let connector =
-            Client::with_credentials(Secrets::new([Ok(secret), Ok(Secret::new(TOKEN))]));
+        let client = Client::with_credentials(Secrets::new([Ok(secret), Ok(Secret::new(TOKEN))]));
         for missing in [false, true] {
             let request = Request::text(PROMPT);
             check_formatted(format!("{request:?}"));
-            let operation = connector.run(profile.clone(), request).await.unwrap();
+            let operation = client.run(profile.clone(), request).await.unwrap();
             let mut events = operation.events().unwrap();
             if !missing {
                 assert_eq!(events.recv().await, Some(crate::Event::Progress));
@@ -1536,7 +1530,7 @@ async fn rejects_optional_capabilities_and_native_sessions_without_chat() {
     };
     let caller = async {
         let secrets = Secrets::new((0..3).map(|_| Ok(Secret::new("test"))));
-        let connector = Client::with_credentials(secrets.clone());
+        let client = Client::with_credentials(secrets.clone());
         let requests = [
             (
                 Request {
@@ -1560,23 +1554,23 @@ async fn rejects_optional_capabilities_and_native_sessions_without_chat() {
             ),
         ];
         for (request, capability) in requests {
-            assert!(matches!(connector.run(profile.clone(), request).await,
+            assert!(matches!(client.run(profile.clone(), request).await,
                 Err(Error::CapabilityUnavailable(actual)) if actual == capability));
         }
         assert!(matches!(
-            connector
+            client
                 .start_session(profile.clone(), crate::SessionOptions::default())
                 .await,
             Err(Error::CapabilityUnavailable(Capability::NativeSession))
         ));
         assert!(matches!(
-            connector
+            client
                 .start_session(profile.clone(), crate::SessionOptions { persistent: true })
                 .await,
             Err(Error::SessionUnavailable)
         ));
         let handle = crate::SessionHandle {
-            owner: connector.test_handle_owner(),
+            owner: client.test_handle_owner(),
             scope: ResolvedProfile::resolve(&profile).unwrap().scope,
             model: profile.model.clone(),
             identity: crate::session::SessionIdentity::Loaded("fixture".into()),
@@ -1584,11 +1578,11 @@ async fn rejects_optional_capabilities_and_native_sessions_without_chat() {
         let mut changed = profile.clone();
         changed.revision += 1;
         assert!(matches!(
-            connector.resume_session(changed, handle.clone()).await,
+            client.resume_session(changed, handle.clone()).await,
             Err(Error::SessionScopeMismatch)
         ));
         assert!(matches!(
-            connector.resume_session(profile, handle).await,
+            client.resume_session(profile, handle).await,
             Err(Error::SessionUnavailable)
         ));
         assert_eq!(secrets.lookups.load(Ordering::Relaxed), 3);

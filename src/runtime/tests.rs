@@ -290,7 +290,7 @@ fn terminal(
     }
 }
 
-fn connector(scripts: Vec<Script>, id: Option<ConnectorId>) -> (Client, Arc<Peer>) {
+fn client(scripts: Vec<Script>, id: Option<ConnectorId>) -> (Client, Arc<Peer>) {
     let peer = Arc::new(Peer {
         scripts: Mutex::new(scripts.into()),
         id,
@@ -341,14 +341,14 @@ fn cli_profile() -> Profile {
 
 #[tokio::test]
 async fn validates_profile_and_request_before_connector_lookup() {
-    let (connector, _) = connector(vec![], Some(ConnectorId::OllamaChat));
+    let (client, _) = client(vec![], Some(ConnectorId::OllamaChat));
     let profile = cli_profile();
     assert!(matches!(
-        connector.run(profile.clone(), Request::text("ok")).await,
+        client.run(profile.clone(), Request::text("ok")).await,
         Err(Error::ConnectorUnavailable)
     ));
     assert!(matches!(
-        connector.run(profile.clone(), Request::default()).await,
+        client.run(profile.clone(), Request::default()).await,
         Err(Error::InvalidRequest)
     ));
     let mut invalid = profile;
@@ -357,11 +357,11 @@ async fn validates_profile_and_request_before_connector_lookup() {
     };
     config.cli.workspace = "relative".into();
     assert!(matches!(
-        connector.run(invalid.clone(), Request::default()).await,
+        client.run(invalid.clone(), Request::default()).await,
         Err(Error::InvalidProfile)
     ));
     assert_eq!(
-        connector.check(&invalid).await,
+        client.check(&invalid).await,
         CheckReport {
             configuration: StageStatus::Failed,
             ..CheckReport::default()
@@ -437,8 +437,8 @@ fn completed() -> Frame {
     Frame::Terminal(FinalStatus::Completed)
 }
 
-async fn run(connector: &Client, profile: Profile) -> Operation {
-    connector
+async fn run(client: &Client, profile: Profile) -> Operation {
+    client
         .run(profile, Request::text("fixture input"))
         .await
         .unwrap()
@@ -446,7 +446,7 @@ async fn run(connector: &Client, profile: Profile) -> Operation {
 
 #[tokio::test(start_paused = true)]
 async fn completes_one_shot_through_public_api() {
-    let (connector, _) = connector(
+    let (client, _) = client(
         vec![
             Script::new(vec![
                 text("a"),
@@ -458,7 +458,7 @@ async fn completes_one_shot_through_public_api() {
         ],
         None,
     );
-    let operation = run(&connector, profile()).await;
+    let operation = run(&client, profile()).await;
     let mut events = operation.events().unwrap();
     assert_eq!(events.recv().await, Some(Event::Text("a".into())));
     assert_eq!(events.recv().await, Some(Event::Progress));
@@ -475,7 +475,7 @@ async fn completes_one_shot_through_public_api() {
         outcome.effective_model.as_deref(),
         Some("fixture-model-effective")
     );
-    let next = run(&connector, profile()).await.result().await;
+    let next = run(&client, profile()).await.result().await;
     assert_ne!(outcome.operation_id, next.operation_id);
     assert_eq!(next.status, FinalStatus::Completed);
     assert_eq!(next.text, "c");
@@ -483,9 +483,9 @@ async fn completes_one_shot_through_public_api() {
 
 #[tokio::test]
 async fn rejects_before_returning_operation() {
-    let connector = Client::new();
+    let client = Client::new();
     assert!(matches!(
-        connector.run(profile(), Request::default()).await,
+        client.run(profile(), Request::default()).await,
         Err(Error::InvalidRequest)
     ));
     let empty = Client {
@@ -503,12 +503,12 @@ async fn rejects_before_returning_operation() {
 
 #[tokio::test(start_paused = true)]
 async fn keeps_readiness_and_capability_evidence_scoped() {
-    let (connector, peer) = connector(Vec::new(), None);
-    let report = connector.check(&profile()).await;
+    let (client, peer) = client(Vec::new(), None);
+    let report = client.check(&profile()).await;
     assert_eq!(report.configuration, StageStatus::Passed);
     assert_eq!(report.transport, StageStatus::Passed);
     assert_eq!(report.inference, StageStatus::Unknown);
-    let codex = connector.check(&cli_profile()).await;
+    let codex = client.check(&cli_profile()).await;
     assert_eq!(codex.tools, StageStatus::Unknown);
     let request = Request {
         output: OutputMode::JsonSchema(serde_json::json!({"type":"string"})),
@@ -520,7 +520,7 @@ async fn keeps_readiness_and_capability_evidence_scoped() {
         ..Request::text("fixture")
     };
     assert!(matches!(
-        connector.run(profile(), request).await,
+        client.run(profile(), request).await,
         Err(Error::CapabilityUnavailable(Capability::StructuredOutput))
     ));
     assert_eq!(peer.dispatches.load(Ordering::Relaxed), 0);
@@ -528,7 +528,7 @@ async fn keeps_readiness_and_capability_evidence_scoped() {
 
 #[tokio::test(start_paused = true)]
 async fn tolerates_additive_fields_and_events() {
-    let (connector, _) = connector(
+    let (client, _) = client(
         vec![Script::new(vec![
             Frame::Ignored,
             text("ok"),
@@ -539,14 +539,14 @@ async fn tolerates_additive_fields_and_events() {
         None,
     );
     assert_eq!(
-        run(&connector, profile()).await.result().await.status,
+        run(&client, profile()).await.result().await.status,
         FinalStatus::Completed
     );
 }
 
 #[tokio::test(start_paused = true)]
 async fn requires_one_correlated_terminal() {
-    let (connector, _) = connector(
+    let (client, _) = client(
         vec![
             Script::new(vec![text("partial")]),
             Script::new(vec![completed(), completed()]),
@@ -555,7 +555,7 @@ async fn requires_one_correlated_terminal() {
         None,
     );
     for _ in 0..3 {
-        let outcome = run(&connector, profile()).await.result().await;
+        let outcome = run(&client, profile()).await.result().await;
         assert_eq!(outcome.status, FinalStatus::Uncertain);
         assert!(outcome.diagnostics.contains(&Diagnostic::InvalidTerminal));
     }
@@ -605,8 +605,8 @@ async fn preserves_exchange_read_failures() {
         let cancel = frames
             .iter()
             .any(|frame| matches!(frame, Frame::WaitForStop));
-        let (connector, _) = connector(vec![Script::new(frames)], None);
-        let operation = run(&connector, profile()).await;
+        let (client, _) = client(vec![Script::new(frames)], None);
+        let operation = run(&client, profile()).await;
         if cancel {
             assert!(operation.events().unwrap().recv().await.is_some());
             assert_eq!(operation.cancel().await.status, status);
@@ -638,7 +638,7 @@ async fn reports_cleanup_failure_independently_of_terminal_integrity() {
             ],
         ),
     ] {
-        let (connector, _) = connector(
+        let (client, _) = client(
             vec![Script {
                 main: frames,
                 cleanup: Duration::from_secs(9),
@@ -648,7 +648,7 @@ async fn reports_cleanup_failure_independently_of_terminal_integrity() {
         );
         let mut profile = profile();
         profile.limits.no_progress = Duration::from_secs(1);
-        let outcome = run(&connector, profile).await.result().await;
+        let outcome = run(&client, profile).await.result().await;
         assert_eq!(outcome.status, status);
         assert_eq!(outcome.provider_status, Some(FinalStatus::Completed));
         assert_eq!(outcome.diagnostics, diagnostics);
@@ -672,7 +672,7 @@ async fn preserves_failure_after_partial_output() {
     let failure: serde_json::Value =
         serde_json::from_slice(&body.next().await.unwrap().unwrap()).unwrap();
     assert!(failure["error"].is_string());
-    let (connector, _) = connector(
+    let (client, _) = client(
         vec![Script::new(vec![
             text(delta["message"]["content"].as_str().unwrap()),
             Frame::Usage(Usage {
@@ -687,7 +687,7 @@ async fn preserves_failure_after_partial_output() {
         ])],
         None,
     );
-    let outcome = run(&connector, profile()).await.result().await;
+    let outcome = run(&client, profile()).await.result().await;
     assert_eq!(outcome.status, FinalStatus::Failed);
     assert_eq!(outcome.text, "partial");
     assert_eq!(outcome.provider_status, Some(FinalStatus::Failed));
@@ -702,7 +702,7 @@ async fn preserves_failure_after_partial_output() {
 
 #[tokio::test(start_paused = true)]
 async fn validates_structured_results_locally() {
-    let (connector, _) = connector(
+    let (client, _) = client(
         vec![
             Script::new(vec![text("42"), completed()]),
             Script::new(vec![
@@ -727,7 +727,7 @@ async fn validates_structured_results_locally() {
         ..Request::text("fixture")
     };
     for _ in 0..3 {
-        let rejected = connector
+        let rejected = client
             .run(profile(), request.clone())
             .await
             .unwrap()
@@ -737,12 +737,7 @@ async fn validates_structured_results_locally() {
         assert_eq!(rejected.status, FinalStatus::Failed);
         assert_eq!(rejected.diagnostics, [Diagnostic::SchemaInvalid]);
     }
-    let accepted = connector
-        .run(profile(), request)
-        .await
-        .unwrap()
-        .result()
-        .await;
+    let accepted = client.run(profile(), request).await.unwrap().result().await;
     assert_eq!(accepted.structured, Some(serde_json::json!(42)));
 }
 
@@ -844,7 +839,7 @@ async fn optional_evidence_requires_an_exact_unambiguous_mode_and_feature_set() 
 
 #[tokio::test]
 async fn optional_preflight_respects_admission_capacity() {
-    let (connector, peer) = connector(
+    let (client, peer) = client(
         vec![Script::new(vec![
             text("active"),
             Frame::WaitForStop,
@@ -859,13 +854,10 @@ async fn optional_preflight_respects_admission_capacity() {
         output: OutputMode::JsonSchema(serde_json::json!({})),
         ..Request::text("fixture")
     };
-    let active = connector
-        .run(profile.clone(), request.clone())
-        .await
-        .unwrap();
+    let active = client.run(profile.clone(), request.clone()).await.unwrap();
     active.events().unwrap().recv().await.unwrap();
     assert!(matches!(
-        connector.run(profile, request).await,
+        client.run(profile, request).await,
         Err(Error::QueueFull)
     ));
     assert_eq!(peer.checks.load(Ordering::Relaxed), 1);
@@ -874,7 +866,7 @@ async fn optional_preflight_respects_admission_capacity() {
 
 #[tokio::test(start_paused = true)]
 async fn rechecks_optional_evidence_after_waiting_in_queue() {
-    let (connector, peer) = connector(
+    let (client, peer) = client(
         vec![Script::new(vec![
             text("started"),
             Frame::WaitForStop,
@@ -884,13 +876,13 @@ async fn rechecks_optional_evidence_after_waiting_in_queue() {
     );
     let mut profile = profile();
     profile.limits.active = 1;
-    let running = run(&connector, profile.clone()).await;
+    let running = run(&client, profile.clone()).await;
     running.events().unwrap().recv().await.unwrap();
     let request = Request {
         output: OutputMode::JsonSchema(serde_json::json!({"type":"string"})),
         ..Request::text("fixture")
     };
-    let queued = connector.run(profile.clone(), request).await.unwrap();
+    let queued = client.run(profile.clone(), request).await.unwrap();
     profile.revision += 1;
     *peer.scope.lock().unwrap() = Some(ResolvedProfile::resolve(&profile).unwrap().scope);
     running.cancel().await;
@@ -902,13 +894,13 @@ async fn rechecks_optional_evidence_after_waiting_in_queue() {
 
 #[tokio::test]
 async fn refuses_external_schema_retrieval_before_dispatch() {
-    let (connector, peer) = connector(Vec::new(), None);
+    let (client, peer) = client(Vec::new(), None);
     let request = Request {
         output: OutputMode::JsonSchema(serde_json::json!({"$ref":"file:///external.json"})),
         ..Request::text("fixture")
     };
     assert!(matches!(
-        connector.run(profile(), request).await,
+        client.run(profile(), request).await,
         Err(Error::InvalidRequest)
     ));
     assert_eq!(peer.dispatches.load(Ordering::Relaxed), 0);
@@ -916,8 +908,8 @@ async fn refuses_external_schema_retrieval_before_dispatch() {
 
 #[tokio::test(start_paused = true)]
 async fn session_handle_accepts_a_clone_and_rejects_an_independent_connector() {
-    let (original, _) = connector(Vec::new(), Some(ConnectorId::CodexAppServer));
-    let (independent, peer) = connector(Vec::new(), Some(ConnectorId::CodexAppServer));
+    let (original, _) = client(Vec::new(), Some(ConnectorId::CodexAppServer));
+    let (independent, peer) = client(Vec::new(), Some(ConnectorId::CodexAppServer));
     let profile = cli_profile();
     let session = original
         .start_session(profile.clone(), SessionOptions { persistent: true })
@@ -946,7 +938,7 @@ async fn preserves_final_result_after_overflow() {
         (1, 16, Frame::ConnectorEvent(1, Event::Progress)),
         (4, 2, text("c")),
     ] {
-        let (connector, _) = connector(
+        let (client, _) = client(
             vec![
                 Script::new(vec![
                     text("a"),
@@ -962,11 +954,11 @@ async fn preserves_final_result_after_overflow() {
         let mut profile = cli_profile();
         profile.limits.event_count = count;
         profile.limits.event_bytes = bytes;
-        let first = connector
+        let first = client
             .start_session(profile.clone(), SessionOptions::default())
             .await
             .unwrap();
-        let second = connector
+        let second = client
             .start_session(profile, SessionOptions::default())
             .await
             .unwrap();
@@ -997,7 +989,7 @@ async fn preserves_final_result_after_overflow() {
 
 #[tokio::test(start_paused = true)]
 async fn detaches_provisional_delivery() {
-    let (connector, _) = connector(
+    let (client, _) = client(
         vec![Script::new(vec![
             text("partial"),
             Frame::WaitForStop,
@@ -1005,7 +997,7 @@ async fn detaches_provisional_delivery() {
         ])],
         None,
     );
-    let operation = run(&connector, profile()).await;
+    let operation = run(&client, profile()).await;
     let mut stream = operation.events().unwrap();
     stream.recv().await.unwrap();
     drop(stream);
@@ -1016,7 +1008,7 @@ async fn detaches_provisional_delivery() {
 
 #[tokio::test(start_paused = true)]
 async fn cancels_before_dispatch() {
-    let (connector, peer) = connector(
+    let (client, peer) = client(
         vec![Script::new(vec![
             text("first"),
             Frame::WaitForStop,
@@ -1026,9 +1018,9 @@ async fn cancels_before_dispatch() {
     );
     let mut profile = profile();
     profile.limits.active = 1;
-    let first = run(&connector, profile.clone()).await;
+    let first = run(&client, profile.clone()).await;
     first.events().unwrap().recv().await.unwrap();
-    let queued = run(&connector, profile).await;
+    let queued = run(&client, profile).await;
     assert_eq!(queued.cancel().await.status, FinalStatus::Cancelled);
     assert_eq!(peer.dispatches.load(Ordering::Relaxed), 1);
     assert_eq!(first.cancel().await.status, FinalStatus::Completed);
@@ -1037,7 +1029,7 @@ async fn cancels_before_dispatch() {
 #[tokio::test(start_paused = true)]
 async fn reconciles_cancel_with_terminal() {
     for terminal_status in [FinalStatus::Cancelled, FinalStatus::Completed] {
-        let (connector, _) = connector(
+        let (client, _) = client(
             vec![Script::new(vec![
                 text("partial"),
                 Frame::WaitForStop,
@@ -1046,7 +1038,7 @@ async fn reconciles_cancel_with_terminal() {
             ])],
             None,
         );
-        let operation = run(&connector, profile()).await;
+        let operation = run(&client, profile()).await;
         operation.events().unwrap().recv().await.unwrap();
         assert_eq!(operation.cancel().await.status, terminal_status);
         assert_eq!(
@@ -1058,14 +1050,14 @@ async fn reconciles_cancel_with_terminal() {
 
 #[tokio::test(start_paused = true)]
 async fn reports_uncertain_after_local_abort() {
-    let (connector, _) = connector(
+    let (client, _) = client(
         vec![Script::new(vec![
             text("partial"),
             Frame::Wait(Duration::from_secs(60)),
         ])],
         None,
     );
-    let operation = run(&connector, profile()).await;
+    let operation = run(&client, profile()).await;
     operation.events().unwrap().recv().await.unwrap();
     assert_eq!(operation.cancel().await.status, FinalStatus::Uncertain);
     assert_eq!(operation.result().await.provider_status, None);
@@ -1082,8 +1074,8 @@ async fn surfaces_rate_limit_without_retry() {
             "429" => Frame::RateLimit,
             _ => panic!("fixture has unexpected HTTP status"),
         };
-        let (connector, peer) = connector(vec![Script::new(vec![frame])], None);
-        let outcome = run(&connector, profile()).await.result().await;
+        let (client, peer) = client(vec![Script::new(vec![frame])], None);
+        let outcome = run(&client, profile()).await.result().await;
         assert_eq!(outcome.status, FinalStatus::Failed);
         assert_eq!(outcome.diagnostics, [Diagnostic::RateLimited]);
         assert_eq!(outcome.timings.total, Duration::ZERO);
@@ -1093,9 +1085,9 @@ async fn surfaces_rate_limit_without_retry() {
 
 #[tokio::test(start_paused = true)]
 async fn rejects_cross_scope_resume_before_dispatch() {
-    let (connector, peer) = connector(Vec::new(), Some(ConnectorId::CodexAppServer));
+    let (client, peer) = client(Vec::new(), Some(ConnectorId::CodexAppServer));
     let original = cli_profile();
-    let session = connector
+    let session = client
         .start_session(original.clone(), SessionOptions { persistent: true })
         .await
         .unwrap();
@@ -1107,7 +1099,7 @@ async fn rejects_cross_scope_resume_before_dispatch() {
     }
     for mismatched in [revised, workspace, profile()] {
         assert!(matches!(
-            connector
+            client
                 .resume_session(mismatched, session.handle().unwrap())
                 .await,
             Err(Error::SessionScopeMismatch)
@@ -1118,7 +1110,7 @@ async fn rejects_cross_scope_resume_before_dispatch() {
 
 #[tokio::test(start_paused = true)]
 async fn rejects_wrong_native_identity_and_preserves_session_after_failed_clear() {
-    let (connector, peer) = connector(
+    let (client, peer) = client(
         vec![Script::new(vec![
             text("original conversation"),
             completed(),
@@ -1126,13 +1118,13 @@ async fn rejects_wrong_native_identity_and_preserves_session_after_failed_clear(
         Some(ConnectorId::CodexAppServer),
     );
     let profile = cli_profile();
-    let session = connector
+    let session = client
         .start_session(profile.clone(), SessionOptions { persistent: true })
         .await
         .unwrap();
     *peer.next_session_result.lock().unwrap() = Some(Ok("wrong-provider-id".into()));
     assert!(matches!(
-        connector
+        client
             .resume_session(profile, session.handle().unwrap())
             .await,
         Err(Error::SessionUnavailable)
@@ -1156,7 +1148,7 @@ async fn rejects_wrong_native_identity_and_preserves_session_after_failed_clear(
 
 #[tokio::test(start_paused = true)]
 async fn serializes_mutations_across_local_handles() {
-    let (connector, peer) = connector(
+    let (client, peer) = client(
         vec![
             Script::new(vec![text("first"), Frame::WaitForStop, completed()]),
             Script::new(vec![text("independent"), completed()]),
@@ -1168,15 +1160,15 @@ async fn serializes_mutations_across_local_handles() {
     let mut profile = cli_profile();
     profile.limits.active = 2;
     profile.limits.queued = 1;
-    let first = connector
+    let first = client
         .start_session(profile.clone(), SessionOptions { persistent: true })
         .await
         .unwrap();
-    let alias = connector
+    let alias = client
         .resume_session(profile.clone(), first.handle().unwrap())
         .await
         .unwrap();
-    let independent = connector
+    let independent = client
         .start_session(profile, SessionOptions::default())
         .await
         .unwrap();
@@ -1272,9 +1264,8 @@ async fn denies_tools_and_continues() {
         ),
     ] {
         let frames = frames.into_iter().chain([completed()]).collect();
-        let (connector, peer) =
-            connector(vec![Script::new(frames)], Some(ConnectorId::CodexAppServer));
-        let operation = run(&connector, read_profile()).await;
+        let (client, peer) = client(vec![Script::new(frames)], Some(ConnectorId::CodexAppServer));
+        let operation = run(&client, read_profile()).await;
         let (outcome, events) = outcome_and_events(operation).await;
         assert_eq!(outcome.status, FinalStatus::Completed);
         assert_eq!(
@@ -1286,7 +1277,7 @@ async fn denies_tools_and_continues() {
     }
 
     // Every request is denied once a stop has started, even for an allowed tool.
-    let (connector, peer) = connector(
+    let (client, peer) = client(
         vec![Script::new(vec![
             text("partial"),
             Frame::WaitForStop,
@@ -1295,7 +1286,7 @@ async fn denies_tools_and_continues() {
         ])],
         Some(ConnectorId::CodexAppServer),
     );
-    let operation = run(&connector, read_profile()).await;
+    let operation = run(&client, read_profile()).await;
     let mut events = operation.events().unwrap();
     events.recv().await.unwrap();
     assert_eq!(operation.cancel().await.status, FinalStatus::Cancelled);
@@ -1382,8 +1373,8 @@ async fn violations_prevent_completion() {
             cleanup,
             ..Script::new(frames)
         };
-        let (connector, _) = connector(vec![script], Some(ConnectorId::CodexAppServer));
-        let outcome = run(&connector, read_profile()).await.result().await;
+        let (client, _) = client(vec![script], Some(ConnectorId::CodexAppServer));
+        let outcome = run(&client, read_profile()).await.result().await;
         assert_eq!(outcome.status, status, "{case}");
         assert_eq!(outcome.provider_status, provider_status, "{case}");
         for diagnostic in others.into_iter().chain([Diagnostic::ToolViolation]) {
@@ -1406,9 +1397,8 @@ async fn tool_records_after_a_terminal_are_invalid() {
         vec![completed(), Frame::Denied(Some("Read"))],
         vec![completed(), Frame::Approval(true, "Read")],
     ] {
-        let (connector, _) =
-            connector(vec![Script::new(frames)], Some(ConnectorId::CodexAppServer));
-        let outcome = run(&connector, read_profile()).await.result().await;
+        let (client, _) = client(vec![Script::new(frames)], Some(ConnectorId::CodexAppServer));
+        let outcome = run(&client, read_profile()).await.result().await;
         assert_eq!(outcome.status, FinalStatus::Uncertain);
         assert!(outcome.diagnostics.contains(&Diagnostic::InvalidTerminal));
     }
@@ -1419,7 +1409,7 @@ async fn reports_only_listed_tool_activity() {
     let finished = ToolStatus::Finished {
         succeeded: Some(true),
     };
-    let (connector, _) = connector(
+    let (client, _) = client(
         vec![Script::new(vec![
             Frame::ConnectorEvent(1, tool("PRIVATE_TOOL", ToolStatus::Started)),
             Frame::ConnectorEvent(1, tool("Read", ToolStatus::Started)),
@@ -1428,7 +1418,7 @@ async fn reports_only_listed_tool_activity() {
         ])],
         Some(ConnectorId::CodexAppServer),
     );
-    let operation = run(&connector, read_profile()).await;
+    let operation = run(&client, read_profile()).await;
     let (outcome, events) = outcome_and_events(operation).await;
     assert_eq!(outcome.status, FinalStatus::Completed);
     assert_eq!(
@@ -1442,7 +1432,7 @@ async fn tool_records_reset_no_progress() {
     let mut profile = read_profile();
     profile.limits.no_progress = Duration::from_secs(10);
     let almost = || Frame::Wait(Duration::from_secs(9));
-    let (connector, _) = connector(
+    let (client, _) = client(
         vec![Script::new(vec![
             almost(),
             Frame::ConnectorEvent(1, tool("Read", ToolStatus::Started)),
@@ -1454,7 +1444,7 @@ async fn tool_records_reset_no_progress() {
         Some(ConnectorId::CodexAppServer),
     );
     let started = Instant::now();
-    let outcome = run(&connector, profile).await.result().await;
+    let outcome = run(&client, profile).await.result().await;
     assert_eq!(outcome.status, FinalStatus::Completed);
     assert_eq!(started.elapsed(), Duration::from_secs(27));
 }
@@ -1462,7 +1452,7 @@ async fn tool_records_reset_no_progress() {
 #[tokio::test]
 async fn limits_cli_messages_before_admission() {
     // No CLI connector is registered, so a valid request gets `ConnectorUnavailable`.
-    let (connector, _) = connector(Vec::new(), None);
+    let (client, _) = client(Vec::new(), None);
     let dirs = crate::testing::FixtureDirs::new();
     let profiles = [ConnectorConfig::Claude, ConnectorConfig::Qwen].map(|config| {
         let ConnectorConfig::Codex(codex) = cli_profile().config else {
@@ -1496,7 +1486,7 @@ async fn limits_cli_messages_before_admission() {
         } else {
             Error::InvalidRequest
         };
-        let result = connector.run(profile.clone(), request).await;
+        let result = client.run(profile.clone(), request).await;
         assert_eq!(result.err(), Some(expected), "{case}");
     };
     for profile in &profiles {
@@ -1547,7 +1537,7 @@ async fn enforces_independent_deadlines() {
         (1, 10, Diagnostic::WallDeadline),
         (10, 1, Diagnostic::NoProgressDeadline),
     ] {
-        let (connector, peer) = connector(
+        let (client, peer) = client(
             vec![Script {
                 main: vec![text("first"), Frame::Wait(Duration::from_secs(99))],
                 stop: Duration::from_secs(2),
@@ -1560,9 +1550,9 @@ async fn enforces_independent_deadlines() {
         profile.limits.queue_wait = Duration::from_millis(500);
         profile.limits.wall_time.default = Duration::from_secs(wall);
         profile.limits.no_progress = Duration::from_secs(progress);
-        let active = run(&connector, profile.clone()).await;
+        let active = run(&client, profile.clone()).await;
         active.events().unwrap().recv().await.unwrap();
-        let queued = run(&connector, profile).await.result().await;
+        let queued = run(&client, profile).await.result().await;
         assert_eq!(queued.status, FinalStatus::Rejected);
         assert_eq!(queued.diagnostics, [Diagnostic::QueueDeadline]);
         let outcome = active.result().await;
@@ -1582,12 +1572,12 @@ async fn enforces_limits_after_stream_detaches() {
         (64, 2, 64, Diagnostic::WireLimit),
         (64, 64, 1, Diagnostic::ResultLimit),
     ] {
-        let (connector, _) = connector(vec![Script::new(vec![text("exceeds"), completed()])], None);
+        let (client, _) = client(vec![Script::new(vec![text("exceeds"), completed()])], None);
         let mut profile = profile();
         profile.limits.record_bytes = record;
         profile.limits.wire_bytes = wire;
         profile.limits.result_bytes = result;
-        let operation = run(&connector, profile).await;
+        let operation = run(&client, profile).await;
         drop(operation.events().unwrap());
         let outcome = operation.result().await;
         assert!(outcome.diagnostics.contains(&diagnostic));
@@ -1597,7 +1587,7 @@ async fn enforces_limits_after_stream_detaches() {
 
 #[tokio::test(start_paused = true)]
 async fn admits_bounded_work_per_profile_and_origin() {
-    let (connector, peer) = connector(
+    let (client, peer) = client(
         (0..MAX_ACTIVE_PER_ENDPOINT)
             .map(|_| Script::new(vec![text("active"), Frame::WaitForStop, completed()]))
             .chain([Script::new(vec![text("other origin"), completed()])])
@@ -1609,14 +1599,12 @@ async fn admits_bounded_work_per_profile_and_origin() {
     original.limits.queued = 0;
     let mut active = Vec::new();
     for _ in 0..MAX_ACTIVE_PER_ENDPOINT {
-        let operation = run(&connector, original.clone()).await;
+        let operation = run(&client, original.clone()).await;
         operation.events().unwrap().recv().await.unwrap();
         active.push(operation);
     }
     assert!(matches!(
-        connector
-            .run(original.clone(), Request::text("extra"))
-            .await,
+        client.run(original.clone(), Request::text("extra")).await,
         Err(Error::QueueFull)
     ));
 
@@ -1627,15 +1615,15 @@ async fn admits_bounded_work_per_profile_and_origin() {
     };
     config.endpoint = "http://FIXTURE.invalid:8186/alternate".into();
     assert!(matches!(
-        connector
+        client
             .run(same_origin.clone(), Request::text("no queue"))
             .await,
         Err(Error::QueueFull)
     ));
     same_origin.limits.queued = 1;
-    let queued = run(&connector, same_origin.clone()).await;
+    let queued = run(&client, same_origin.clone()).await;
     assert!(matches!(
-        connector
+        client
             .run(same_origin.clone(), Request::text("queue full"))
             .await,
         Err(Error::QueueFull)
@@ -1651,11 +1639,11 @@ async fn admits_bounded_work_per_profile_and_origin() {
     };
     config.endpoint = "http://other.invalid:8186/".into();
     assert_eq!(
-        run(&connector, original).await.result().await.text,
+        run(&client, original).await.result().await.text,
         "other origin"
     );
     assert_eq!(queued.cancel().await.status, FinalStatus::Cancelled);
-    let queued = run(&connector, same_origin).await;
+    let queued = run(&client, same_origin).await;
     assert_eq!(queued.cancel().await.status, FinalStatus::Cancelled);
     for operation in active {
         assert_eq!(operation.cancel().await.status, FinalStatus::Completed);
@@ -1664,7 +1652,7 @@ async fn admits_bounded_work_per_profile_and_origin() {
 
 #[tokio::test(start_paused = true)]
 async fn admits_waiting_work_when_a_shared_worker_frees() {
-    let (connector, peer) = connector(
+    let (client, peer) = client(
         (0..MAX_ACTIVE_WORKERS)
             .map(|_| Script::new(vec![text("active"), Frame::WaitForStop, completed()]))
             .chain([Script::new(vec![text("admitted"), completed()])])
@@ -1678,15 +1666,15 @@ async fn admits_waiting_work_when_a_shared_worker_frees() {
             unreachable!()
         };
         config.endpoint = format!("http://origin-{index}.invalid");
-        let operation = run(&connector, profile).await;
+        let operation = run(&client, profile).await;
         operation.events().unwrap().recv().await.unwrap();
         active.push(operation);
     }
     let mut waiting_profile = profile();
     waiting_profile.limits.queued = 1;
-    let waiting = run(&connector, waiting_profile.clone()).await;
+    let waiting = run(&client, waiting_profile.clone()).await;
     assert!(matches!(
-        connector.run(waiting_profile, Request::text("extra")).await,
+        client.run(waiting_profile, Request::text("extra")).await,
         Err(Error::QueueFull)
     ));
     tokio::task::yield_now().await;
@@ -1708,11 +1696,11 @@ fn publishes_uncertainty_if_the_runtime_stops() {
         .build()
         .unwrap();
     let (operation, mut events) = runtime.block_on(async {
-        let (connector, _) = connector(
+        let (client, _) = client(
             vec![Script::new(vec![text("started"), Frame::WaitForStop])],
             None,
         );
-        let operation = run(&connector, profile()).await;
+        let operation = run(&client, profile()).await;
         let mut events = operation.events().unwrap();
         assert_eq!(events.recv().await, Some(Event::Text("started".into())));
         (operation, events)
@@ -1731,7 +1719,7 @@ fn publishes_uncertainty_if_the_runtime_stops() {
 
 #[tokio::test]
 async fn scopes_codex_reuse_to_resolved_home() {
-    let (connector, peer) = connector(
+    let (client, peer) = client(
         (0..4).map(|_| Script::new(vec![completed()])).collect(),
         Some(ConnectorId::CodexAppServer),
     );
@@ -1743,17 +1731,13 @@ async fn scopes_codex_reuse_to_resolved_home() {
     codex.home = Some(directories.first.clone());
     let cached = ResolvedProfile::resolve(&original).unwrap();
     *peer.scope.lock().unwrap() = Some(cached.scope);
-    let session = connector
+    let session = client
         .start_session(original.clone(), SessionOptions { persistent: true })
         .await
         .unwrap();
     for _ in 0..2 {
         assert_eq!(
-            run(&connector, original.clone())
-                .await
-                .result()
-                .await
-                .status,
+            run(&client, original.clone()).await.result().await.status,
             FinalStatus::Completed
         );
     }
@@ -1767,19 +1751,19 @@ async fn scopes_codex_reuse_to_resolved_home() {
     revised.revision += 1;
     for (index, changed) in [moved, revised].into_iter().enumerate() {
         assert_eq!(
-            run(&connector, changed.clone()).await.result().await.status,
+            run(&client, changed.clone()).await.result().await.status,
             FinalStatus::Completed
         );
         assert_eq!(peer.workers.lock().unwrap().len(), index + 2);
         assert!(
-            connector
+            client
                 .check(&changed)
                 .await
                 .capabilities
                 .contains(&(Capability::NativeSession, CapabilityStatus::Unknown))
         );
         assert!(matches!(
-            connector
+            client
                 .resume_session(changed, session.handle().unwrap())
                 .await,
             Err(Error::SessionScopeMismatch)
@@ -1796,7 +1780,7 @@ fn redacts_private_diagnostic_fields() {
 #[ignore = "run in isolation by redacts_private_diagnostic_fields"]
 async fn capture_private_diagnostic_fields() {
     let output = capture_logs();
-    let (connector, _) = connector(
+    let (client, _) = client(
         vec![
             Script::new(vec![text("PRIVATE_OUTPUT"), completed()]),
             Script::new(vec![
@@ -1818,7 +1802,7 @@ async fn capture_private_diagnostic_fields() {
         .insert("PRIVATE_SECRET".into(), "PRIVATE_SECRET".into());
     profile.model = "PRIVATE_ACCOUNT".into();
     for expected in [FinalStatus::Completed, FinalStatus::Uncertain] {
-        let operation = connector
+        let operation = client
             .run(profile.clone(), Request::text("PRIVATE_PROMPT"))
             .await
             .unwrap();
@@ -1850,12 +1834,12 @@ async fn skips_the_first_poll_when_cancelled_or_expired_at_open() {
             startup_delay: if cancel { Duration::ZERO } else { wall },
             ..Peer::default()
         });
-        let connector = Client {
+        let client = Client {
             inner: Arc::new(Runtime::new(vec![peer.clone()])),
         };
         let mut request = Request::text("fixture");
         request.limits.wall_time = Some(wall);
-        let operation = connector.run(profile(), request).await.unwrap();
+        let operation = client.run(profile(), request).await.unwrap();
         if cancel {
             *peer.stop_on_open.lock().unwrap() = Some(operation.stop.clone());
         }
@@ -1883,7 +1867,7 @@ async fn cancellation_after_provider_completion_waits_for_clean_end() {
         } else {
             Frame::Wait(Duration::from_secs(60))
         };
-        let (connector, _) = connector(
+        let (client, _) = client(
             vec![Script::new(vec![
                 completed(),
                 Frame::Notify(terminal_consumed.clone()),
@@ -1891,7 +1875,7 @@ async fn cancellation_after_provider_completion_waits_for_clean_end() {
             ])],
             None,
         );
-        let operation = run(&connector, profile()).await;
+        let operation = run(&client, profile()).await;
         terminal_consumed.notified().await;
         let report = operation.cancel().await;
         let outcome = operation.result().await;
