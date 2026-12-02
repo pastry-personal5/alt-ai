@@ -6,6 +6,10 @@ Records owner decisions and changes to the Phase 1 plan.
 
 ## Entries
 
+- 2026-12-03 — Requalified P1-M8 on candidate `04db35d`, which supersedes `7eb5c04`. A code and doc review removed stale `allow(dead_code)` attributes on items production uses, deleted the unused `protected_paths` helpers and their test assertions, fixed links to the renamed release-plan heading, and updated stale connector and Claude tool wording. The owner first authorized up to 8 Claude, 6 Qwen, 10 Codex, and 8 Ollama requests for tools-off baseline reruns. The owner then removed the attempt ceiling and asked for a full requalification on the 2026-12-02 campaign terms, so every live row ran on the new candidate. [Candidate record](milestone-08-release-qualification-overview.md#candidate-record).
+
+- 2026-12-02 — Completed P1-M8. Qualified the private 1.0.0 archive on the reference Mac and verified all four connectors, the scoped opt-ins, timing observations, and an independent consumer. Recorded the clean revision and archive digest for GU. [Qualification and P1-M9 handoff](milestone-08-release-qualification-overview.md#candidate-record).
+
 - 2026-12-02 — Completed P1-M13. Moved built-in connector policy and transport into separate modules, adopted the `Client` API, and verified 188 offline tests and the external documentation examples. Updated the Claude opt-in and release qualification handoffs. [Completion evidence](milestone-13-refactoring-overview.md#completion-evidence).
 
 - 2026-12-02 — Completed P1-M14. The `managed_tools` profile passed live readiness, a streamed `Read` turn, and cancellation on Claude Code 2.1.334 with Sonnet 4.6. The tools-off baseline passed again. Live tool evidence covers one `Read` call. Used 9 of the 10 approved prompts. Subagent delegation stays a violation, and `prompt_commands` stays scripted-only. [Evidence](evidence/claude-code.md#p1-m14-managed-tools-qualification) · [Handoff](milestone-14-claude-managed-tools-overview.md#release-handoff).

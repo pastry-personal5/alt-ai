@@ -1,6 +1,6 @@
 # P1-M8 — Release qualification architecture plan
 
-Status: Active
+Status: Done
 
 Verify the public Rust API from one clean 1.0.0 candidate. Use offline fixtures for deterministic failures and opt-in live checks for behavior that depends on the reference installation.
 
