@@ -24,10 +24,11 @@ pub(crate) fn joined_prompt(
             }
         }
     }
-    if prompt
-        .trim_start_matches(|character: char| character.is_whitespace() || character == '\u{feff}')
-        .starts_with('/')
-        || (provider == Provider::Claude && prompt.contains('@'))
+    let start = prompt
+        .trim_start_matches(|character: char| character.is_whitespace() || character == '\u{feff}');
+    // Claude print mode exits before init on empty input, which would surface as `Uncertain`.
+    if start.starts_with('/')
+        || (provider == Provider::Claude && (start.is_empty() || prompt.contains('@')))
     {
         return Err(Error::InvalidRequest);
     }

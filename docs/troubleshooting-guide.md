@@ -21,7 +21,7 @@ Start with `connector.check(&profile).await`. Read the stages separately. `Unkno
 
 | Error | What to check |
 |---|---|
-| `InvalidRequest` | Check message roles and content, the request byte limit, matching `ProviderOptions`, and per-turn budgets. Claude and Codex require user-role text messages. Claude also rejects a leading slash, any `@` character, or joined text over 10 MiB. |
+| `InvalidRequest` | Check message roles and content, the request byte limit, matching `ProviderOptions`, and per-turn budgets. Claude and Codex require user-role text messages. Claude also rejects empty or whitespace-only text, a leading slash, any `@` character, or joined text over 10 MiB. |
 | `CapabilityUnavailable` or `SessionUnavailable` | Check the [optional capability matrix](phase-1/evidence/README.md#optional-capability-evidence). For application-managed history, use one-shot text and supply prior messages in the form the route accepts. |
 | `QueueFull` | Bound concurrent submissions and let outstanding work finish. Review the profile's `active` and `queued` settings against the backend's capacity. |
 

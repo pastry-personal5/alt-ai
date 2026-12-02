@@ -1133,6 +1133,8 @@ async fn limits_cli_messages_before_admission() {
             (&["@file"], !claude),
             (&["see ", "@", "file"], !claude),
             (&["user@example.com"], !claude),
+            (&[""], !claude),
+            (&[" \n", "\u{feff}"], !claude),
         ] {
             check(profile, vec![user(parts)], valid).await;
         }
