@@ -270,6 +270,9 @@ pub struct CheckReport {
     /// Provider version observed during the route check.
     pub provider_version: Option<String>,
     /// Optional capability statuses evaluated in the selected profile scope.
+    ///
+    /// A verified capability has an applicable mode. Exact feature combinations
+    /// are checked when submitting a request.
     pub capabilities: Vec<(Capability, CapabilityStatus)>,
 }
 
@@ -286,7 +289,7 @@ pub enum Error {
     CapabilityUnavailable(Capability),
     /// Admission cannot accept more queued work.
     QueueFull,
-    /// Native handle belongs to a different profile scope.
+    /// Native handle belongs to a different connector, profile scope, or model.
     SessionScopeMismatch,
     /// Session creation or resumption failed.
     SessionUnavailable,
@@ -404,6 +407,8 @@ pub enum Diagnostic {
     ModelUnavailable,
     /// The final value did not satisfy the requested schema.
     SchemaInvalid,
+    /// The optional request mode could no longer be verified before dispatch.
+    CapabilityUnverified,
     /// The CLI or the runtime denied a tool call. The operation continues and
     /// can still complete, but its result might be missing information.
     ToolDenied,
@@ -491,7 +496,7 @@ pub struct CancelReport {
 /// Options for opening a native session.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct SessionOptions {
-    /// Request permission to persist the native handle.
+    /// Permit the provider to retain history and expose an in-memory continuation handle.
     pub persistent: bool,
 }
 

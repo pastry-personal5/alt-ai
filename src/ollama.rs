@@ -3,7 +3,8 @@ use crate::{
     OutputMode, Part, ProfileConfig, ProviderOptions, Role, StageStatus, Transport, Usage,
     profile::ResolvedProfile,
     runtime::{
-        Adapter, AdapterCheck, Evidence, Exchange, Record, RecordKind, SessionWork, Task, Work,
+        Adapter, AdapterCheck, Evidence, Exchange, Mode, Record, RecordKind, SessionWork, Task,
+        Work,
     },
     transport::{RecordDecoder, http_json},
 };
@@ -87,10 +88,10 @@ impl Endpoint<'_> {
         }
     }
 
-    fn post(&self, route: &str, body: Value) -> RequestBuilder {
+    fn post(&self, route: &str, body: String) -> RequestBuilder {
         self.request(reqwest::Method::POST, route)
             .header(CONTENT_TYPE, "application/json")
-            .body(body.to_string())
+            .body(body)
     }
 
     async fn version(&self) -> Result<String, Diagnostic> {
@@ -119,6 +120,39 @@ impl Endpoint<'_> {
     }
 }
 
+fn reference_profile(profile: &ResolvedProfile, version: &str, model: &str) -> bool {
+    version == "0.40.3"
+        && model == "qwen3.6:35b-a3b"
+        && matches!(&profile.profile.config, ProfileConfig::Ollama(config)
+            if config.endpoint == "http://127.0.0.1:8186" && config.credential.is_none())
+}
+
+fn image_input(work: &Work) -> Result<Option<&[u8]>, Diagnostic> {
+    let images = work
+        .request
+        .messages
+        .iter()
+        .flat_map(|message| &message.parts)
+        .any(|part| matches!(part, Part::Image { .. }));
+    if !images {
+        return Ok(None);
+    }
+    // Native chat groups images by message and has no interleaved part representation.
+    let [message] = work.request.messages.as_slice() else {
+        return Err(Diagnostic::CapabilityUnverified);
+    };
+    if let Some((Part::Image { media_type, bytes }, prefix)) = message.parts.split_last()
+        && message.role == Role::User
+        && !prefix.is_empty()
+        && prefix.iter().all(|part| matches!(part, Part::Text(_)))
+        && crate::media::is_png(media_type, bytes)
+    {
+        Ok(Some(bytes))
+    } else {
+        Err(Diagnostic::CapabilityUnverified)
+    }
+}
+
 impl Adapter for Ollama {
     fn transport(&self) -> Transport {
         Transport::OllamaChat
@@ -126,12 +160,19 @@ impl Adapter for Ollama {
 
     fn open(&self, work: Work) -> Task<'_, Result<Box<dyn Exchange>, Diagnostic>> {
         Box::pin(async move {
-            let body = chat_body(&work)?;
+            let image = image_input(&work)?;
+            let body = chat_body(&work, image)?;
             let endpoint = self.endpoint(&work.profile).await?;
-            endpoint.version().await?;
+            let version = endpoint.version().await?;
             let limits = &work.profile.profile.limits;
+            let has_image = image.is_some();
+            if has_image && !reference_profile(&work.profile, &version, &work.model) {
+                return Err(Diagnostic::CapabilityUnverified);
+            }
             Ok(Box::new(Chat {
                 state: ChatState::Ready(endpoint.post("chat", body)),
+                required_model: has_image.then_some(work.model),
+                model_unverified: false,
                 operation_id: work.operation_id,
                 error_body_limit: limits.record_bytes.min(limits.wire_bytes),
                 decoder: RecordDecoder::new(limits.record_bytes, limits.wire_bytes),
@@ -182,7 +223,7 @@ impl Adapter for Ollama {
             };
             report.transport = StageStatus::Passed;
             if let Ok(mut response) = endpoint
-                .post("show", json!({"model": profile.profile.model}))
+                .post("show", json!({"model": profile.profile.model}).to_string())
                 .send()
                 .await
             {
@@ -207,10 +248,11 @@ impl Adapter for Ollama {
                 }
             }
             let expires = Instant::now() + Duration::from_secs(60);
-            let evidence = [Capability::NativeSession, Capability::Compaction]
+            let mut evidence: Vec<_> = [Capability::NativeSession, Capability::Compaction]
                 .into_iter()
                 .map(|capability| Evidence {
-                    capability,
+                    capabilities: vec![capability],
+                    mode: Mode::OneShot,
                     status: CapabilityStatus::Unsupported,
                     model: profile.profile.model.clone(),
                     provider_version: version.clone(),
@@ -218,6 +260,25 @@ impl Adapter for Ollama {
                     expires,
                 })
                 .collect();
+            if report.model == StageStatus::Passed
+                && reference_profile(profile, &version, &profile.profile.model)
+            {
+                evidence.push(Evidence::verified(
+                    profile,
+                    &version,
+                    Mode::OneShot,
+                    &[Capability::ImageInput],
+                ));
+                evidence.push(Evidence {
+                    capabilities: vec![Capability::StructuredOutput],
+                    mode: Mode::OneShot,
+                    status: CapabilityStatus::Unsupported,
+                    model: profile.profile.model.clone(),
+                    provider_version: version.clone(),
+                    scope: profile.scope.clone(),
+                    expires,
+                });
+            }
             report.provider_version = Some(version);
             AdapterCheck { report, evidence }
         })
@@ -234,7 +295,7 @@ async fn has_model_error(response: &mut Response, limit: usize) -> bool {
         .is_ok_and(|body| body.get("error").is_some_and(Value::is_string))
 }
 
-fn chat_body(work: &Work) -> Result<Value, Diagnostic> {
+fn chat_body(work: &Work, image: Option<&[u8]>) -> Result<String, Diagnostic> {
     if work.request.output != OutputMode::Text {
         return Err(Diagnostic::TransportFailed);
     }
@@ -244,7 +305,7 @@ fn chat_body(work: &Work) -> Result<Value, Diagnostic> {
         for part in &message.parts {
             match part {
                 Part::Text(text) => content.push_str(text),
-                Part::Image { .. } => return Err(Diagnostic::TransportFailed),
+                Part::Image { .. } => {} // Validated by image_input before encoding.
             }
         }
         let role = match message.role {
@@ -268,6 +329,13 @@ fn chat_body(work: &Work) -> Result<Value, Diagnostic> {
             body["options"] = json!({ "num_predict": limit });
         }
     }
+    if let Some(bytes) = image {
+        body["messages"][0]["images"] = json!([crate::media::base64(bytes)]);
+    }
+    let body = body.to_string();
+    if image.is_some() && body.len() > work.profile.profile.limits.request_bytes {
+        return Err(Diagnostic::TransportFailed);
+    }
     Ok(body)
 }
 
@@ -281,6 +349,8 @@ enum ChatState {
 
 struct Chat {
     state: ChatState,
+    required_model: Option<String>,
+    model_unverified: bool,
     operation_id: u64,
     error_body_limit: usize,
     decoder: RecordDecoder,
@@ -352,6 +422,9 @@ impl Chat {
             let model = field(&frame["model"], Value::as_str)?;
             let reason = field(&frame["done_reason"], Value::as_str)?;
             let done = field(&frame["done"], Value::as_bool)?.unwrap_or(false);
+            if let Some(expected) = self.required_model.as_deref() {
+                self.model_unverified |= (done || model.is_some()) && model != Some(expected);
+            }
             let thinking = field(&message["thinking"], Value::as_str)?;
             let text = field(&message["content"], Value::as_str)?;
             let input_tokens = field(&frame["prompt_eval_count"], Value::as_u64)?;
@@ -378,7 +451,10 @@ impl Chat {
                         return Ok(());
                     }
                 };
-                records.push(self.terminal(status, None, model.map(str::to_owned)));
+                let diagnostic = self
+                    .model_unverified
+                    .then_some(Diagnostic::ModelUnavailable);
+                records.push(self.terminal(status, diagnostic, model.map(str::to_owned)));
             }
             if records.is_empty() {
                 records.push(RecordKind::Other);

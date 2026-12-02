@@ -103,6 +103,23 @@ impl Worker {
         self.pipe.input_open()
     }
 
+    pub(super) fn check_prompt_size(
+        &self,
+        method: &str,
+        params: &Value,
+        limit: usize,
+    ) -> Result<(), Diagnostic> {
+        let id = self
+            .next_id
+            .checked_add(1)
+            .ok_or(Diagnostic::TransportFailed)?;
+        let frame = encode(json!({"id":id,"method":method,"params":params}));
+        if frame.len() > limit {
+            return Err(Diagnostic::TransportFailed);
+        }
+        Ok(())
+    }
+
     pub(super) fn request(&mut self, method: &str, params: Value) -> Result<u64, Diagnostic> {
         if !self.input_open() {
             return Err(Diagnostic::TransportFailed);
@@ -113,7 +130,7 @@ impl Worker {
             .ok_or(Diagnostic::TransportFailed)?;
         let id = self.next_id;
         let frame = encode(json!({"id":id,"method":method,"params":params}));
-        if method == "turn/start" {
+        if matches!(method, "turn/start" | "thread/compact/start") {
             self.pipe.queue_prompt(frame);
             self.turns += 1;
         } else {

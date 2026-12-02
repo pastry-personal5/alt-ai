@@ -1,37 +1,50 @@
 # P1-M7 — Native sessions and verified optional capabilities
 
-Status: Planned
+Status: Done
 
-Enable native session continuation, confirmed compaction, structured output, and image input where the public connector passes live qualification. Reuse the one-shot runtime and the selected transports. See the [architecture plan](milestone-07-native-sessions-architecture.md) for the route matrix and implementation sequence.
+Qualify native session continuation, confirmed compaction, structured output, and image input through the built-in public connectors. Enable each mode only within the scope proven by live evidence. The [architecture plan](milestone-07-native-sessions-architecture.md) defines the candidates, owner decisions, and acceptance tests.
 
 ## Prerequisites
 
-- Use the qualified baseline for each route. Codex provides the ephemeral worker pool handoff. Claude's baseline is P1-M5, and Qwen's is P1-M11. Candidate work may proceed on qualified routes while another route is blocked. [Phase 1 order](phase-1.md#milestones), [Codex handoff task](milestone-06-codex-app-server-architecture.md#task-8-live-checks-and-documentation).
-- Resolve the session-handle and process-lifetime questions in the [architecture plan](milestone-07-native-sessions-architecture.md#decisions-before-session-implementation). Confirm the authorized profiles, models, and live test budgets before making provider calls.
+- Use the qualified text baseline for each route. [P1-M6 Codex](evidence/codex.md#p1-m6-connector-qualification), [P1-M5 Claude](evidence/claude-code.md#p1-m5-public-connector-qualification), and [P1-M4 Ollama](evidence/ollama.md#p1-m4-connector-verification) are complete. Qwen ACP work waits for [P1-M11](milestone-11-qwen-acp-text-overview.md).
+- Start with tools off on Codex and Claude. Require P1-M11's verified tool-free mode for Qwen. Tool-enabled Codex and Claude profiles need the applicable P1-M6 or P1-M12 tool proofs and live evidence for the optional mode under that policy.
+- Use the approved [handle ownership and process lifetime](milestone-07-native-sessions-architecture.md#decisions-before-session-implementation). Confirm authorized profiles, models, endpoints, and live budgets before provider probes.
 
 ## Scope
 
-- Native start, send, resume, and clear through the existing session API. Serialize mutations within a resolved session scope. Require profile opt-in when the route retains native history.
-- Compaction with correlated completion evidence and schema-constrained responses with local validation. Support image input through a verified byte-based route.
-- Keep unsupported and unverified combinations disabled. Record the disposition of every candidate, including failures and blocked probes. Phase 1 still requires live text and streaming from all four connectors.
-- Preserve caller-owned transcripts, CLI tool and approval policy, and existing one-shot behavior. Transport changes, new dependencies, provider history deletion, and downstream migrations are outside this plan.
+- Reuse the session API for fresh start, send, resume, and clear, subject to the qualified retention mode. Compact a session only where the provider confirms completion.
+- Carry provider-enforced schemas and locally validated results through the existing request and outcome types. Qualify ordered image parts backed by caller-supplied bytes.
+- Preserve one-shot behavior, caller-owned transcripts, and CLI policy. Transport changes, dependency changes, provider history deletion, and downstream migrations are outside this milestone. Handle import and export require an owner scope decision.
+- Track every candidate as enabled, unsupported, failed, blocked, or deferred, with the supporting observation or reason. A documented disabled optional candidate can close its P1-M7 row. P1-M8 still requires live one-shot text and streaming on all four routes.
 
 ## Sequence
 
-1. Confirm candidate wire behavior under its route's qualified text policy and resolve the open session design questions.
-2. Complete the shared capability, session admission, and terminal handling paths. Add deterministic contract coverage.
-3. Implement each qualified route behind the capability gate. Exercise it with scripted peers and opt-in public-API live checks.
-4. Publish the supported scope and sanitized evidence, run the Cargo gate, and hand the compatibility matrix to P1-M8.
+1. Record the session decisions and candidate dispositions. Probe the selected wire paths with scripted peers and sanitized fixtures. Shape one-shot schema and image work independently of session decisions.
+2. Extend shared admission and terminal handling for the selected modes. Start with Codex and Claude and add Qwen ACP after its baseline qualifies. Keep evidence scoped to each mode and policy.
+3. Run live checks through the public API before enabling any optional capability. Re-run affected text and policy regressions after enabling it.
+4. Publish the supported scope and send the qualification matrix to [P1-M8](milestone-08-release-qualification-architecture.md#candidate-and-compatibility-matrix).
+
+## Qualification record
+
+See the [live scope and candidate dispositions](evidence/optional-capabilities.md) and the [offline fixtures](evidence/offline-fixtures.md#p1-m7-cases).
 
 ## Completion checklist
 
-- [ ] Session design decisions are recorded, each enabled route has completed its prerequisite text qualification, and every candidate has a documented result or open blocker.
-- [ ] Readiness and request admission agree on capability scope. Missing, stale, mismatched, or unsupported evidence blocks the applicable request before dispatch, including requests with a model override or an unqualified combination of capabilities.
-- [ ] Public-API tests cover session scope and retention checks, fresh start and clear, wrong native IDs, resume after provider process restart where supported, and serialized mutations across two handles. An unrelated session can progress independently. A cancelled queued send dispatches nothing.
-- [ ] Session and compaction tests cover correlated success, failed and missing terminals, cancellation races, dropped operations, and bounded cleanup. Uncertain mutations are surfaced to the caller without automatic replay.
-- [ ] Structured output tests cover the provider's final value, local schema validation, malformed and oversized results, and streaming reconciliation. Image tests verify actual pixels in a live response and cover unsupported media, encoding bounds, and pre-dispatch rejection offline.
-- [ ] Every enabled mode passes a live public-API check under its recorded version, route, model, and profile constraints. Results include retention, policy checks on resume, and cancellation or process cleanup where relevant. Unqualified candidates stay disabled in code and are listed in the evidence.
-- [ ] Rustdoc, README, architecture, evidence matrix, and fixture inventory match the implemented scope. P1-M8 receives the exact qualified combinations and unresolved provider limitations.
-- [ ] `cargo fmt --all -- --check` passes.
-- [ ] `cargo clippy --all-targets -- -D warnings` passes.
-- [ ] `cargo test` passes without provider access.
+- [x] The owner has resolved the session decisions, and each candidate has a recorded disposition and supporting evidence or reason. Every enabled row has a qualified text baseline.
+- [x] Readiness and admission use the same evidence criteria. Offline tests reject missing, expired, conflicting, or mismatched evidence, unqualified model overrides, session modes, and capability combinations. A queued request whose evidence changes before execution sends no input.
+- [x] Public API tests cover handle scope, retention opt-in, fresh start and clear, wrong native IDs, and the approved cross-connector behavior. Concurrent aliases serialize and independent sessions can progress within configured limits.
+- [x] Scripted peers prove first-poll dispatch, cancellation before dispatch, correlated completion and cancellation, ambiguous outcomes without replay, and bounded cleanup after timeout or drop. Session tests also cover policy mismatch on resume and failed clear.
+- [x] Structured output tests exercise the route's authoritative final value, offline schema validation, malformed or oversized results, and stream reconciliation. Image tests cover media and wire bounds, part order, and rejection before dispatch.
+- [x] Every enabled mode passes its live acceptance checks under the recorded version, model, policy, workspace, and retention constraints. The matrix links to sanitized results and documents any disabled mode and reason.
+- [x] Rustdoc, README, architecture, support matrix, fixture inventory, and Phase 1 status reflect the evidence. The P1-M8 handoff lists the qualified combinations and the conditions that require a rerun.
+- [x] `cargo fmt --all -- --check` passes.
+- [x] `cargo clippy --all-targets -- -D warnings` passes.
+- [x] `cargo test` passes without provider access.
+
+## Review checklist
+
+- [x] Bound optional admission checks and eliminate redundant checks for work that already holds active capacity. Verify that queued work still rechecks evidence before dispatch.
+- [x] Exercise retained first-send rejection, compaction correlation, and model reroutes with scripted peers.
+- [x] Verify that Codex schema output uses the completed item when its provisional text differs.
+- [x] Verify provider wire bounds and media checks before sending optional input.
+- [x] Update the [offline fixture inventory](evidence/offline-fixtures.md#p1-m7-cases) and pass the standard Cargo gate with 163 offline tests. Live results remain recorded in the [qualification matrix](evidence/optional-capabilities.md).

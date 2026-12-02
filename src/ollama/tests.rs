@@ -1003,7 +1003,7 @@ async fn resolves_a_fresh_sensitive_credential_per_operation_or_check() {
     let adapter = Ollama::new(Some(secrets));
     let profile = ResolvedProfile::resolve(&profile).unwrap();
     let endpoint = adapter.endpoint(&profile).await.unwrap();
-    let request = endpoint.post("chat", json!({})).build().unwrap();
+    let request = endpoint.post("chat", "{}".into()).build().unwrap();
     assert!(request.headers()[AUTHORIZATION].is_sensitive());
 }
 
@@ -1577,9 +1577,10 @@ async fn rejects_optional_capabilities_and_native_sessions_without_chat() {
             Err(Error::SessionUnavailable)
         ));
         let handle = crate::SessionHandle {
+            owner: connector.test_handle_owner(),
             scope: ResolvedProfile::resolve(&profile).unwrap().scope,
             model: profile.model.clone(),
-            native_id: "fixture".into(),
+            identity: crate::profile::SessionIdentity::Loaded("fixture".into()),
         };
         let mut changed = profile.clone();
         changed.revision += 1;
@@ -1622,4 +1623,83 @@ async fn handles_client_construction_failure_without_dispatch() {
         Err(Diagnostic::TransportFailed)
     ));
     assert!(pending(listener.accept()).await);
+}
+
+#[test]
+fn validates_ollama_image_layout_and_encoded_body() {
+    let profile = Profile {
+        id: "image-fixture".into(),
+        revision: 1,
+        model: "qwen3.6:35b-a3b".into(),
+        config: ProfileConfig::Ollama(OllamaProfileConfig {
+            endpoint: "http://127.0.0.1:8186".into(),
+            credential: None,
+        }),
+        limits: Limits::default(),
+    };
+    let mut request = Request::text("fixture");
+    request.messages[0].parts.push(Part::Image {
+        media_type: "image/png".into(),
+        bytes: crate::media::RED_PNG.to_vec(),
+    });
+    let mut work = Work {
+        profile: ResolvedProfile::resolve(&profile).unwrap(),
+        request,
+        model: profile.model,
+        operation_id: 1,
+        native_session: None,
+        compact: false,
+    };
+    let image = image_input(&work).unwrap().unwrap();
+    let body = chat_body(&work, Some(image)).unwrap();
+    let json: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(
+        json["messages"][0]["images"],
+        json!([crate::media::base64(image)])
+    );
+    work.profile.profile.limits.request_bytes = body.len() - 1;
+    assert_eq!(
+        chat_body(&work, image_input(&work).unwrap()),
+        Err(Diagnostic::TransportFailed)
+    );
+    let parts = &mut work.request.messages[0].parts;
+    parts.swap(0, 1);
+    assert_eq!(image_input(&work), Err(Diagnostic::CapabilityUnverified));
+    let parts = &mut work.request.messages[0].parts;
+    parts.swap(0, 1);
+    let Part::Image { bytes, .. } = &mut parts[1] else {
+        unreachable!()
+    };
+    bytes.truncate(8);
+    assert_eq!(image_input(&work), Err(Diagnostic::CapabilityUnverified));
+}
+
+#[test]
+fn ollama_image_output_requires_a_consistent_reported_model() {
+    let mut chat = Chat {
+        state: ChatState::Closed,
+        required_model: Some("qualified".into()),
+        model_unverified: false,
+        operation_id: 1,
+        error_body_limit: 1024,
+        decoder: RecordDecoder::new(1024, 1024),
+        pending_bytes: Vec::new(),
+        offset: 0,
+        records: VecDeque::new(),
+        terminal: false,
+        stopping: false,
+    };
+    chat.decode(br#"{"model":"unqualified","message":{"content":"text"}}"#)
+        .unwrap();
+    chat.decode(br#"{"model":"qualified","done":true,"done_reason":"stop"}"#)
+        .unwrap();
+    let terminal = chat.records.pop_back().unwrap().unwrap();
+    assert!(matches!(
+        terminal.kind,
+        RecordKind::Terminal {
+            status: FinalStatus::Completed,
+            diagnostic: Some(Diagnostic::ModelUnavailable),
+            ..
+        }
+    ));
 }

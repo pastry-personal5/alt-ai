@@ -2,8 +2,9 @@ use crate::{
     api::*,
     cli::joined_prompt,
     operation::{Delivery, Operation},
-    profile::{Profile, ResolvedProfile, Scope, SessionHandle},
+    profile::{Profile, ResolvedProfile, Scope, SessionHandle, SessionIdentity},
 };
+use serde_json::Value;
 use std::{
     collections::HashMap,
     future::Future,
@@ -28,6 +29,9 @@ pub(crate) trait Adapter: Send + Sync {
     // Cancellation-safe startup. No work may be sent before the first poll
     // of the returned exchange's next() future.
     fn open(&self, work: Work) -> Task<'_, Result<Box<dyn Exchange>, Diagnostic>>;
+    fn binds_session_on_first_send(&self) -> bool {
+        false
+    }
     fn session(&self, work: SessionWork) -> Task<'_, Result<String, Error>>;
 }
 
@@ -48,13 +52,42 @@ pub(crate) struct AdapterCheck {
     pub(crate) evidence: Vec<Evidence>,
 }
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(crate) enum Mode {
+    OneShot,
+    Retained,
+    Nonpersistent,
+}
+
 pub(crate) struct Evidence {
-    pub(crate) capability: Capability,
+    pub(crate) capabilities: Vec<Capability>,
+    pub(crate) mode: Mode,
     pub(crate) status: CapabilityStatus,
     pub(crate) model: String,
     pub(crate) provider_version: String,
     pub(crate) scope: Scope,
     pub(crate) expires: Instant,
+}
+
+impl Evidence {
+    pub(crate) fn verified(
+        profile: &ResolvedProfile,
+        version: &str,
+        mode: Mode,
+        capabilities: &[Capability],
+    ) -> Self {
+        Self {
+            capabilities: capabilities.to_vec(),
+            mode,
+            status: CapabilityStatus::Verified,
+            model: profile.profile.model.clone(),
+            provider_version: version.to_owned(),
+            scope: profile.scope.clone(),
+            // The row qualifies the exact observed release and profile policy.
+            // This deadline bounds only the lifetime of this observation.
+            expires: Instant::now() + Duration::from_secs(60),
+        }
+    }
 }
 
 pub(crate) struct Work {
@@ -63,7 +96,7 @@ pub(crate) struct Work {
     pub(crate) model: String,
     pub(crate) operation_id: u64,
     #[cfg_attr(not(test), allow(dead_code))]
-    pub(crate) native_session: Option<String>,
+    pub(crate) native_session: Option<SessionIdentity>,
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) compact: bool,
 }
@@ -104,6 +137,7 @@ pub(crate) enum RecordKind {
     Accepted,
     Progress,
     Text(String),
+    Structured(Value),
     Usage(Usage),
     /// Replaces the cumulative snapshot from a single provider turn.
     UsageSnapshot(Usage),
@@ -143,6 +177,7 @@ pub struct Connector {
 }
 
 struct Runtime {
+    handle_owner: u64,
     adapters: Vec<Arc<dyn Adapter>>,
     next_id: AtomicU64,
     profiles: Mutex<HashMap<Scope, Weak<Admission>>>,
@@ -158,7 +193,9 @@ const MAX_ACTIVE_PER_ENDPOINT: usize = 8;
 
 impl Runtime {
     fn new(adapters: Vec<Arc<dyn Adapter>>) -> Self {
+        static NEXT_OWNER: AtomicU64 = AtomicU64::new(0);
         Self {
+            handle_owner: NEXT_OWNER.fetch_add(1, Ordering::Relaxed),
             adapters,
             next_id: AtomicU64::new(0),
             profiles: Mutex::default(),
@@ -206,6 +243,16 @@ impl Drop for WakeAdmission {
 }
 
 impl AdmissionGates {
+    fn reserve(&self) -> Result<Reservation, Error> {
+        match self.try_enter() {
+            Some(active) => Ok(Reservation::Active(active)),
+            None => Arc::clone(&self.profile.queued)
+                .try_acquire_owned()
+                .map(Reservation::Queued)
+                .map_err(|_| Error::QueueFull),
+        }
+    }
+
     fn try_enter(&self) -> Option<ActiveAdmission> {
         // Reserve all active capacity in one attempt. Failed attempts release
         // their temporary permits before another admission can check them.
@@ -278,6 +325,11 @@ impl Connector {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn test_handle_owner(&self) -> u64 {
+        self.inner.handle_owner
+    }
+
     fn adapter(&self, profile: &ResolvedProfile) -> Result<Arc<dyn Adapter>, Error> {
         self.inner
             .adapters
@@ -330,19 +382,22 @@ impl Connector {
             .await
     }
 
-    /// Reopens an opaque handle within its original resolved profile scope.
+    /// Reopens an opaque handle on the originating connector or one of its clones.
     pub async fn resume_session(
         &self,
         profile: Profile,
         handle: SessionHandle,
     ) -> Result<Session, Error> {
         let profile = ResolvedProfile::resolve(&profile)?;
-        if profile.scope != handle.scope || profile.profile.model != handle.model {
+        if self.inner.handle_owner != handle.owner
+            || profile.scope != handle.scope
+            || profile.profile.model != handle.model
+        {
             return Err(Error::SessionScopeMismatch);
         }
         self.open_session(
             profile,
-            Some(handle.native_id),
+            Some(handle.identity),
             SessionOptions { persistent: true },
         )
         .await
@@ -351,7 +406,7 @@ impl Connector {
     async fn open_session(
         &self,
         profile: ResolvedProfile,
-        reference: Option<String>,
+        reference: Option<SessionIdentity>,
         options: SessionOptions,
     ) -> Result<Session, Error> {
         if options.persistent
@@ -362,59 +417,95 @@ impl Connector {
             return Err(Error::SessionUnavailable);
         }
         let adapter = self.adapter(&profile)?;
-        let checked = check_adapter(Some(Arc::clone(&adapter)), &profile).await;
-        require(
-            &checked,
+        let gates = self.admission_gates(
             &profile,
-            &profile.profile.model,
-            Capability::NativeSession,
-        )?;
-        let existing_gate = reference
-            .as_ref()
-            .map(|id| self.session_gate(&profile.scope, id));
-        let _wake = existing_gate
-            .as_ref()
-            .map(|_| WakeAdmission(Arc::clone(&self.inner)));
-        let _permit = match &existing_gate {
-            Some(gate) => Some(
-                timeout(profile.profile.limits.queue_wait, gate.acquire())
+            reference
+                .as_ref()
+                .map(|identity| self.session_gate(&profile.scope, identity)),
+        );
+        let _active = match gates.reserve()? {
+            Reservation::Active(active) => active,
+            Reservation::Queued(queued) => {
+                let active = timeout(profile.profile.limits.queue_wait, gates.enter())
                     .await
-                    .map_err(|_| Error::SessionUnavailable)?
-                    .expect("session semaphore is never closed"),
-            ),
-            None => None,
+                    .map_err(|_| Error::SessionUnavailable)?;
+                drop(queued);
+                active
+            }
         };
-        let native_id = timeout(
-            profile.profile.limits.startup,
-            adapter.session(SessionWork {
-                profile: profile.clone(),
-                reference: reference.clone(),
-                persistent: options.persistent,
-            }),
-        )
+        let identity = timeout(profile.profile.limits.startup, async {
+            let checked = adapter.check(&profile).await;
+            require(
+                &checked,
+                &profile,
+                &profile.profile.model,
+                Mode::session(options),
+                &[Capability::NativeSession],
+            )?;
+            if let Some(identity) = &reference
+                && identity.provider_id().is_none()
+            {
+                return Ok(identity.clone());
+            }
+            if options.persistent && reference.is_none() && adapter.binds_session_on_first_send() {
+                return Ok(SessionIdentity::Deferred {
+                    key: self.inner.next_id.fetch_add(1, Ordering::Relaxed),
+                    provider_id: Arc::default(),
+                });
+            }
+            let provider_id = reference.as_ref().and_then(SessionIdentity::provider_id);
+            let native_id = adapter
+                .session(SessionWork {
+                    profile: profile.clone(),
+                    reference: provider_id.map(str::to_owned),
+                    persistent: options.persistent,
+                })
+                .await?;
+            if native_id.is_empty() || provider_id.is_some_and(|expected| expected != native_id) {
+                return Err(Error::SessionUnavailable);
+            }
+            Ok(reference.unwrap_or(SessionIdentity::Loaded(native_id)))
+        })
         .await
         .map_err(|_| Error::SessionUnavailable)??;
-        if native_id.is_empty()
-            || reference
-                .as_ref()
-                .is_some_and(|expected| *expected != native_id)
-        {
-            return Err(Error::SessionUnavailable);
-        }
-        let gate = self.session_gate(&profile.scope, &native_id);
+        let gate = self.session_gate(&profile.scope, &identity);
         Ok(Session {
             connector: self.clone(),
             profile,
-            native_id,
+            identity,
             options,
             gate,
         })
     }
 
-    fn session_gate(&self, scope: &Scope, id: &str) -> Arc<Semaphore> {
-        shared(&self.inner.sessions, (scope.clone(), id.to_owned()), || {
-            Semaphore::new(1)
-        })
+    fn session_gate(&self, scope: &Scope, identity: &SessionIdentity) -> Arc<Semaphore> {
+        shared(
+            &self.inner.sessions,
+            (scope.clone(), identity.gate_key()),
+            || Semaphore::new(1),
+        )
+    }
+
+    fn admission_gates(
+        &self,
+        profile: &ResolvedProfile,
+        session: Option<Arc<Semaphore>>,
+    ) -> AdmissionGates {
+        let limits = &profile.profile.limits;
+        let admission = shared(&self.inner.profiles, profile.scope.clone(), || Admission {
+            active: Arc::new(Semaphore::new(limits.active)),
+            queued: Arc::new(Semaphore::new(limits.queued)),
+        });
+        AdmissionGates {
+            runtime: Arc::clone(&self.inner),
+            profile: admission,
+            endpoint: profile.endpoint_scope().map(|endpoint| {
+                shared(&self.inner.endpoints, endpoint, || {
+                    Semaphore::new(MAX_ACTIVE_PER_ENDPOINT)
+                })
+            }),
+            session,
+        }
     }
 
     async fn submit(
@@ -435,41 +526,31 @@ impl Connector {
         {
             return Err(Error::InvalidRequest);
         }
-        if session.is_some() {
+        if let Some(session) = session {
+            prepared.mode = Mode::session(session.options);
             prepared.required.push(Capability::NativeSession);
         }
         let adapter = self.adapter(&profile)?;
+        let gates =
+            self.admission_gates(&profile, session.map(|session| Arc::clone(&session.gate)));
+        let reservation = gates.reserve()?;
+        let mut admitted_evidence = None;
         if !prepared.required.is_empty() {
             let checked = check_adapter(Some(Arc::clone(&adapter)), &profile).await;
-            for capability in &prepared.required {
-                require(&checked, &profile, &prepared.model, *capability)?;
+            require(
+                &checked,
+                &profile,
+                &prepared.model,
+                prepared.mode,
+                &prepared.required,
+            )?;
+            if matches!(reservation, Reservation::Active(_)) {
+                admitted_evidence = Some(checked);
             }
         }
         let limits = &profile.profile.limits;
-        let admission = shared(&self.inner.profiles, profile.scope.clone(), || Admission {
-            active: Arc::new(Semaphore::new(limits.active)),
-            queued: Arc::new(Semaphore::new(limits.queued)),
-        });
         let delivery = Arc::new(Delivery::new(limits.event_count, limits.event_bytes));
-        let gates = AdmissionGates {
-            runtime: Arc::clone(&self.inner),
-            profile: admission,
-            endpoint: profile.endpoint_scope().map(|endpoint| {
-                shared(&self.inner.endpoints, endpoint, || {
-                    Semaphore::new(MAX_ACTIVE_PER_ENDPOINT)
-                })
-            }),
-            session: session.map(|session| Arc::clone(&session.gate)),
-        };
         let submitted = Instant::now();
-        let reservation = match gates.try_enter() {
-            Some(active) => Reservation::Active(active),
-            None => Reservation::Queued(
-                Arc::clone(&gates.profile.queued)
-                    .try_acquire_owned()
-                    .map_err(|_| Error::QueueFull)?,
-            ),
-        };
         let (result_send, result) = watch::channel(None);
         let (stop, stop_receive) = watch::channel(false);
         let operation_id = self.inner.next_id.fetch_add(1, Ordering::Relaxed);
@@ -478,7 +559,7 @@ impl Connector {
             request,
             model: prepared.model.clone(),
             operation_id,
-            native_session: session.map(|session| session.native_id.clone()),
+            native_session: session.map(|session| session.identity.clone()),
             compact,
         };
         let mut supervisor =
@@ -495,7 +576,14 @@ impl Connector {
         tokio::spawn(
             async move {
                 supervisor
-                    .run(adapter, work, &gates, reservation, stop_receive)
+                    .run(
+                        adapter,
+                        work,
+                        &gates,
+                        reservation,
+                        admitted_evidence,
+                        stop_receive,
+                    )
                     .await;
                 let outcome = supervisor.finish();
                 publication.finish(outcome);
@@ -551,6 +639,8 @@ struct Supervisor {
     terminal_seen: bool,
     invalid_terminal: bool,
     exchange_ended: bool,
+    structured: Option<Value>,
+    invalid_structured: bool,
 }
 
 impl Supervisor {
@@ -592,6 +682,8 @@ impl Supervisor {
             terminal_seen: false,
             invalid_terminal: false,
             exchange_ended: false,
+            structured: None,
+            invalid_structured: false,
         }
     }
 
@@ -601,6 +693,7 @@ impl Supervisor {
         work: Work,
         gates: &AdmissionGates,
         reservation: Reservation,
+        admitted_evidence: Option<AdapterCheck>,
         mut stop: watch::Receiver<bool>,
     ) {
         let limits = self.profile.profile.limits.clone();
@@ -643,7 +736,19 @@ impl Supervisor {
                 self.outcome.status = FinalStatus::Cancelled;
                 return;
             }
-            opened = timeout_at(wall.min(startup), adapter.open(work)) => match opened {
+            opened = timeout_at(wall.min(startup), async {
+                if !self.prepared.required.is_empty() {
+                    let checked = match admitted_evidence {
+                        Some(checked) => checked,
+                        None => adapter.check(&work.profile).await,
+                    };
+                    require(
+                        &checked, &work.profile, &work.model,
+                        self.prepared.mode, &self.prepared.required,
+                    ).map_err(|_| Diagnostic::CapabilityUnverified)?;
+                }
+                adapter.open(work).await
+            }) => match opened {
                 Ok(Ok(exchange)) => exchange,
                 Ok(Err(error)) => {
                     self.outcome.timings.startup = Some(startup_started.elapsed());
@@ -808,6 +913,14 @@ impl Supervisor {
                 }
                 Flow::Continue
             }
+            RecordKind::Structured(value) if !self.terminal_seen => {
+                if self.structured.is_some() || value.to_string().len() > limits.result_bytes {
+                    self.invalid_structured = true;
+                } else {
+                    self.structured = Some(value);
+                }
+                Flow::Continue
+            }
             // Tool records after a terminal are invalid, but reconciliation still denies approvals.
             RecordKind::Approval { eligible, tool } if stopping || !self.terminal_seen => {
                 let allowed = self.tool_allowed(&tool);
@@ -899,6 +1012,7 @@ impl Supervisor {
                     Diagnostic::RecordLimit
                         | Diagnostic::WireLimit
                         | Diagnostic::ResultLimit
+                        | Diagnostic::ModelUnavailable
                         | Diagnostic::TransportFailed
                 )
             });
@@ -918,9 +1032,10 @@ impl Supervisor {
         if self.outcome.status == FinalStatus::Completed
             && let Some(validator) = &self.prepared.validator
         {
-            self.outcome.structured = serde_json::from_str(&self.outcome.text)
-                .ok()
-                .filter(|value| validator.is_valid(value));
+            self.outcome.structured = self
+                .structured
+                .take()
+                .filter(|value| !self.invalid_structured && validator.is_valid(value));
             if self.outcome.structured.is_none() {
                 self.diagnostic(Diagnostic::SchemaInvalid);
                 self.outcome.status = FinalStatus::Failed;
@@ -993,7 +1108,7 @@ fn shared<K: Eq + std::hash::Hash, V>(
 pub struct Session {
     connector: Connector,
     profile: ResolvedProfile,
-    native_id: String,
+    identity: SessionIdentity,
     options: SessionOptions,
     gate: Arc<Semaphore>,
 }
@@ -1002,13 +1117,16 @@ impl Session {
     /// Returns its opaque continuation handle when persistence was authorized.
     pub fn handle(&self) -> Option<SessionHandle> {
         self.options.persistent.then(|| SessionHandle {
+            owner: self.connector.inner.handle_owner,
             scope: self.profile.scope.clone(),
             model: self.profile.profile.model.clone(),
-            native_id: self.native_id.clone(),
+            identity: self.identity.clone(),
         })
     }
 
     /// Submits new input to this conversation.
+    ///
+    /// Some routes create the provider conversation on the first send.
     pub async fn send(&self, request: Request) -> Result<Operation, Error> {
         self.connector
             .submit(self.profile.clone(), request, Some(self), false)
@@ -1034,7 +1152,7 @@ impl Session {
             .connector
             .open_session(self.profile.clone(), None, self.options)
             .await?;
-        if replacement.native_id == self.native_id {
+        if replacement.identity == self.identity {
             return Err(Error::SessionUnavailable);
         }
         Ok(replacement)
@@ -1055,40 +1173,97 @@ async fn check_adapter(
     checked
 }
 
+impl Mode {
+    fn session(options: SessionOptions) -> Self {
+        if options.persistent {
+            Self::Retained
+        } else {
+            Self::Nonpersistent
+        }
+    }
+}
+
+fn matching<'a>(
+    check: &'a AdapterCheck,
+    scope: &'a Scope,
+    model: &'a str,
+) -> impl Iterator<Item = &'a Evidence> + Clone {
+    let now = Instant::now();
+    check.evidence.iter().filter(move |evidence| {
+        &evidence.scope == scope
+            && evidence.model == model
+            && check.report.provider_version.as_ref() == Some(&evidence.provider_version)
+            && evidence.expires > now
+    })
+}
+
 fn status(
     check: &AdapterCheck,
     scope: &Scope,
     model: &str,
     capability: Capability,
 ) -> CapabilityStatus {
-    check
-        .evidence
-        .iter()
-        .find(|evidence| {
-            evidence.capability == capability
-                && &evidence.scope == scope
-                && evidence.model == model
-                && check.report.provider_version.as_ref() == Some(&evidence.provider_version)
-                && evidence.expires > Instant::now()
-        })
-        .map_or(CapabilityStatus::Unknown, |evidence| evidence.status)
+    let evidence = matching(check, scope, model);
+    let mut rows = evidence
+        .clone()
+        .filter(|evidence| evidence.capabilities.contains(&capability));
+    let Some(first) = rows.next() else {
+        return CapabilityStatus::Unknown;
+    };
+    for row in std::iter::once(first).chain(rows) {
+        if row.status != first.status
+            || evidence
+                .clone()
+                .filter(|candidate| candidate.matches(row.mode, &row.capabilities))
+                .nth(1)
+                .is_some()
+        {
+            return CapabilityStatus::Unknown;
+        }
+    }
+    first.status
+}
+
+impl Evidence {
+    fn matches(&self, mode: Mode, capabilities: &[Capability]) -> bool {
+        self.mode == mode
+            && self.capabilities.len() == capabilities.len()
+            && capabilities
+                .iter()
+                .all(|capability| self.capabilities.contains(capability))
+    }
 }
 
 fn require(
     checked: &AdapterCheck,
     profile: &ResolvedProfile,
     model: &str,
-    capability: Capability,
+    mode: Mode,
+    capabilities: &[Capability],
 ) -> Result<(), Error> {
-    if status(checked, &profile.scope, model, capability) == CapabilityStatus::Verified {
+    let mut rows =
+        matching(checked, &profile.scope, model).filter(|row| row.matches(mode, capabilities));
+    if rows
+        .next()
+        .is_some_and(|row| row.status == CapabilityStatus::Verified)
+        && rows.next().is_none()
+    {
         Ok(())
     } else {
+        let capability = capabilities
+            .iter()
+            .copied()
+            .find(|capability| {
+                status(checked, &profile.scope, model, *capability) != CapabilityStatus::Verified
+            })
+            .unwrap_or(capabilities[0]);
         Err(Error::CapabilityUnavailable(capability))
     }
 }
 
 struct Prepared {
     model: String,
+    mode: Mode,
     required: Vec<Capability>,
     validator: Option<jsonschema::Validator>,
     wall: Duration,
@@ -1151,7 +1326,12 @@ impl Prepared {
                     return Err(Error::InvalidRequest);
                 }
                 required.push(Capability::StructuredOutput);
-                Some(jsonschema::validator_for(schema).map_err(|_| Error::InvalidRequest)?)
+                Some(
+                    jsonschema::options()
+                        .with_retriever(InlineSchemas)
+                        .build(schema)
+                        .map_err(|_| Error::InvalidRequest)?,
+                )
             }
         };
         if compact {
@@ -1159,11 +1339,23 @@ impl Prepared {
         }
         Ok(Self {
             model: model.to_owned(),
+            mode: Mode::OneShot,
             required,
             validator,
             wall: limits.wall_time.choose(request.limits.wall_time)?,
             stop: limits.stop_wait.choose(request.limits.stop_wait)?,
             cleanup: limits.cleanup.choose(request.limits.cleanup)?,
         })
+    }
+}
+
+struct InlineSchemas;
+
+impl jsonschema::Retrieve for InlineSchemas {
+    fn retrieve(
+        &self,
+        _: &jsonschema::Uri<String>,
+    ) -> Result<Value, Box<dyn std::error::Error + Send + Sync>> {
+        Err("external schema retrieval is disabled".into())
     }
 }

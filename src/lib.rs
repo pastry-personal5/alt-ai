@@ -4,6 +4,7 @@ mod api;
 mod claude;
 mod cli;
 mod codex;
+mod media;
 mod ollama;
 mod operation;
 mod profile;

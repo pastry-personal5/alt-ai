@@ -17,13 +17,13 @@ A valid one-shot Qwen Code submission returns `Error::AdapterUnavailable`. `Conn
 
 ## Optional capability evidence
 
-No built-in route enables structured output, image input, native resume, or compaction. [P1-M7](../milestone-07-native-sessions-overview.md) tracks public connector qualification. The observations below come from direct provider probes.
+These capabilities are gated by the exact model, version, policy, and feature combination. See the [P1-M7 live scope and dispositions](optional-capabilities.md).
 
 | Connector | Structured output | Image input | Native resume | Compaction |
 |---|---|---|---|---|
-| [Ollama](ollama.md) | Rejected in tested profile | Rejected in tested profile | Unsupported on native chat | Unsupported on native chat |
-| [Codex](codex.md) | Observed | Observed | Observed | Observed |
-| [Claude Code](claude-code.md) | Observed | No qualifying probe | Observed | No qualifying probe |
-| [Qwen Code](qwen-code.md) | No qualifying ACP probe | No qualifying ACP probe | Observed | Observed |
+| [Ollama](ollama.md) | Unsupported on the reference endpoint | One trailing PNG on the reference endpoint with `qwen3.6:35b-a3b` | Unsupported on native chat | Unsupported on native chat |
+| [Codex](codex.md) | One-shot on `0.172.0` with `gpt-5.6-luna` and tools off | One-shot inline PNG under the same scope | Retained with explicit persistence opt-in | Confirmed in retained sessions |
+| [Claude Code](claude-code.md) | Disabled under the qualified tool policy | Deferred | Disabled pending pre-dispatch policy proof | Deferred |
+| [Qwen Code](qwen-code.md) | Blocked by P1-M11 | Blocked by P1-M11 | Blocked by P1-M11 | Blocked by P1-M11 |
 
 The [offline fixture inventory](offline-fixtures.md) links deterministic tests and sanitized fixtures.

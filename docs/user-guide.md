@@ -140,10 +140,17 @@ For a stop button, keep the operation handle and call `operation.cancel().await`
 
 Claude Code requires a matching result, a complete stream, and a zero exit code to report `Completed`. An unexpected tool result triggers `ToolViolation` unless the CLI confirms that the tool was unavailable. A reported denial adds `ToolDenied`.
 
+## Optional capabilities
+
+Use `Connector::check` and the [support matrix](phase-1/evidence/README.md#optional-capability-evidence) to select a qualified profile. Submission checks the specific combination of model, optional features, and session mode.
+
+- **Schema output.** Set `Request::output` to `OutputMode::JsonSchema`. Read `Outcome::structured` after completion. A missing or invalid final value fails the output contract, even when the provider reports completion.
+- **PNG input.** Add caller-owned bytes in `Part::Image` with `media_type` set to `image/png`. On the reference Ollama endpoint, supply one user message with text followed by one image. Codex carries an inline image part in message order. The connector checks the PNG container and encoded request size before dispatch.
+- **Retained Codex sessions.** Enable `CliPolicy::allow_persistence` and call `start_session` with `SessionOptions { persistent: true }`. The first send creates the provider thread. Later sends reload it in a new process. Use `resume_session` with the same connector or one of its clones. Handles are in memory and scoped to the original profile and model. Call `compact` on a session that has received a turn. `clear` returns a fresh conversation and the provider retains the previous conversation under its policy.
+
 ## Caveats
 
 - The application owns message history. Include prior messages in each Ollama request when needed. For Codex and Claude, provide any context the turn needs as user-role text.
-- Structured output, image input, native session continuation, and compaction are unavailable through the current built-in routes. The public types exist for routes with qualifying evidence. Check the [support matrix](phase-1/evidence/README.md#optional-capability-evidence) before requiring one.
 - Set model or generation overrides through the matching `ProviderOptions` variant. Profile `Limits` bound admission, time, and data sizes. Per-turn wall, stop, and cleanup budgets must fit within the profile ceilings.
 - The caller handles rate-limit retry scheduling. Check for provider work or side effects before retrying an `Uncertain` outcome. Inspect diagnostics even on `Completed`, since a denied tool can leave the answer missing information.
 

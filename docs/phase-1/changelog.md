@@ -6,6 +6,10 @@ Records owner decisions and changes to the Phase 1 plan.
 
 ## Entries
 
+- 2026-12-02 — Completed P1-M7 after qualifying Codex schema output, PNG input, retained sessions, and compaction, and reference Ollama PNG input. The standard Cargo gate passed. [Qualification and disabled candidates](evidence/optional-capabilities.md).
+
+- 2026-12-02 — Project owner — Bound native session handles to their originating connector and its clones. Approved retained sessions with one CLI process per operation where reload is proven. [P1-M7 session contract](milestone-07-native-sessions-architecture.md#decisions-before-session-implementation).
+
 - 2026-12-02 — Registered Claude Code `2.1.333` for tools-off text after live readiness, streaming, one-shot, cancellation, and tools-off checks passed. The standard Cargo gate passed and P1-M5 is done. [Qualification record](evidence/claude-code.md#p1-m5-public-connector-qualification).
 
 - 2026-12-02 — Project owner — Approved independent text-only qualification for Claude Code and Qwen Code. P1-M5 covers shared CLI supervision and Claude text, P1-M11 covers the blocked Qwen ACP text route, and P1-M12 covers Claude and Qwen tools. Each route needs its own live evidence before registration. [Phase 1 milestone order](phase-1.md#milestones).

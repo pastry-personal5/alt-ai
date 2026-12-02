@@ -2,7 +2,7 @@
 
 Status: Active
 
-Initial direct print-mode stream JSON probes used Claude Code `2.1.332` and the reported model `claude-opus-5-5`. [P1-M5 candidate checks](#p1-m5-launch-and-readiness) used a different launch on `2.1.333`.
+Initial direct print-mode stream JSON probes used Claude Code `2.1.332` and the reported model `claude-opus-5-5`. [P1-M5 candidate checks](#p1-m5-launch-and-readiness) used a different launch on `2.1.333`. The [P1-M7 matrix](optional-capabilities.md) records the Sonnet 4.6 optional-capability probes.
 
 - Profile `claude-print-r1`: authenticated Claude.ai CLI configuration, normal print mode. An earlier `--bare` invocation bypassed the authentication route and returned `authentication_failed`.
 - Command shape: `claude --print --verbose --output-format stream-json --tools ''`. The stream probe added `--include-partial-messages`, and the schema and resume probes added `--json-schema` and `--resume`, respectively. One-shot, streaming, and schema used `--no-session-persistence`. Session persistence was enabled for the explicit resume exercise.

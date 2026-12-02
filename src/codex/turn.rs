@@ -68,6 +68,7 @@ impl Items {
         &mut self,
         params: &Value,
         completed: bool,
+        structured: bool,
         ready: &mut VecDeque<RecordKind>,
     ) -> Result<(), Diagnostic> {
         let id = identifier(&params["id"])?;
@@ -78,11 +79,15 @@ impl Items {
         item.phase(&params["phase"])?;
         if completed {
             let text = params["text"].as_str().ok_or(Diagnostic::InvalidTerminal)?;
-            if !item.text.is_empty() && item.text != text {
+            if !structured && !item.text.is_empty() && item.text != text {
                 return Err(Diagnostic::InvalidTerminal);
             }
             if item.text.is_empty() && !text.is_empty() {
                 self.pending.push_back((id.to_owned(), text.to_owned()));
+            }
+            if structured {
+                item.text.clear();
+                item.text.push_str(text);
             }
             item.completed = true;
             item.phase.get_or_insert(Phase::Answer);
@@ -102,6 +107,24 @@ impl Items {
                 Phase::Commentary => RecordKind::Progress,
             });
         }
+    }
+
+    pub(super) fn structured(&self) -> Option<Value> {
+        let choice = |phase| {
+            let mut items = self.items.values().filter(|item| {
+                item.completed && item.phase == Some(Phase::Answer) && item.explicit == phase
+            });
+            (items.next(), items.next().is_some())
+        };
+        let item = match choice(Some("final_answer")) {
+            (Some(item), false) => item,
+            (None, false) => match choice(None) {
+                (Some(item), false) => item,
+                _ => return None,
+            },
+            _ => return None,
+        };
+        serde_json::from_str(&item.text).ok()
     }
 
     pub(super) fn finished(&self) -> bool {

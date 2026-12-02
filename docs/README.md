@@ -32,6 +32,7 @@ Find current support, architecture, and implementation plans here. See [AGENTS.m
 | [Qwen Code evidence](phase-1/evidence/qwen-code.md) | Qwen Code transport probes and capability scope. |
 | [Claude Code evidence](phase-1/evidence/claude-code.md) | Claude print-mode probes and capability scope. |
 | [Codex evidence](phase-1/evidence/codex.md) | Codex App Server probes and capability scope. |
+| [P1-M7 optional capability evidence](phase-1/evidence/optional-capabilities.md) | Qualified schema, PNG, and retained-session scopes and disabled candidates. |
 | [Offline fixture inventory](phase-1/evidence/offline-fixtures.md) | Deterministic tests and sanitized fixtures for the runtime and adapters. |
 
 ## Phase 1 milestone plans

@@ -15,6 +15,8 @@ Start with `connector.check(&profile).await`. Read the stages separately. `Unkno
 | `authentication: Failed`, `AuthenticationFailed`, or `CredentialUnavailable` | For Claude or Codex, verify the CLI's login with the same configuration home. On macOS, confirm the Claude profile passes the short login name as `USER` and the process can access that account's Keychain. For credentialed Ollama, confirm the reference resolves through the connector's resolver and the loopback endpoint accepts the bearer credential. |
 | `model: Failed` or `ModelUnavailable` | Confirm the exact model name is available at the configured Ollama endpoint or to the selected CLI login. If the request overrides the model, check that model separately. |
 | `tools: Failed` or `Unknown` | Compare the exact tool names and CLI version with the [support matrix](phase-1/evidence/README.md#built-in-connector-support). The adapter also checks the effective policy when opening work. |
+| `Error::CapabilityUnavailable` or `CapabilityUnverified` | Check the exact model, CLI or server version, tools, image layout, and session mode against the [optional capability matrix](phase-1/evidence/README.md#optional-capability-evidence). |
+| `Error::SessionScopeMismatch` | Resume with the original connector or one of its clones and the same resolved profile and model. |
 | `Error::AdapterUnavailable` | Use an available route. In this checkout, valid Qwen Code text submissions return this error even if local configuration passes. |
 
 ## Submission fails

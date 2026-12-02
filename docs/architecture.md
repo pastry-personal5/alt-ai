@@ -94,7 +94,7 @@ After taking the event stream, call `EventStream::recv().await` until it returns
 
 `CheckReport` records readiness by stage and capability evidence by scope. Readiness stages are local configuration, transport compatibility, authentication, model, inference, and tools. Each stage can pass, fail, be unknown, or be inapplicable. A handshake can establish compatibility while inference remains unknown. Live inference checks use explicit probes. See the [readiness research](research/connector-operational-research.md#readiness-checks).
 
-Capability evidence carries the tested provider version, transport, resolved profile scope, workspace class, applicable model, and freshness. `verified` means a qualifying live probe passed in that scope. `unsupported` means the route lacks the operation or the tested combination rejected its support. `unknown` covers absent, stale, or out-of-scope evidence. Reject requests that require optional capabilities before dispatch unless the evidence verifies them in the applicable scope. Apply the capability gate to model overrides as well as to profile defaults.
+Capability evidence binds the observed provider version, resolved profile scope, model, operation mode, and exact feature combination. The runtime rechecks it after admission and adapters verify the effective policy before dispatch. `verified` means a qualifying live probe passed in that scope. `unsupported` means the route lacks the operation or the tested combination rejected its support. `unknown` covers absent, stale, or out-of-scope evidence. Reject requests that require optional capabilities before dispatch unless the evidence verifies them in the applicable scope. Apply the capability gate to model overrides as well as to profile defaults.
 
 ### Outcomes and provenance
 
@@ -141,9 +141,9 @@ The runtime resolves each profile into a scope for worker reuse and session or c
 
 ### Session identity and history
 
-- **Start and send.** A one-shot call uses a fresh provider conversation when the route uses native sessions. A session turn sends new input to the bound conversation. Within one connector, serialize mutations by native session identity and resolved scope, including calls through multiple local handles. Cross-connector serialization and handle lifetime are open [P1-M7 design questions](phase-1/milestone-07-native-sessions-architecture.md#decisions-before-session-implementation).
-- **Resume.** A session exposes an opaque handle for continuation. Before issuing a resume request, match the provider, transport, and resolved profile scope. During resume, validate the returned native reference and effective policy before permitting a turn.
-- **Persistence and clear.** Persisting a handle requires profile opt-in and permission under the provider and workspace policy. Report provider retention separately. `clear` returns a replacement session only after creating a fresh conversation successfully. The previous conversation remains subject to its provider retention policy.
+- **Start and send.** A one-shot call uses a fresh provider conversation when the route uses native sessions. A session turn sends new input to the bound conversation. Serialize mutations by session identity and resolved scope across the originating connector and its clones. Handle lifetimes follow [the P1-M7 contract](phase-1/milestone-07-native-sessions-architecture.md#decisions-before-session-implementation).
+- **Resume.** A retained session exposes an opaque in-memory handle for continuation. Before issuing a resume request, match the originating connector, resolved profile scope, and model. During resume, validate the returned native reference and effective policy before permitting a turn.
+- **Persistence and clear.** Provider retention requires profile and session opt-in. `clear` returns a replacement session with a fresh identity. Codex creates the replacement thread on its first send. The previous conversation remains subject to its provider retention policy.
 - **History and compaction.** The caller owns the transcript and prepares the history it sends to stateless routes. Native history belongs to the provider. `compact` is an idle-session mutation and succeeds only on correlated completion evidence. Report automatic compaction when its event is identifiable. See the [context policy research](research/token-and-context-research.md#context-policies-by-owner).
 
 ### Execution and data boundaries
@@ -169,7 +169,7 @@ The [product scope](product-scope.md) defines CLI version eligibility and the sa
 
 ## Capabilities and context
 
-The 1.0.0 baseline requires one-shot text and streaming on all four routes. Structured output, image input, native continuation, and compaction are optional and gated by live evidence. The reference Ollama endpoint rejected schema and image requests in the tested profile, including an image request for a model that advertised vision. See the [capability matrix](phase-1/evidence/README.md) and [Ollama record](phase-1/evidence/ollama.md).
+The 1.0.0 baseline requires one-shot text and streaming on all four routes. Structured output, image input, native continuation, and compaction are optional and gated by live evidence. The reference Ollama endpoint qualifies single-PNG input and rejects schema requests in the tested profile. See the [capability matrix](phase-1/evidence/README.md) and [Ollama record](phase-1/evidence/ollama.md).
 
 `Outcome::usage` carries provider-reported input and output token counts when observed. The [context research](research/token-and-context-research.md) describes richer context accounting and candidate controls.
 

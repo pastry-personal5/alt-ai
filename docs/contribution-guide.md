@@ -2,7 +2,7 @@
 
 Status: Active
 
-How to set up `alt-ai`, validate a change, and write commit messages.
+How to set up `alt-ai`, validate a change, choose live-test models, and write commit messages.
 
 ## Setup and development
 
@@ -25,6 +25,10 @@ cargo fmt --all -- --check
 cargo clippy --all-targets -- -D warnings
 cargo test
 ```
+
+## Live tests
+
+Where possible, run live tests with GPT-5.6-Luna or Sonnet 4.6. Use the one the route can serve, such as GPT-5.6-Luna for Codex and Sonnet 4.6 for Claude Code. If a route can serve neither, record the model you used in the test's evidence.
 
 ## Commit messages
 

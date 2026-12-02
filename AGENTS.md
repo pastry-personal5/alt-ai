@@ -20,12 +20,11 @@ See [README.md](README.md) for the overview and [docs/product-scope.md](docs/pro
 
 - **Product-wide decisions:** See [docs/product-scope.md](docs/product-scope.md).
 - **Process:** numbered phases contain numbered milestones; milestone numbering restarts per phase. IDs use `P1-M2`. See [docs/development-process.md](docs/development-process.md).
+- **Live-test models:** use GPT-5.6-Luna or Sonnet 4.6 where possible. See [live tests](docs/contribution-guide.md#live-tests).
 
 ## Undecided — ask before inventing
 
 Add open product and architecture questions here.
-
-- **P1-M7:** Does 1.0.0 need handles that survive application restarts, and which process lifetime should each route use for retained and nonpersistent sessions? See the [session design questions](docs/phase-1/milestone-07-native-sessions-architecture.md#decisions-before-session-implementation).
 
 ## Environment and commands
 

@@ -1,3 +1,5 @@
+mod optional_live;
+
 use super::*;
 use crate::{CliConfig, CliPolicy, CodexProfileConfig, Limits, OllamaProfileConfig, ProfileConfig};
 use std::{
@@ -8,6 +10,7 @@ use std::{
 #[derive(Clone)]
 enum Frame {
     Record(usize, Event),
+    Structured(Value),
     Terminal(FinalStatus),
     WrongTerminal,
     RateLimit,
@@ -45,7 +48,9 @@ struct Peer {
     startup_delay: Duration,
     stop_on_open: Mutex<Option<watch::Sender<bool>>>,
     sessions: AtomicUsize,
+    next_session_result: Mutex<Option<Result<String, Error>>>,
     scope: Mutex<Option<Scope>>,
+    checks: AtomicUsize,
     route: Option<Transport>,
     workers: Mutex<HashMap<WorkerKey, usize>>,
     approvals: Arc<Mutex<Vec<bool>>>,
@@ -65,6 +70,7 @@ impl Adapter for Peer {
             .unwrap_or_else(|| profile.scope.clone());
         let model = profile.profile.model.clone();
         Box::pin(async move {
+            self.checks.fetch_add(1, Ordering::Relaxed);
             AdapterCheck {
                 report: CheckReport {
                     transport: StageStatus::Passed,
@@ -72,13 +78,18 @@ impl Adapter for Peer {
                     ..CheckReport::default()
                 },
                 evidence: [
-                    Capability::StructuredOutput,
-                    Capability::NativeSession,
-                    Capability::Compaction,
+                    (Mode::OneShot, vec![Capability::StructuredOutput]),
+                    (Mode::Retained, vec![Capability::NativeSession]),
+                    (Mode::Nonpersistent, vec![Capability::NativeSession]),
+                    (
+                        Mode::Retained,
+                        vec![Capability::Compaction, Capability::NativeSession],
+                    ),
                 ]
                 .into_iter()
-                .map(|capability| Evidence {
-                    capability,
+                .map(|(mode, capabilities)| Evidence {
+                    mode,
+                    capabilities,
                     status: CapabilityStatus::Verified,
                     model: model.clone(),
                     provider_version: "fixture-1".into(),
@@ -95,7 +106,7 @@ impl Adapter for Peer {
             assert_eq!(work.profile.profile.config.transport(), self.transport());
             assert!(work.compact || !work.request.messages.is_empty());
             if let Some(id) = &work.native_session {
-                assert!(!id.is_empty());
+                assert!(id.provider_id().is_some_and(|id| !id.is_empty()));
             }
             if !self.startup_delay.is_zero() {
                 tokio::time::sleep(self.startup_delay).await;
@@ -132,6 +143,9 @@ impl Adapter for Peer {
                 assert!(work.profile.policy().unwrap().allow_persistence);
             }
             let id = self.sessions.fetch_add(1, Ordering::Relaxed);
+            if let Some(result) = self.next_session_result.lock().unwrap().take() {
+                return result;
+            }
             Ok(work.reference.unwrap_or_else(|| format!("session-{id}")))
         })
     }
@@ -190,6 +204,7 @@ impl Exchange for Scripted {
                         terminal(self.id, FinalStatus::Failed, Some(Diagnostic::RateLimited))
                     }
                     Frame::Usage(usage) => RecordKind::Usage(*usage),
+                    Frame::Structured(value) => RecordKind::Structured(value.clone()),
                     Frame::Approval(eligible, tool) => RecordKind::Approval {
                         eligible: *eligible,
                         tool: (*tool).to_owned(),
@@ -580,8 +595,21 @@ async fn preserves_failure_after_partial_output() {
 async fn validates_structured_results_locally() {
     let (connector, _) = connector(
         vec![
-            Script::new(vec![text("\"wrong\""), completed()]),
             Script::new(vec![text("42"), completed()]),
+            Script::new(vec![
+                Frame::Structured(serde_json::json!("wrong")),
+                completed(),
+            ]),
+            Script::new(vec![
+                Frame::Structured(serde_json::json!(42)),
+                Frame::Structured(serde_json::json!(43)),
+                completed(),
+            ]),
+            Script::new(vec![
+                text("provisional text"),
+                Frame::Structured(serde_json::json!(42)),
+                completed(),
+            ]),
         ],
         None,
     );
@@ -589,15 +617,17 @@ async fn validates_structured_results_locally() {
         output: OutputMode::JsonSchema(serde_json::json!({"type":"integer"})),
         ..Request::text("fixture")
     };
-    let rejected = connector
-        .run_once(profile(), request.clone())
-        .await
-        .unwrap()
-        .result()
-        .await;
-    assert_eq!(rejected.provider_status, Some(FinalStatus::Completed));
-    assert_eq!(rejected.status, FinalStatus::Failed);
-    assert_eq!(rejected.diagnostics, [Diagnostic::SchemaInvalid]);
+    for _ in 0..3 {
+        let rejected = connector
+            .run_once(profile(), request.clone())
+            .await
+            .unwrap()
+            .result()
+            .await;
+        assert_eq!(rejected.provider_status, Some(FinalStatus::Completed));
+        assert_eq!(rejected.status, FinalStatus::Failed);
+        assert_eq!(rejected.diagnostics, [Diagnostic::SchemaInvalid]);
+    }
     let accepted = connector
         .run_once(profile(), request)
         .await
@@ -605,6 +635,195 @@ async fn validates_structured_results_locally() {
         .result()
         .await;
     assert_eq!(accepted.structured, Some(serde_json::json!(42)));
+}
+
+#[tokio::test(start_paused = true)]
+async fn optional_evidence_requires_an_exact_unambiguous_mode_and_feature_set() {
+    let profile = ResolvedProfile::resolve(&cli_profile()).unwrap();
+    let model = &profile.profile.model;
+    let version = "fixture-1";
+    let mut check = AdapterCheck {
+        report: CheckReport {
+            provider_version: Some(version.into()),
+            ..CheckReport::default()
+        },
+        evidence: vec![
+            Evidence::verified(&profile, version, Mode::OneShot, &[Capability::ImageInput]),
+            Evidence::verified(
+                &profile,
+                version,
+                Mode::OneShot,
+                &[Capability::StructuredOutput],
+            ),
+        ],
+    };
+    assert!(
+        require(
+            &check,
+            &profile,
+            model,
+            Mode::OneShot,
+            &[Capability::ImageInput]
+        )
+        .is_ok()
+    );
+    assert!(
+        require(
+            &check,
+            &profile,
+            model,
+            Mode::OneShot,
+            &[Capability::ImageInput, Capability::StructuredOutput]
+        )
+        .is_err()
+    );
+    assert!(
+        require(
+            &check,
+            &profile,
+            model,
+            Mode::Retained,
+            &[Capability::ImageInput]
+        )
+        .is_err()
+    );
+    assert!(
+        require(
+            &check,
+            &profile,
+            "different-model",
+            Mode::OneShot,
+            &[Capability::ImageInput]
+        )
+        .is_err()
+    );
+    let contradictory =
+        Evidence::verified(&profile, version, Mode::OneShot, &[Capability::ImageInput]);
+    check.evidence.push(contradictory);
+    assert_eq!(
+        status(&check, &profile.scope, model, Capability::ImageInput),
+        CapabilityStatus::Unknown
+    );
+    let mut contradictory = check.evidence.pop().unwrap();
+    contradictory.status = CapabilityStatus::Unsupported;
+    check.evidence.push(contradictory);
+    assert_eq!(
+        status(&check, &profile.scope, model, Capability::ImageInput),
+        CapabilityStatus::Unknown
+    );
+    assert!(
+        require(
+            &check,
+            &profile,
+            model,
+            Mode::OneShot,
+            &[Capability::ImageInput]
+        )
+        .is_err()
+    );
+    tokio::time::advance(Duration::from_secs(61)).await;
+    assert_eq!(
+        status(&check, &profile.scope, model, Capability::StructuredOutput),
+        CapabilityStatus::Unknown
+    );
+}
+
+#[tokio::test]
+async fn optional_preflight_respects_admission_capacity() {
+    let (connector, peer) = connector(
+        vec![Script::new(vec![
+            text("active"),
+            Frame::WaitForStop,
+            completed(),
+        ])],
+        None,
+    );
+    let mut profile = profile();
+    profile.limits.active = 1;
+    profile.limits.queued = 0;
+    let request = Request {
+        output: OutputMode::JsonSchema(serde_json::json!({})),
+        ..Request::text("fixture")
+    };
+    let active = connector
+        .run_once(profile.clone(), request.clone())
+        .await
+        .unwrap();
+    active.events().unwrap().recv().await.unwrap();
+    assert!(matches!(
+        connector.run_once(profile, request).await,
+        Err(Error::QueueFull)
+    ));
+    assert_eq!(peer.checks.load(Ordering::Relaxed), 1);
+    active.cancel().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn rechecks_optional_evidence_after_waiting_in_queue() {
+    let (connector, peer) = connector(
+        vec![Script::new(vec![
+            text("started"),
+            Frame::WaitForStop,
+            completed(),
+        ])],
+        None,
+    );
+    let mut profile = profile();
+    profile.limits.active = 1;
+    let running = run(&connector, profile.clone()).await;
+    running.events().unwrap().recv().await.unwrap();
+    let request = Request {
+        output: OutputMode::JsonSchema(serde_json::json!({"type":"string"})),
+        ..Request::text("fixture")
+    };
+    let queued = connector.run_once(profile.clone(), request).await.unwrap();
+    profile.revision += 1;
+    *peer.scope.lock().unwrap() = Some(ResolvedProfile::resolve(&profile).unwrap().scope);
+    running.cancel().await;
+    let rejected = queued.result().await;
+    assert_eq!(rejected.status, FinalStatus::Rejected);
+    assert_eq!(rejected.diagnostics, [Diagnostic::CapabilityUnverified]);
+    assert_eq!(peer.dispatches.load(Ordering::Relaxed), 1);
+}
+
+#[tokio::test]
+async fn refuses_external_schema_retrieval_before_dispatch() {
+    let (connector, peer) = connector(Vec::new(), None);
+    let request = Request {
+        output: OutputMode::JsonSchema(serde_json::json!({"$ref":"file:///external.json"})),
+        ..Request::text("fixture")
+    };
+    assert!(matches!(
+        connector.run_once(profile(), request).await,
+        Err(Error::InvalidRequest)
+    ));
+    assert_eq!(peer.dispatches.load(Ordering::Relaxed), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn session_handle_accepts_a_clone_and_rejects_an_independent_connector() {
+    let (original, _) = connector(Vec::new(), Some(Transport::CodexAppServer));
+    let (independent, peer) = connector(Vec::new(), Some(Transport::CodexAppServer));
+    let profile = cli_profile();
+    let session = original
+        .start_session(profile.clone(), SessionOptions { persistent: true })
+        .await
+        .unwrap();
+    let handle = session.handle().unwrap();
+    assert!(matches!(
+        independent
+            .resume_session(profile.clone(), handle.clone())
+            .await,
+        Err(Error::SessionScopeMismatch)
+    ));
+    assert_eq!(peer.sessions.load(Ordering::Relaxed), 0);
+    assert!(
+        original
+            .clone()
+            .resume_session(profile, handle)
+            .await
+            .is_ok()
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -784,6 +1003,44 @@ async fn rejects_cross_scope_resume_before_dispatch() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn rejects_wrong_native_identity_and_preserves_session_after_failed_clear() {
+    let (connector, peer) = connector(
+        vec![Script::new(vec![
+            text("original conversation"),
+            completed(),
+        ])],
+        Some(Transport::CodexAppServer),
+    );
+    let profile = cli_profile();
+    let session = connector
+        .start_session(profile.clone(), SessionOptions { persistent: true })
+        .await
+        .unwrap();
+    *peer.next_session_result.lock().unwrap() = Some(Ok("wrong-provider-id".into()));
+    assert!(matches!(
+        connector
+            .resume_session(profile, session.handle().unwrap())
+            .await,
+        Err(Error::SessionUnavailable)
+    ));
+    *peer.next_session_result.lock().unwrap() = Some(Err(Error::SessionUnavailable));
+    assert!(matches!(
+        session.clear().await,
+        Err(Error::SessionUnavailable)
+    ));
+    assert_eq!(
+        session
+            .send(Request::text("fixture"))
+            .await
+            .unwrap()
+            .result()
+            .await
+            .text,
+        "original conversation"
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn serializes_mutations_across_local_handles() {
     let (connector, peer) = connector(
         vec![
@@ -839,7 +1096,7 @@ async fn serializes_mutations_across_local_handles() {
             .status,
         FinalStatus::Completed
     );
-    assert_ne!(alias.clear().await.unwrap().native_id, alias.native_id);
+    assert!(alias.clear().await.unwrap().identity != alias.identity);
 }
 
 fn tool(name: &str, status: ToolStatus) -> Event {

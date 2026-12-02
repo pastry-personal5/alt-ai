@@ -1,9 +1,10 @@
 use crate::{
-    CheckReport, Diagnostic, Error, FinalStatus, Part, ProviderOptions, StageStatus, Transport,
-    Usage,
-    profile::{ResolvedProfile, Version},
+    Capability, CheckReport, Diagnostic, Error, FinalStatus, OutputMode, Part, ProviderOptions,
+    StageStatus, Transport, Usage,
+    profile::{ResolvedProfile, SessionIdentity, Version},
     runtime::{
-        Adapter, AdapterCheck, Exchange, Record, RecordKind, SessionWork, Task, Work, WorkerKey,
+        Adapter, AdapterCheck, Evidence, Exchange, Mode, Record, RecordKind, SessionWork, Task,
+        Work, WorkerKey,
     },
     transport::CliPipe,
 };
@@ -17,7 +18,7 @@ mod pool;
 mod turn;
 mod worker;
 
-use policy::{PrepareError, Thread};
+use policy::{Conversation, PrepareError, Thread};
 use pool::{MAX_TURNS, Pool};
 use turn::Items;
 use worker::{Message, Worker};
@@ -51,6 +52,56 @@ fn launch_worker<'a>(
         let pipe = CliPipe::spawn(profile, &args, &[]).map_err(|_| Diagnostic::TransportFailed)?;
         Ok(Worker::new(pipe, Some(catalog)))
     })
+}
+
+// Qualified on App Server 0.172.0 with the restricted model catalog.
+const OPTION_MODES: &[(Mode, &[Capability])] = &[
+    (Mode::OneShot, &[Capability::StructuredOutput]),
+    (Mode::OneShot, &[Capability::ImageInput]),
+    (Mode::Retained, &[Capability::NativeSession]),
+    (
+        Mode::Retained,
+        &[Capability::NativeSession, Capability::Compaction],
+    ),
+];
+
+fn qualified(
+    profile: &ResolvedProfile,
+    version: Option<&str>,
+    model: &str,
+    mode: Mode,
+    features: &[Capability],
+) -> bool {
+    let config = policy::config(profile);
+    version == Some("0.172.0")
+        && model == "gpt-5.6-luna"
+        && config.filesystem.is_none()
+        && config.cli.policy.allowed_tools.is_empty()
+        && (mode != Mode::Retained || config.cli.policy.allow_persistence)
+        && OPTION_MODES.contains(&(mode, features))
+}
+
+fn option_features(work: &Work) -> Vec<Capability> {
+    let mut features = Vec::new();
+    if matches!(work.request.output, OutputMode::JsonSchema(_)) {
+        features.push(Capability::StructuredOutput);
+    }
+    if work
+        .request
+        .messages
+        .iter()
+        .flat_map(|message| &message.parts)
+        .any(|part| matches!(part, Part::Image { .. }))
+    {
+        features.push(Capability::ImageInput);
+    }
+    if work.native_session.is_some() {
+        features.push(Capability::NativeSession);
+    }
+    if work.compact {
+        features.push(Capability::Compaction);
+    }
+    features
 }
 
 impl Adapter for Codex {
@@ -95,10 +146,32 @@ impl Adapter for Codex {
                 profile,
                 report.provider_version.as_deref().and_then(Version::parse),
             );
-            AdapterCheck {
-                report,
-                ..Default::default()
-            }
+            let evidence = report
+                .provider_version
+                .as_deref()
+                .into_iter()
+                .filter(|_| {
+                    report.authentication == StageStatus::Passed
+                        && report.model == StageStatus::Passed
+                })
+                .flat_map(|version| {
+                    OPTION_MODES
+                        .iter()
+                        .filter(move |&&(mode, features)| {
+                            qualified(
+                                profile,
+                                Some(version),
+                                &profile.profile.model,
+                                mode,
+                                features,
+                            )
+                        })
+                        .map(move |&(mode, features)| {
+                            Evidence::verified(profile, version, mode, features)
+                        })
+                })
+                .collect();
+            AdapterCheck { report, evidence }
         })
     }
 
@@ -112,8 +185,14 @@ impl Adapter for Codex {
                 .cleanup
                 .choose(work.request.limits.cleanup)
                 .map_err(|_| Diagnostic::TransportFailed)?;
-            let mut idle = self.pool.checkout(&key).await;
-            let (worker, thread, reused) = loop {
+            let features = option_features(&work);
+            let retained = work.native_session.is_some();
+            let mut idle = if retained {
+                None
+            } else {
+                self.pool.checkout(&key).await
+            };
+            let (mut worker, thread, reused) = loop {
                 let mut checked = idle.take();
                 // A partial record from idle draining can exceed this turn's limits.
                 if let Some(worker) = &mut checked
@@ -141,7 +220,30 @@ impl Adapter for Codex {
                     let _ = worker.shutdown(cleanup / 2).await;
                     return Err(Diagnostic::ToolUnavailable);
                 }
-                match policy::prepare(&mut worker, &work.profile, &work.model).await {
+                let observed = worker.version.as_ref().map(|(value, _)| value.as_str());
+                let mode = if retained {
+                    Mode::Retained
+                } else {
+                    Mode::OneShot
+                };
+                if !features.is_empty()
+                    && !qualified(&work.profile, observed, &work.model, mode, &features)
+                {
+                    let _ = worker.shutdown(cleanup / 2).await;
+                    return Err(Diagnostic::CapabilityUnverified);
+                }
+                let conversation = match &work.native_session {
+                    None => Conversation::Ephemeral,
+                    Some(session) => match session.provider_id() {
+                        Some(id) => Conversation::Resume(id),
+                        None if !work.compact => Conversation::Retained,
+                        None => {
+                            let _ = worker.shutdown(cleanup / 2).await;
+                            return Err(Diagnostic::CapabilityUnverified);
+                        }
+                    },
+                };
+                match policy::prepare(&mut worker, &work.profile, &work.model, conversation).await {
                     Ok(thread) => break (worker, thread, reused),
                     Err(error) => {
                         let diagnostic = match error {
@@ -169,8 +271,25 @@ impl Adapter for Codex {
                 preparation_ms = started.elapsed().as_millis() as u64,
                 "Codex worker prepared"
             );
+            let params = match turn_params(&work, &thread).and_then(|params| {
+                if !features.is_empty() {
+                    worker.check_prompt_size(
+                        turn_method(work.compact),
+                        &params,
+                        limits.request_bytes,
+                    )?;
+                }
+                Ok(params)
+            }) {
+                Ok(params) => params,
+                Err(error) => {
+                    let _ = worker.shutdown(cleanup / 2).await;
+                    return Err(error);
+                }
+            };
             Ok(Box::new(CodexExchange {
                 worker: Some(worker),
+                params: Some(params),
                 pool: Arc::clone(&self.pool),
                 key,
                 thread,
@@ -183,7 +302,11 @@ impl Adapter for Codex {
                 approvals: None,
                 error: None,
                 stopping: false,
-                reusable: true,
+                reusable: !retained,
+                compacted: false,
+                compact_accepted: false,
+                qualified_mode: !features.is_empty(),
+                model_unverified: false,
                 terminal: None,
                 ended: false,
                 early: VecDeque::new(),
@@ -193,8 +316,53 @@ impl Adapter for Codex {
         })
     }
 
-    fn session(&self, _: SessionWork) -> Task<'_, Result<String, Error>> {
-        Box::pin(async { Err(Error::SessionUnavailable) })
+    fn binds_session_on_first_send(&self) -> bool {
+        true
+    }
+
+    fn session(&self, work: SessionWork) -> Task<'_, Result<String, Error>> {
+        Box::pin(async move {
+            if !work.persistent {
+                return Err(Error::SessionUnavailable);
+            }
+            let profile = &work.profile;
+            let model = &profile.profile.model;
+            let mut worker = (self.launch)(profile, model)
+                .await
+                .map_err(|_| Error::SessionUnavailable)?;
+            let opened = async {
+                worker
+                    .initialize()
+                    .await
+                    .map_err(|_| Error::SessionUnavailable)?;
+                let observed = worker.version.as_ref().map(|(value, _)| value.as_str());
+                if !qualified(
+                    profile,
+                    observed,
+                    model,
+                    Mode::Retained,
+                    &[Capability::NativeSession],
+                ) {
+                    return Err(Error::SessionUnavailable);
+                }
+                let conversation = work
+                    .reference
+                    .as_deref()
+                    .map_or(Conversation::Retained, Conversation::Resume);
+                policy::prepare(&mut worker, profile, model, conversation)
+                    .await
+                    .map(|thread| thread.id)
+                    .map_err(|_| Error::SessionUnavailable)
+            }
+            .await;
+            if !worker
+                .shutdown(profile.profile.limits.cleanup.default / 2)
+                .await
+            {
+                return Err(Error::SessionUnavailable);
+            }
+            opened
+        })
     }
 }
 
@@ -245,8 +413,54 @@ async fn model_status(worker: &mut Worker, model: &str) -> StageStatus {
     StageStatus::Unknown
 }
 
+fn turn_params(work: &Work, thread: &Thread) -> Result<Value, Diagnostic> {
+    if work.compact {
+        return Ok(json!({"threadId":thread.id}));
+    }
+    let mut input = Vec::new();
+    for message in &work.request.messages {
+        for part in &message.parts {
+            input.push(match part {
+                Part::Text(text) => json!({"type":"text","text":text}),
+                Part::Image { media_type, bytes }
+                    if crate::media::is_png(media_type, bytes) =>
+                {
+                    json!({"type":"image","url":format!("data:image/png;base64,{}", crate::media::base64(bytes))})
+                }
+                Part::Image { .. } => return Err(Diagnostic::CapabilityUnverified),
+            });
+        }
+    }
+    let mut params = json!({"threadId":thread.id,"input":input});
+    if let OutputMode::JsonSchema(schema) = &work.request.output {
+        params["outputSchema"] = schema.clone();
+    }
+    if let ProviderOptions::Codex {
+        reasoning_effort: Some(effort),
+        ..
+    } = work.request.options
+    {
+        params["effort"] = json!(match effort {
+            crate::ReasoningEffort::Low => "low",
+            crate::ReasoningEffort::Medium => "medium",
+            crate::ReasoningEffort::High => "high",
+            crate::ReasoningEffort::ExtraHigh => "xhigh",
+        });
+    }
+    Ok(params)
+}
+
+fn turn_method(compact: bool) -> &'static str {
+    if compact {
+        "thread/compact/start"
+    } else {
+        "turn/start"
+    }
+}
+
 struct CodexExchange {
     worker: Option<Worker>,
+    params: Option<Value>,
     pool: Arc<Pool>,
     key: WorkerKey,
     thread: Thread,
@@ -260,6 +474,10 @@ struct CodexExchange {
     error: Option<Diagnostic>,
     stopping: bool,
     reusable: bool,
+    compacted: bool,
+    compact_accepted: bool,
+    qualified_mode: bool,
+    model_unverified: bool,
     terminal: Option<FinalStatus>,
     ended: bool,
     early: VecDeque<Message>,
@@ -269,34 +487,10 @@ struct CodexExchange {
 
 impl CodexExchange {
     fn dispatch(&mut self) -> Result<(), Diagnostic> {
-        let mut input = Vec::new();
-        for message in &self.work.request.messages {
-            for part in &message.parts {
-                let Part::Text(text) = part else {
-                    return Err(Diagnostic::TransportFailed);
-                };
-                input.push(json!({"type":"text","text":text}));
-            }
-        }
-        let mut params = json!({"threadId":self.thread.id,"input":input});
-        if let ProviderOptions::Codex {
-            reasoning_effort: Some(effort),
-            ..
-        } = self.work.request.options
-        {
-            params["effort"] = json!(match effort {
-                crate::ReasoningEffort::Low => "low",
-                crate::ReasoningEffort::Medium => "medium",
-                crate::ReasoningEffort::High => "high",
-                crate::ReasoningEffort::ExtraHigh => "xhigh",
-            });
-        }
-        self.start = Some(
-            self.worker
-                .as_mut()
-                .expect("active worker")
-                .request("turn/start", params)?,
-        );
+        self.start = Some(self.worker.as_mut().expect("active worker").request(
+            turn_method(self.work.compact),
+            self.params.take().expect("one dispatch"),
+        )?);
         Ok(())
     }
 
@@ -331,6 +525,53 @@ impl CodexExchange {
         }
     }
 
+    fn buffered_tail(&mut self) -> Result<Option<Record>, Diagnostic> {
+        let worker = self.worker.as_mut().expect("active worker");
+        let Some(message) = worker.buffered()? else {
+            return Ok(None);
+        };
+        if let Message::Response { id, bytes, .. } = &message
+            && Some(*id) == self.interrupt
+        {
+            return Ok(Some(Record {
+                bytes: *bytes,
+                kind: RecordKind::Other,
+            }));
+        }
+        let Message::Notification {
+            method,
+            params,
+            bytes,
+        } = &message
+        else {
+            return Err(Diagnostic::InvalidTerminal);
+        };
+        if policy::unsafe_message(
+            &message,
+            Some(&self.thread.id),
+            &policy::config(&self.work.profile).cli.policy.allowed_tools,
+            self.filesystem,
+        ) {
+            return Ok(Some(Record {
+                bytes: *bytes,
+                kind: RecordKind::Violation,
+            }));
+        }
+        let terminal =
+            method == "turn/completed" && params["turn"]["id"].as_str() == self.turn.as_deref();
+        let late_item = matches!(
+            method.as_str(),
+            "item/started" | "item/completed" | "item/agentMessage/delta" | "model/rerouted"
+        ) && params["turnId"].as_str() == self.turn.as_deref();
+        if params["threadId"] == self.thread.id && (terminal || late_item) {
+            return Err(Diagnostic::InvalidTerminal);
+        }
+        Ok(Some(Record {
+            bytes: *bytes,
+            kind: RecordKind::Other,
+        }))
+    }
+
     async fn read_next(&mut self) -> Result<Option<Record>, Diagnostic> {
         if let Some(error) = self.error.take() {
             return Err(error);
@@ -339,6 +580,11 @@ impl CodexExchange {
             return Ok(Some(Record { bytes: 0, kind }));
         }
         if self.terminal.is_some() || (self.stopping && self.start.is_none()) {
+            if self.qualified_mode
+                && let Some(record) = self.buffered_tail()?
+            {
+                return Ok(Some(record));
+            }
             self.ended = true;
             return Ok(None);
         }
@@ -346,7 +592,7 @@ impl CodexExchange {
             self.dispatch()?;
         }
         loop {
-            let message = if self.turn.is_some() {
+            let message = if self.turn.is_some() || self.compact_accepted {
                 self.early.pop_front()
             } else {
                 None
@@ -365,7 +611,7 @@ impl CodexExchange {
                 Message::Request { id, bytes } => (bytes, self.approval_record(id)),
                 Message::Response { id, result, bytes } if Some(id) == self.start => {
                     let kind = match result {
-                        Ok(value) => {
+                        Ok(value) if !self.work.compact => {
                             let id = value["turn"]["id"]
                                 .as_str()
                                 .filter(|id| !id.is_empty())
@@ -377,7 +623,22 @@ impl CodexExchange {
                             }
                             RecordKind::Accepted
                         }
-                        Err(_) => self.complete(FinalStatus::Failed, None),
+                        Ok(value) if self.work.compact && value.is_object() => {
+                            self.compact_accepted = true;
+                            RecordKind::Accepted
+                        }
+                        Ok(_) => return Err(Diagnostic::InvalidTerminal),
+                        Err(_) => {
+                            // An explicitly rejected first turn leaves no reloadable history.
+                            if !self.early.iter().any(|message| matches!(message,
+                                Message::Notification { method, params, .. }
+                                    if params["threadId"] == self.thread.id
+                                        && (method.starts_with("turn/") || params["turnId"].is_string())
+                            )) {
+                                self.start = None;
+                            }
+                            self.complete(FinalStatus::Failed, None)
+                        }
                     };
                     (bytes, kind)
                 }
@@ -398,7 +659,21 @@ impl CodexExchange {
                     ) {
                         self.reusable = false;
                         (bytes, RecordKind::Violation)
-                    } else if self.turn.is_none() {
+                    } else if self.compact_accepted
+                        && method == "turn/started"
+                        && params["threadId"] == self.thread.id
+                        && self.turn.is_none()
+                    {
+                        let id = params["turn"]["id"]
+                            .as_str()
+                            .filter(|id| !id.is_empty())
+                            .ok_or(Diagnostic::InvalidTerminal)?;
+                        self.turn = Some(id.to_owned());
+                        if self.early.is_empty() {
+                            self.queue_interrupt();
+                        }
+                        (bytes, RecordKind::Progress)
+                    } else if self.turn.is_none() && !self.compact_accepted {
                         self.early.push_back(Message::Notification {
                             method,
                             params,
@@ -428,7 +703,7 @@ impl CodexExchange {
         } else {
             &params["turnId"]
         };
-        if turn.as_str() != self.turn.as_deref() {
+        if self.turn.is_none() || turn.as_str() != self.turn.as_deref() {
             return Ok(RecordKind::Other);
         }
         Ok(match method {
@@ -440,8 +715,19 @@ impl CodexExchange {
                 let item = &params["item"];
                 let completed = method == "item/completed";
                 if item["type"] == "agentMessage" {
-                    self.items.message(item, completed, &mut self.ready)?;
+                    self.items.message(
+                        item,
+                        completed,
+                        matches!(self.work.request.output, OutputMode::JsonSchema(_)),
+                        &mut self.ready,
+                    )?;
                     self.ready.pop_front().unwrap_or(RecordKind::Progress)
+                } else if self.work.compact && item["type"] == "contextCompaction" {
+                    if !item["id"].as_str().is_some_and(|id| !id.is_empty()) {
+                        return Err(Diagnostic::InvalidTerminal);
+                    }
+                    self.compacted |= completed;
+                    RecordKind::Progress
                 } else {
                     let allowed = &policy::config(&self.work.profile).cli.policy.allowed_tools;
                     let record = turn::tool_record(item, completed, allowed, self.filesystem)?;
@@ -450,7 +736,7 @@ impl CodexExchange {
                     record
                 }
             }
-            "thread/tokenUsage/updated" => {
+            "thread/tokenUsage/updated" if self.work.native_session.is_none() => {
                 let total = &params["tokenUsage"]["total"];
                 let input_tokens = total["inputTokens"].as_u64();
                 let output_tokens = total["outputTokens"].as_u64();
@@ -464,10 +750,11 @@ impl CodexExchange {
                 }
             }
             "model/rerouted" => {
-                if let Some(model) = params["toModel"]
+                let model = params["toModel"]
                     .as_str()
-                    .filter(|model| !model.trim().is_empty())
-                {
+                    .filter(|model| !model.trim().is_empty());
+                self.model_unverified |= model != Some(self.work.model.as_str());
+                if let Some(model) = model {
                     self.thread.model = model.to_owned();
                 }
                 RecordKind::Progress
@@ -475,9 +762,22 @@ impl CodexExchange {
             "turn/completed" => {
                 // The turn ended even if its terminal is invalid, so never interrupt it.
                 self.terminal = Some(FinalStatus::Failed);
-                let (status, diagnostic) = turn::terminal(&params["turn"])?;
-                if status == FinalStatus::Completed && !self.items.finished() {
-                    return Err(Diagnostic::InvalidTerminal);
+                let (status, mut diagnostic) = turn::terminal(&params["turn"])?;
+                if status == FinalStatus::Completed {
+                    if self.qualified_mode && self.model_unverified {
+                        diagnostic = Some(Diagnostic::ModelUnavailable);
+                    }
+                    if !self.items.finished() || (self.work.compact && !self.compacted) {
+                        return Err(Diagnostic::InvalidTerminal);
+                    }
+                    if diagnostic.is_none()
+                        && matches!(self.work.request.output, OutputMode::JsonSchema(_))
+                        && let Some(value) = self.items.structured()
+                    {
+                        let terminal = self.complete(status, diagnostic);
+                        self.ready.push_back(terminal);
+                        return Ok(RecordKind::Structured(value));
+                    }
                 }
                 self.complete(status, diagnostic)
             }
@@ -486,6 +786,18 @@ impl CodexExchange {
             }
             _ => RecordKind::Other,
         })
+    }
+}
+
+impl Drop for CodexExchange {
+    fn drop(&mut self) {
+        if self.start.is_some()
+            && let Some(SessionIdentity::Deferred { provider_id, .. }) = &self.work.native_session
+        {
+            // The session reservation outlives the exchange. Keep the identity
+            // whenever the turn may have changed provider history.
+            let _ = provider_id.set(self.thread.id.clone());
+        }
     }
 }
 

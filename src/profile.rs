@@ -4,6 +4,7 @@ use std::{
     ffi::{OsStr, OsString},
     net::IpAddr,
     path::{Path, PathBuf},
+    sync::{Arc, OnceLock},
     time::Duration,
 };
 
@@ -151,13 +152,13 @@ impl TimeBudget {
 /// Limits enforced at the boundaries of a connector operation.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Limits {
-    /// Maximum request content bytes.
+    /// Maximum request content bytes, including the full encoded payload for optional modes.
     pub request_bytes: usize,
     /// Maximum bytes in one wire record.
     pub record_bytes: usize,
     /// Maximum cumulative wire bytes.
     pub wire_bytes: usize,
-    /// Maximum result text bytes.
+    /// Maximum bytes in accumulated result text or the serialized structured value.
     pub result_bytes: usize,
     /// Maximum retained stderr bytes per child.
     pub stderr_bytes: usize,
@@ -224,13 +225,53 @@ pub struct Profile {
     pub limits: Limits,
 }
 
-/// Opaque, profile-bound reference to a native session.
+/// Opaque, in-memory reference bound to its connector, profile, and model.
 #[derive(Clone, Eq, PartialEq)]
 pub struct SessionHandle {
+    pub(crate) owner: u64,
     pub(crate) scope: Scope,
     pub(crate) model: String,
-    pub(crate) native_id: String,
+    pub(crate) identity: SessionIdentity,
 }
+
+#[derive(Clone)]
+pub(crate) enum SessionIdentity {
+    Loaded(String),
+    Deferred {
+        key: u64,
+        provider_id: Arc<OnceLock<String>>,
+    },
+}
+
+impl SessionIdentity {
+    pub(crate) fn provider_id(&self) -> Option<&str> {
+        match self {
+            Self::Loaded(id) => Some(id),
+            Self::Deferred { provider_id, .. } => provider_id.get().map(String::as_str),
+        }
+    }
+
+    pub(crate) fn gate_key(&self) -> String {
+        match self {
+            Self::Loaded(id) => format!("loaded:{id}"),
+            Self::Deferred { key, .. } => format!("local:{key}"),
+        }
+    }
+}
+
+impl PartialEq for SessionIdentity {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Loaded(first), Self::Loaded(second)) => first == second,
+            (Self::Deferred { key: first, .. }, Self::Deferred { key: second, .. }) => {
+                first == second
+            }
+            _ => false,
+        }
+    }
+}
+
+impl Eq for SessionIdentity {}
 
 #[derive(Clone, Eq, Hash, PartialEq)]
 pub(crate) struct Scope {

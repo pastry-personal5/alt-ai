@@ -1,56 +1,74 @@
 # P1-M7 — Native sessions and optional capability architecture
 
-Status: Draft
+Status: Active
 
-Extend the existing request and session APIs with scoped provider evidence. The earlier live probes identify candidate wire paths. Qualification must exercise the final launch, tool policy, and public API used by the connector.
+The request and session APIs use evidence for the exact execution mode. The [qualification record](evidence/optional-capabilities.md) lists final dispositions and the tested connector scopes.
 
 ## Route candidates
 
-| Route | Native session | Confirmed compaction | Structured output | Image input |
+| Route and baseline | Native session | Confirmed compaction | Structured output | Image input |
 |---|---|---|---|---|
-| [Codex App Server](evidence/codex.md) | Probe `thread/start` and `thread/resume` across processes under P1-M6 policy. Verify retention for each supported session mode. | Probe `thread/compact/start` and correlate the compaction item and completed turn. | Probe `turn/start.outputSchema` and validate final assistant output locally. | Probe a data URL built from caller-supplied image bytes. |
-| [Claude Code print mode](evidence/claude-code.md) | Probe an explicit session ID and `--resume` with persistence enabled. | Disabled pending a confirmed print-mode completion trace. | Probe `--json-schema` and the terminal structured value. | Disabled pending a direct image-input probe on the selected route. |
-| [Qwen Code ACP](evidence/qwen-code.md) | Probe `session/load` under the qualified [P1-M11 policy](milestone-11-qwen-acp-text-overview.md), including policy checks on the loaded session. | Probe `/compress` through the explicit compact operation. Require a scoped compression completion marker and matching successful prompt terminal. | Disabled pending ACP evidence. | Disabled pending ACP evidence. |
-| [Ollama native chat](evidence/ollama.md) | Unsupported. Callers supply history in each chat request. | Unsupported. | Disabled for the tested endpoint and model after HTTP `501`. | Disabled for the tested endpoint and model after chat rejected the image. |
+| [Codex App Server](evidence/codex.md), P1-M6 done | Candidate for retained `thread/start` and `thread/resume` across processes. Nonpersistent continuation needs its own proof. | Candidate via `thread/compact/start`, a `contextCompaction` item, and a matching completed turn. | Candidate via `turn/start.outputSchema` and the final assistant value. | Candidate via an inline data URL from caller bytes. Start with PNG. |
+| [Claude Code print mode](evidence/claude-code.md), P1-M5 done | Candidate via explicit session ID and `--resume` with persistence enabled. Prove the open, first-send, and resume semantics under the qualified launch. | Keep disabled pending a correlated print-mode completion trace. | Candidate via `--json-schema` and the terminal structured value. | Keep disabled pending a direct byte-input probe on the selected route. |
+| [Qwen Code ACP](evidence/qwen-code.md), P1-M11 blocked | After ACP text qualification, probe `session/load` under verified tool-free mode. | After ACP text qualification, probe `/compress` with a scoped `contextCompression` completion marker and matching successful prompt response. | Keep disabled pending ACP evidence. | Keep disabled pending ACP evidence. |
+| [Ollama native chat](evidence/ollama.md), P1-M4 done | Unsupported. Callers supply history in each request. | Unsupported. | Direct probe returned HTTP `501` for the reference configuration. | The reference configuration rejected the PNG despite advertised vision. |
 
-Record fresh results under the final adapter launch, including the tool and retention policy. The early Codex probe did not establish that MCP was disabled. Claude's earlier success used a different launch and CLI version. Qwen's ACP probe predates the final session policy. Any Ollama recheck must use the reference model and an authorized endpoint. A metadata capability flag alone cannot qualify a request.
-
-## Shared runtime and evidence
-
-| Area | Work |
-|---|---|
-| [Public types](../../src/api.rs) and [profile identity](../../src/profile.rs) | Reuse `Request`, `Part::Image`, `OutputMode::JsonSchema`, `SessionOptions`, and the opaque `SessionHandle`. Bind the handle to the provider, transport, resolved profile scope, and model. Document the provider's retention behavior for each supported session mode. |
-| [Runtime](../../src/runtime.rs) | Extend the existing evidence gate used by `check` and submission. Qualify by observed version, route, effective model, resolved profile, workspace class, relevant policy settings, and freshness. Define how evidence is provisioned and expires before enabling it. A readiness check can identify the applicable evidence without running inference. Check the effective configuration again on the execution path before sending input. |
-| [Adapter boundary](../../src/runtime.rs) | Extend `SessionWork`, `Work`, or `RecordKind` only as needed to carry session state, a final structured value, or correlated compaction evidence. Keep native IDs and wire formats inside the adapter/runtime boundary. |
-| [Transport](../../src/transport.rs) and provider adapters | Reuse bounded I/O, deadlines, cancellation, and cleanup. Validate the encoded request before dispatch and apply record, wire, and result limits to provider payloads. |
-
-Evaluate optional capabilities for the requested mode. Evidence for an image in a one-shot request does not establish image support on a resumed session. Schema and image support verified separately do not establish that the combined request works. Use `Unsupported` for an established lack of support in scope and `Unknown` when evidence is absent, stale, or outside scope. Both reject requests that require the capability. Preserve the existing version policy for tool approvals.
-
-## Session lifecycle
-
-1. **Start and resume.** Prepare and check the resolved profile and persistence permission before creating or loading provider state. Resume by explicit native ID. Verify the returned ID and effective model, workspace, retention mode, tools, and approval policy before any user input. Keep new-input-only semantics and the model bound to the session.
-2. **Send and compact.** Reuse runtime admission and serialize mutations by resolved scope and native ID across handles. Verify whether the existing connector-local gate covers every supported way of aliasing a session. Hold the session reservation through reconciliation and cleanup. Give state-changing start and resume operations bounded admission and cleanup as well. Keep user input behind first-poll dispatch and preserve queue cancellation.
-3. **Reconcile.** Treat an acknowledgement as acceptance evidence. Compaction succeeds only after the route's correlated terminal and completion marker are established. Report provider token or context measurements only when observed. Preserve confirmed cancellation and completion that wins the race. If the provider state remains unresolved, return the existing uncertain outcome and require the caller to decide what to do next.
-4. **Clear.** Return a fresh session with a distinct native ID using the same profile and options. A failed clear leaves the old handle usable subject to its provider state. The old conversation remains subject to provider retention.
-
-Use a separate Codex session path for the first implementation, subject to the process-lifetime decision below. Leave the P1-M6 pool dedicated to ephemeral one-shot threads. Repeat its policy checks for a started or resumed thread, including the effective persistence flag. Codex's cumulative thread usage needs a per-turn accounting decision supported by resumed-thread traces. Use a verified baseline and delta where possible and leave per-turn counts unavailable when the provider evidence cannot establish them.
-
-On Claude, pass only a bound, validated session ID to print mode and keep caller input on stdin. Match init and terminal IDs and require the existing completion and exit checks. On Qwen, qualify ACP load and prompt under the same session policy, and keep the adapter-generated compaction input separate from ordinary literal prompts.
-
-## Output and attachments
-
-- Compile and validate schemas before submission using the existing validator. Keep schema processing local and reject schemas that require external retrieval. Send the schema via the verified provider mechanism. Accept the provider's final value from the authoritative result field or final assistant output for that route. Preserve text and existing streaming semantics. Report provider enforcement and local schema validation separately. A successful provider terminal with a missing, malformed, or schema-invalid result fails the output contract.
-- For a verified image route, preserve text and image part order and encode supported media from caller-owned bytes. Bound both decoded input and the encoded request, including data URL and JSON overhead. Reject unsupported media and oversized payloads before dispatch. Use generated images with known content for qualification and keep image bytes and URLs out of diagnostics.
+Repeat candidate probes under the final launch and policy. The initial Codex probe left configured MCP unresolved. Claude's early schema and resume probes used a different version and launch. Qwen's early ACP traces predate its final policy. Use the [reference model](../product-scope.md#decided--ask-before-changing) and an authorized endpoint for any Ollama recheck. Treat rejected Ollama requests as evidence for the recorded configuration.
 
 ## Decisions before session implementation
 
-- **Handle lifetime.** Confirm whether 1.0.0 requires continuation across application restarts. The existing opaque type can identify state after a provider process restarts. It can also be passed to another connector in the same application, so define how simultaneous mutations through independent connectors are serialized. A stable storage format and import/export API would need an explicit scope and security decision.
-- **Process lifetime.** Confirm the proposed approach of using short-lived processes for retained sessions where resume is proven. Verify whether any route can carry a nonpersistent session across turns while keeping provider retention disabled. If that requires a dedicated live process, agree on its ownership, capacity, idle lifetime, failure behavior, and cleanup before enabling the mode.
+The owner approved the following session contract for 1.0.0. See the [Phase 1 changelog](changelog.md).
 
-## Implementation and verification
+| Decision | Proposal and alternatives | What the choice determines |
+|---|---|---|
+| Handle lifetime and ownership | The owner chose opaque in-memory handles bound to the originating connector runtime and its clones for 1.0.0. A retained session can survive provider-process replacement where verified. | Verify clone resume and reject an independent connector before contacting the adapter. |
+| Process lifetime | Qualify retained sessions with one CLI process per operation where reload is proven. Defer dedicated processes and nonpersistent continuation. | Verify provider-process replacement, resume, clear, timeout, and cleanup. |
 
-1. Record the owner decisions and add sanitized traces for the candidate routes. Verify the exact native start, resume, output, and compaction contracts against the reference configuration. Record which combinations are eligible for live qualification.
-2. Add runtime contract coverage for scope and freshness, mismatch before dispatch, concurrent aliases, distinct sessions, cancellation, and ambiguous provider state. Test that one-shot behavior still uses fresh conversations and that logs omit native IDs, content, credentials, and private paths.
-3. Add route-specific fixture coverage for wrong IDs, missing policy evidence, retention mismatches, late events, schema failures, oversized images, compaction acknowledgement without completion, and process cleanup. Keep public capability reporting disabled until live qualification passes.
-4. Run opt-in live tests through `Connector::new()` in authorized disposable workspaces. Demonstrate a synthetic marker across a provider process restart, a fresh session after clear, correlated compaction where supported, a locally validated structured response, and recognition of a synthetic image. Record the CLI or server version, model, profile and workspace class, enabled combinations, terminal evidence, retention, usage where observed, and failures in the [evidence index](evidence/README.md).
-5. Run the [completion checklist](milestone-07-native-sessions-overview.md#completion-checklist) and pass the qualified matrix to P1-M8 for release qualification.
+`SessionOptions::persistent` authorizes provider retention and exposes a handle in memory. Codex saves history in its configured state directory. The adapter confirms that the thread is non-ephemeral on creation and resume. Require profile opt-in for a mode that retains history. Provider-process restart and application restart are separate acceptance cases.
+
+## Shared runtime and evidence
+
+| Area | Existing behavior and planned change |
+|---|---|
+| [Public API](../../src/api.rs) and [profile identity](../../src/profile.rs) | Reuse `Request`, `Part::Image`, `OutputMode::JsonSchema`, `SessionOptions`, and the opaque `SessionHandle`. Preserve binding to provider route, resolved profile, and model. Keep native references private. |
+| [Capability matching](../../src/runtime.rs) | The current matcher selects a capability by scope, model, observed version, and expiry. Extend it to match operation mode, effective policy and the full requested feature combination. Resolve ambiguous evidence to `Unknown`. |
+| [Admission](../../src/runtime.rs) | Share the matcher between readiness and submission. Revalidate on the actual execution path after queuing, before the route can deliver user input. Bound state-changing session opens with startup and admission limits, and own their cleanup on cancellation or drop. |
+| [Adapter records](../../src/runtime.rs) and [transport](../../src/transport.rs) | Extend `SessionWork`, `Work`, and `RecordKind` as needed for session ownership, authoritative structured values, and compaction evidence. Keep protocol correlation in adapters and reuse bounded I/O, stop, and cleanup. |
+
+The built-in entries qualify the exact observed release, model and policy listed in the live matrix. Each readiness check binds matching entries to the resolved profile scope and expires that observation after 60 seconds. The qualified release rows remain applicable while their version, model, transport, and policy checks still match. Recheck after admission and validate the actual provider process or endpoint before dispatch. Bump the profile revision when its executable or configuration changes at the same path. Keep the existing same-major rule for tool proofs.
+
+Reserve admission capacity before checking optional requests. An immediately admitted request can reuse its unexpired observation for startup. A queued request checks again when it acquires active capacity. Session opens check evidence under their active startup budget.
+
+Bootstrap qualification with an opt-in, test-only candidate evidence entry. Exercise `Connector::new()` and the same matcher, admission, policy, and adapter paths used by callers. Promote the entry to the built-in table after the live checks pass. Keep any test-only evidence out of normal builds.
+
+Use `check` as a per-capability summary for the default model, with documentation pointing to qualified modes. Checking readiness sends no inference input. A verified summary means there is an applicable qualified mode for that capability, subject to that mode's documented prerequisites. Submission requires a matching row for the specific operation and combination. Test image with schema, each with a session, retained versus nonpersistent, and an explicit model override. `Unsupported` describes an established limitation in scope. `Unknown` includes absent, expired, ambiguous, or out-of-scope evidence. Both reject requests that require the capability.
+
+## Session lifecycle
+
+1. **Start and resume.** Validate scope, model, and retention permissions before creating or loading provider state. Recheck the effective workspace, model, retention, tools, approval policy, and native identity before sending a turn. Prove what each route can establish before input. If a print-mode check depends on stdin, demonstrate with a loopback fixture that a mismatch cannot reach inference, or keep that session mode disabled. A start that reserves an ID locally must have documented first-send behavior and must prove that clear creates a separate conversation.
+2. **Send and compact.** Accept new user input bound to the session's model. Serialize resume, send, and compact for every supported alias. Hold the reservation through reconciliation and cleanup. Dispatch turn input only on first poll of the exchange. Test that cancelling queued work prevents dispatch.
+3. **Reconcile.** Treat an acknowledgement as acceptance. Compaction succeeds only with the route's correlated completion marker and successful terminal. A known provider failure is reported as such. An unresolved send or compact after possible dispatch returns the existing uncertain outcome without automatic replay. An unresolved open returns an error, exposes no handle, and records any known cleanup result. Preserve completion that wins a cancellation race and release capacity after bounded cleanup.
+4. **Clear.** Return a replacement with a distinct native ID using the same resolved profile and session options. A failed clear leaves the existing handle usable subject to provider state. The previous history remains under provider retention.
+
+### Provider paths
+
+- **Codex.** Keep the P1-M6 worker pool on fresh ephemeral one-shot threads. Retained sessions reserve a local identity until the first send. That send creates the native thread on the same process that dispatches the user turn. Keep the native ID if the turn completed or may have changed provider history. An explicit rejection with no turn activity leaves the handle unbound. Later operations use separate processes and recheck the effective policy on resume. Compaction requires a completed item with an ID and a successful terminal on the same identified turn. Retained turns omit usage because the observed totals can include earlier turns.
+- **Claude.** Keep caller text on stdin and only pass the bound, validated session ID through CLI arguments. Verify the qualified launch when persistence is enabled. Match init and terminal identities and reuse the exit and completion rules. Use the terminal structured value for schema output and keep the literal-input protections.
+- **Qwen.** Run load and prompt in tool-free mode and verify that the mode is active for the loaded session before input. Route compaction through an adapter-owned operation and require both the scoped `done` update and the response to that prompt request. User-supplied slash commands remain subject to the literal-input policy. Label any provider compression estimate as an estimate.
+
+## Output and attachments
+
+- Compile the schema before submission using the existing validator with retrieval disabled. Reject schemas requiring external retrieval. Preserve provisional streaming and validate the authoritative final value independently of accumulated text. Populate `Outcome::structured` only after validation. If the provider reports success and the value is missing, malformed, oversized, or invalid, keep the provider terminal visible and fail the local output contract.
+- For an enabled image route, validate supported media and preserve the order of text and image parts. Apply decoded input and encoded wire limits before dispatch, including data URL and JSON overhead. Use caller bytes and the qualified inline representation. Keep bytes, URLs, and raw provider payloads out of diagnostics.
+
+## Verification and release handoff
+
+| Case | Acceptance evidence |
+|---|---|
+| Contract and negative cases | Use [runtime fixtures](../../src/runtime/tests.rs), scripted peers, and the [offline fixture inventory](evidence/offline-fixtures.md). Cover evidence mismatch before dispatch, concurrent aliases and independent sessions, stale evidence after queueing, wrong IDs, missing or conflicting policy, no compaction marker, late events, dropped operations, and cleanup. Verify the existing text paths still use fresh conversations. |
+| Native lifecycle | Through `Connector::new()`, seed a synthetic marker, send new input, exercise resume across provider-process restart for the retained mode, and verify clear creates an isolated conversation. For a qualified nonpersistent mode, verify multiple turns, no handle exposure, no retained history under the recorded policy, and child cleanup. Check policy on resume and after process replacement. |
+| Compaction | Through `Session::compact`, require the recorded marker and terminal, then send a follow-up in the same conversation. Record usage only where observed. |
+| Structured output | Submit a schema with a decisive acceptance condition. Assert the provider's successful terminal and locally validated value. For a streaming row, consume provisional events and compare the final outcome with the authoritative value. |
+| Image input | Send generated images with differing known visual content under the same text prompt. Require the answer to track the pixels and the route to complete successfully. Qualify each published combination separately. |
+
+Use authorized disposable workspaces, synthetic inputs, and bounded live runs. Count provider attempts including retries and any observed startup inference against the agreed budget. Record sanitized version and protocol, model, profile/workspace class, tool and retention policy, request mode and feature combination, evidence date and validity rule, terminal and cleanup observations, and disposition in the [evidence index](evidence/README.md). Keep native IDs, paths, prompts, output, and credentials out of published traces. Pass this matrix and the rerun criteria to [P1-M8](milestone-08-release-qualification-architecture.md#candidate-and-compatibility-matrix).

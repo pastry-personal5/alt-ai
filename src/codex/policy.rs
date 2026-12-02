@@ -129,10 +129,17 @@ pub(super) fn launch_args(profile: &ResolvedProfile, catalog_path: Option<&str>)
     args
 }
 
+pub(super) enum Conversation<'a> {
+    Ephemeral,
+    Retained,
+    Resume(&'a str),
+}
+
 pub(super) async fn prepare(
     worker: &mut Worker,
     profile: &ResolvedProfile,
     model: &str,
+    conversation: Conversation<'_>,
 ) -> Result<Thread, PrepareError> {
     let config = config(profile);
     let workspace = config.cli.workspace.to_str().expect("validated workspace");
@@ -203,22 +210,26 @@ pub(super) async fn prepare(
             }),
         );
     }
-    let thread = call(
-        worker,
-        "thread/start",
-        json!({
-            "cwd":workspace,"model":model,"ephemeral":true,
-            "sandbox":"read-only","approvalPolicy":"never",
-            "config":{"mcp_servers":servers}
-        }),
-        true,
-    )
-    .await?;
+    let ephemeral = matches!(conversation, Conversation::Ephemeral);
+    let mut params = json!({
+        "cwd":workspace,"model":model,"sandbox":"read-only",
+        "approvalPolicy":"never","config":{"mcp_servers":servers}
+    });
+    let method = if let Conversation::Resume(id) = conversation {
+        params["threadId"] = json!(id);
+        params["excludeTurns"] = json!(true);
+        "thread/resume"
+    } else {
+        params["ephemeral"] = json!(ephemeral);
+        "thread/start"
+    };
+    let thread = call(worker, method, params, true).await?;
     let id = thread["thread"]["id"]
         .as_str()
         .filter(|id| !id.is_empty())
         .ok_or_else(rejected)?;
-    if thread["thread"]["ephemeral"] != true
+    if matches!(conversation, Conversation::Resume(expected) if id != expected)
+        || thread["thread"]["ephemeral"] != ephemeral
         || thread["sandbox"]["type"] != "readOnly"
         || thread["approvalPolicy"] != "never"
         || thread["cwd"] != workspace

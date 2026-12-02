@@ -58,6 +58,16 @@ impl Peer {
     }
 
     async fn prepare(&mut self, model: &str, thread: &str) {
+        self.prepare_conversation(model, thread, Conversation::Ephemeral)
+            .await;
+    }
+
+    async fn prepare_conversation(
+        &mut self,
+        model: &str,
+        thread: &str,
+        conversation: Conversation<'_>,
+    ) {
         let hooks = self.expect("hooks/list").await;
         let workspace = &hooks["params"]["cwds"][0];
         self.reply(
@@ -75,17 +85,24 @@ impl Peer {
             json!({"config":{"mcp_servers":{"a.b":{}, "a b":{}}}}),
         )
         .await;
-        let start = self.expect("thread/start").await;
-        assert_eq!(
-            start["params"],
-            json!({"cwd":workspace,"model":model,"ephemeral":true,
+        let mut expected = json!({"cwd":workspace,"model":model,
             "sandbox":"read-only","approvalPolicy":"never","config":{"mcp_servers":{
-            "a.b":{"enabled":false},"a b":{"enabled":false}}}})
-        );
+            "a.b":{"enabled":false},"a b":{"enabled":false}}}});
+        let ephemeral = matches!(conversation, Conversation::Ephemeral);
+        let method = if let Conversation::Resume(id) = conversation {
+            expected["threadId"] = json!(id);
+            expected["excludeTurns"] = json!(true);
+            "thread/resume"
+        } else {
+            expected["ephemeral"] = json!(ephemeral);
+            "thread/start"
+        };
+        let start = self.expect(method).await;
+        assert_eq!(start["params"], expected);
         self.reply(
             &start,
             json!({"cwd":workspace,"model":model,"sandbox":{"type":"readOnly"},
-            "approvalPolicy":"never","thread":{"ephemeral":true,"id":thread}}),
+            "approvalPolicy":"never","thread":{"ephemeral":ephemeral,"id":thread}}),
         )
         .await;
         let inventory = self.expect("mcpServerStatus/list").await;
@@ -2011,5 +2028,321 @@ async fn codex_dropped_readiness_closes_pending_worker() {
         result = received => result.unwrap(),
     }
     drop(check);
+    provider.await.unwrap();
+}
+
+#[tokio::test]
+async fn codex_compaction_requires_a_completed_item_on_the_matching_turn() {
+    for (started, marker, id, valid) in [
+        (true, None, "marker", false),
+        (true, Some("other-turn"), "marker", false),
+        (true, Some("compaction-turn"), "", false),
+        (true, Some("compaction-turn"), "marker", true),
+        (false, None, "marker", false),
+    ] {
+        let dirs = FixtureDirs::new();
+        let (adapter, mut launches) = fixture();
+        let provider = tokio::spawn(async move {
+            let mut peer = launches.recv().await.unwrap();
+            let thread = "retained";
+            let turn = "compaction-turn";
+            peer.initialize("alt-ai/0.172.0").await;
+            peer.prepare_conversation("gpt-5.6-luna", thread, Conversation::Resume(thread))
+                .await;
+            let start = peer.expect("thread/compact/start").await;
+            assert_eq!(start["params"], json!({"threadId":thread}));
+            if started {
+                peer.notify(
+                    "turn/started",
+                    json!({"threadId":thread,"turn":{"id":turn,"status":"inProgress"}}),
+                )
+                .await;
+            }
+            peer.reply(&start, json!({})).await;
+            if let Some(marker_turn) = marker {
+                peer.notify(
+                    "item/completed",
+                    scoped(
+                        thread,
+                        marker_turn,
+                        json!({"item":{"id":id,"type":"contextCompaction"}}),
+                    ),
+                )
+                .await;
+            }
+            if started && !id.is_empty() {
+                peer.complete(thread, turn, "completed").await;
+            } else if !started {
+                for (method, params) in [
+                    (
+                        "item/completed",
+                        json!({"item":{"id":"marker","type":"contextCompaction"}}),
+                    ),
+                    ("turn/completed", json!({"turn":{"status":"completed"}})),
+                ] {
+                    peer.notify(
+                        method,
+                        json!({"threadId":thread,"item":params["item"],"turn":params["turn"]}),
+                    )
+                    .await;
+                }
+                peer.outgoing.shutdown().await.unwrap();
+            }
+            peer.closed().await;
+        });
+        let mut profile = profile(&dirs);
+        profile.model = "gpt-5.6-luna".into();
+        let ProfileConfig::Codex(config) = &mut profile.config else {
+            unreachable!()
+        };
+        config.cli.policy.allow_persistence = true;
+        let mut work = work(&profile, Request::default());
+        work.native_session = Some(SessionIdentity::Loaded("retained".into()));
+        work.compact = true;
+        let mut exchange = adapter.open(work).await.unwrap();
+        loop {
+            match exchange.next().await {
+                Ok(Some(Record {
+                    kind: RecordKind::Terminal { status, .. },
+                    ..
+                })) => {
+                    assert!(valid);
+                    assert_eq!(status, FinalStatus::Completed);
+                }
+                Ok(Some(_)) => {}
+                Ok(None) => {
+                    assert!(valid);
+                    break;
+                }
+                Err(error) => {
+                    assert!(!valid);
+                    assert_eq!(
+                        error,
+                        if started {
+                            Diagnostic::InvalidTerminal
+                        } else {
+                            Diagnostic::TransportFailed
+                        }
+                    );
+                    break;
+                }
+            }
+        }
+        assert!(exchange.cleanup().await);
+        provider.await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn codex_preserves_inline_image_order_and_enforces_the_encoded_limit() {
+    let dirs = FixtureDirs::new();
+    let profile = profile(&dirs);
+    let mut request = Request::text("before");
+    request.messages[0].parts.extend([
+        Part::Image {
+            media_type: "image/png".into(),
+            bytes: crate::media::RED_PNG.to_vec(),
+        },
+        Part::Text("after".into()),
+    ]);
+    let work = work(&profile, request);
+    let thread = Thread {
+        id: "fixture".into(),
+        model: profile.model,
+    };
+    let params = turn_params(&work, &thread).unwrap();
+    assert_eq!(
+        params["input"],
+        json!([
+            {"type":"text","text":"before"},
+            {"type":"image","url":format!("data:image/png;base64,{}", crate::media::base64(crate::media::RED_PNG))},
+            {"type":"text","text":"after"},
+        ])
+    );
+    let (adapter, _launches) = fixture();
+    let worker = (adapter.launch)(&work.profile, &work.model).await.unwrap();
+    let frame_bytes = json!({"id":1,"method":"turn/start","params":params})
+        .to_string()
+        .len()
+        + 1;
+    assert!(
+        worker
+            .check_prompt_size("turn/start", &params, frame_bytes)
+            .is_ok()
+    );
+    assert_eq!(
+        worker.check_prompt_size("turn/start", &params, frame_bytes - 1),
+        Err(Diagnostic::TransportFailed)
+    );
+}
+
+#[tokio::test]
+async fn codex_only_binds_a_retained_id_if_first_send_may_have_changed_history() {
+    let dirs = FixtureDirs::new();
+    let mut profile = profile(&dirs);
+    profile.model = "gpt-5.6-luna".into();
+    let ProfileConfig::Codex(config) = &mut profile.config else {
+        unreachable!()
+    };
+    config.cli.policy.allow_persistence = true;
+    let (adapter, mut launches) = fixture();
+    let provider = tokio::spawn(async move {
+        for thread in ["unpolled", "rejected", "ambiguous"] {
+            let mut peer = launches.recv().await.unwrap();
+            peer.initialize("alt-ai/0.172.0").await;
+            peer.prepare_conversation("gpt-5.6-luna", thread, Conversation::Retained)
+                .await;
+            if thread != "unpolled" {
+                let start = peer.expect("turn/start").await;
+                assert_eq!(start["params"]["threadId"], thread);
+                if thread == "rejected" {
+                    peer.send(json!({"id":start["id"],"error":{"code":-32602}}))
+                        .await;
+                } else {
+                    peer.outgoing.shutdown().await.unwrap();
+                }
+            }
+            peer.closed().await;
+        }
+    });
+    let identity = SessionIdentity::Deferred {
+        key: 1,
+        provider_id: Arc::default(),
+    };
+    for (index, expected) in [None, None, Some("ambiguous")].into_iter().enumerate() {
+        let mut work = work(&profile, Request::text("synthetic input"));
+        work.native_session = Some(identity.clone());
+        let mut exchange = adapter.open(work).await.unwrap();
+        match index {
+            0 => {
+                exchange.stop().await;
+                assert!(exchange.next().await.unwrap().is_none());
+            }
+            1 => assert!(matches!(
+                exchange.next().await.unwrap().unwrap().kind,
+                RecordKind::Terminal {
+                    status: FinalStatus::Failed,
+                    ..
+                }
+            )),
+            _ => assert!(matches!(
+                exchange.next().await,
+                Err(Diagnostic::TransportFailed)
+            )),
+        }
+        assert!(exchange.cleanup().await);
+        drop(exchange);
+        assert_eq!(identity.provider_id(), expected);
+    }
+    provider.await.unwrap();
+}
+
+#[tokio::test]
+async fn codex_optional_mode_remembers_a_scoped_model_reroute() {
+    let dirs = FixtureDirs::new();
+    let mut profile = profile(&dirs);
+    profile.model = "gpt-5.6-luna".into();
+    let (adapter, mut launches) = fixture();
+    let provider = tokio::spawn(async move {
+        let mut peer = launches.recv().await.unwrap();
+        peer.initialize("alt-ai/0.172.0").await;
+        peer.prepare("gpt-5.6-luna", "thread").await;
+        let start = peer.expect("turn/start").await;
+        assert_eq!(start["params"]["outputSchema"], json!({"type":"boolean"}));
+        peer.accept(&start, "turn").await;
+        for model in ["fallback", "gpt-5.6-luna"] {
+            peer.notify(
+                "model/rerouted",
+                scoped("thread", "turn", json!({"toModel":model})),
+            )
+            .await;
+        }
+        peer.complete("thread", "turn", "completed").await;
+        peer.closed().await;
+    });
+    let request = Request {
+        output: OutputMode::JsonSchema(json!({"type":"boolean"})),
+        ..Request::text("synthetic input")
+    };
+    let mut exchange = adapter.open(work(&profile, request)).await.unwrap();
+    loop {
+        let record = exchange.next().await.unwrap().unwrap();
+        if let RecordKind::Terminal {
+            status, diagnostic, ..
+        } = record.kind
+        {
+            assert_eq!(status, FinalStatus::Completed);
+            assert_eq!(diagnostic, Some(Diagnostic::ModelUnavailable));
+            break;
+        }
+    }
+    assert!(exchange.cleanup().await);
+    provider.await.unwrap();
+}
+
+#[tokio::test]
+async fn codex_schema_validates_the_completed_item_independently_of_streamed_text() {
+    let dirs = FixtureDirs::new();
+    let mut profile = profile(&dirs);
+    profile.model = "gpt-5.6-luna".into();
+    let (adapter, mut launches) = fixture();
+    let connector = Connector::test_adapter(adapter);
+    let provider = tokio::spawn(async move {
+        let mut peer = launches.recv().await.unwrap();
+        peer.initialize("alt-ai/0.172.0").await;
+        let account = peer.expect("account/read").await;
+        peer.reply(&account, json!({"requiresOpenaiAuth":false}))
+            .await;
+        let models = peer.expect("model/list").await;
+        peer.reply(&models, json!({"data":[{"model":"gpt-5.6-luna"}]}))
+            .await;
+        peer.closed().await;
+
+        let mut peer = launches.recv().await.unwrap();
+        peer.initialize("alt-ai/0.172.0").await;
+        peer.prepare("gpt-5.6-luna", "thread").await;
+        let start = peer.expect("turn/start").await;
+        peer.accept(&start, "turn").await;
+        peer.notify(
+            "item/agentMessage/delta",
+            scoped(
+                "thread",
+                "turn",
+                json!({"itemId":"answer","phase":"final_answer","delta":"0"}),
+            ),
+        )
+        .await;
+        peer.notify(
+            "item/completed",
+            scoped(
+                "thread",
+                "turn",
+                json!({"item":{
+                    "id":"answer","type":"agentMessage","phase":"final_answer","text":"42"
+                }}),
+            ),
+        )
+        .await;
+        peer.complete("thread", "turn", "completed").await;
+        peer.unsubscribe("thread").await;
+        peer.closed().await;
+    });
+    let request = Request {
+        output: OutputMode::JsonSchema(json!({"const":42})),
+        ..Request::text("synthetic input")
+    };
+    let operation = connector.run_once(profile, request).await.unwrap();
+    let mut events = operation.events().unwrap();
+    let mut provisional = String::new();
+    while let Some(event) = events.recv().await {
+        if let Event::Text(delta) = event {
+            provisional.push_str(&delta);
+        }
+    }
+    let outcome = operation.result().await;
+    assert_eq!(provisional, "0");
+    assert_eq!(outcome.status, FinalStatus::Completed);
+    assert_eq!(outcome.structured, Some(json!(42)));
+    drop(connector);
     provider.await.unwrap();
 }

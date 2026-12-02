@@ -94,3 +94,10 @@ The Claude terminal table combines sanitized observed frames and synthetic test 
 | First poll, early notifications, cumulative usage, terminal outcomes, and cancellation | [Codex scripted tests](../../../src/codex/tests.rs) |
 | Thread policy checks, tool request denial, idle retirement, reuse, and readiness | [Codex scripted tests](../../../src/codex/tests.rs) |
 | Readiness retires invalid RPC streams, preparation rejects disallowed tool activity, and transport loss is retried only when kept events show no applicable policy violation | `codex_readiness_retires_an_invalid_rpc_stream`, `policy_rejects_unconfirmed_threads`, `codex_does_not_retry_transport_loss_after_observing_a_policy_violation`, and `codex_retries_once_if_a_reused_worker_loses_transport_before_thread` in the [Codex scripted tests](../../../src/codex/tests.rs) |
+
+## P1-M7 cases
+
+- [Runtime fixtures](../../../src/runtime/tests.rs) verify connector-bound handles, serialized aliases, authoritative structured output, rejection of external schema retrieval, optional readiness checks subject to admission capacity, ambiguous evidence, and evidence changes while a request is queued.
+- [Codex scripted peers](../../../src/codex/tests.rs) verify structured results when provisional text differs, ordered image encoding and exact frame bounds, retained first-send cancellation and rejection, native ID preservation after ambiguous dispatch, compaction marker and turn correlation, and model reroutes during optional work.
+- [Ollama fixtures](../../../src/ollama/tests.rs) verify the trailing-PNG input shape, the encoded request body limit, and rejection of a model mismatch during an image response. [Media fixtures](../../../src/media.rs) check PNG container boundaries.
+- The standard offline gate exercises the existing one-shot, stream, cancellation, process cleanup, and tool policy regressions. The separate [live evidence](optional-capabilities.md) records the enabled scopes.
