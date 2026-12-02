@@ -1,18 +1,18 @@
-# P1-M5 — CLI supervision, Qwen Code, and Claude Code architecture
+# P1-M5 — Shared CLI supervision and Claude Code text architecture
 
 Status: Active
 
-Add Claude Code and Qwen Code adapters behind the existing `Adapter` and `Exchange` boundary, with tools that stay off until live tests prove their limits. The [overview](milestone-05-cli-connectors-overview.md) has the scope, sequence, and completion checklist. Provider behavior that hasn't been tested is listed as a check.
+Qualify Claude Code print mode for text behind the existing `Adapter` and `Exchange` boundary. This plan also retains the shared CLI controls and earlier design evidence used by [Qwen ACP text](milestone-11-qwen-acp-text-architecture.md) and [CLI tool qualification](milestone-12-cli-tool-qualification-architecture.md). The [overview](milestone-05-cli-connectors-overview.md) defines what closes P1-M5.
 
 ## Approaches
 
-The project owner chose the first option in each row.
+The table records owner decisions for P1-M5 and its follow-ups.
 
 | Decision | Chosen | Alternatives | Why |
 |---|---|---|---|
 | CLI secrets | Each CLI's own login or configuration | Pass keys to Claude only, or to both CLIs | GU's adapters pass no keys. `ANTHROPIC_API_KEY` overrides a Claude subscription login in print mode. The Qwen docs we checked describe no way to hide keys from tools. Apps that supply their own keys must wait. |
 | Tools | Allowlisted tools on both routes, covering file reads, web, edits, and commands | No tools, or Claude tools only | Apps need all four kinds of access. Each needs live tests on both CLIs. |
-| Milestone | Everything in P1-M5 | A tools milestone before or after Codex | The owner kept the current milestone numbers. One blocked tool can hold up the milestone. |
+| Milestones | Qualify text on each CLI independently. Move Qwen ACP text to P1-M11 and tool qualification to P1-M12. | Require both CLIs and every core tool for P1-M5 | Each text route can ship once its own live and offline evidence passes. |
 | Containment | Each CLI's own controls, with live proof for each tool | An `alt-ai` sandbox, or leave isolation to the caller | Tools stay off without proof. A sandbox around the whole CLI can't separate tools from the login and model connection that the CLI needs. |
 | Visibility | Tool name, start, and result | Approve each call, or report only `Progress` | Apps can show activity without handling approvals or private arguments. |
 | Command network | None, except for opted-in Qwen commands | Listed domains, or full access | This is the simplest limit to test, and it limits leaks. Commands that download or use local services will fail. |
@@ -21,7 +21,7 @@ The project owner chose the first option in each row.
 | Qwen commands | Available only if the app accepts the risk | Finish without them, wait for Qwen, or build a runner | No way to enforce the network and login limits was found in [Qwen `0.26.4`](#qwen-code-findings). The other options kept the limits. |
 | Denied calls | Deny and continue | Stop and fail | One out-of-bounds attempt doesn't waste the run, and the diagnostic tells the app. |
 | Message roles | User messages only | System messages on Claude only, or on both CLIs | Both routes work the same way, and instructions stay out of process arguments. Installed Claude help mentions `--system-prompt-file`, but it hasn't been tested. Qwen's help showed only command-line options. Neither route has a verified way to send assistant history. |
-| Stage passes | The [core tools](#candidate-tools) on each CLI | Every candidate, or one tool per kind of access | Each CLI gets the main features, and an optional tool can't keep the milestone open. |
+| Tool milestone gate | The [core tools](#candidate-tools) on each CLI in P1-M12 | Every candidate, or one tool per kind of access | Optional tools can stay disabled. |
 | Qwen tool list unavailable | Refuse every request, including text-only ones | Allow text on exact tested versions, or allow it with a warning | Without the list, a tool missing from the block list could run. A Qwen update can stop every Qwen request until `alt-ai` is fixed or the app goes back to a working version. |
 
 ### Other approved choices
@@ -37,7 +37,7 @@ The owner approved these as part of the plan:
 
 ## Evidence so far
 
-The findings below come from vendor docs, installed help, and installed code read on 2026-12-01. The linked live records cover earlier command shapes. Stage 1 verifies the launch and protocol assumptions for this plan. Scripted peers verify library behavior, and live tests in Tasks 8–11 qualify individual tools.
+The findings below come from vendor docs, installed help, and installed code read on 2026-12-01. The linked live records cover earlier command shapes. Stage 1 verifies the launch and protocol assumptions for this plan. Scripted peers verify library behavior, and live tests in [P1-M12](milestone-12-cli-tool-qualification-architecture.md) qualify individual tools.
 
 ### Claude Code findings
 
@@ -72,7 +72,7 @@ Qwen Code `0.26.4` is installed, which matches the [earlier record](evidence/qwe
 
 Use throwaway programs outside the repository, disposable workspaces, and synthetic content. Keep only sanitized results and protocol fixtures. These checks add no product code. Live requests use the owner's Claude subscription and the local Qwen model.
 
-Record the CLI version, model when applicable, date, launch shape, check, and observation. A failed or inconclusive startup, text, or tools-off check blocks the affected adapter if it cannot satisfy the existing contract. A failed or inconclusive tool check blocks that tool and goes to the owner if the tool is core. A missing cancellation marker follows the unconfirmed-stop outcome below.
+For P1-M5 run the Claude text launch, child environment, stdin, interrupt, literal prompt, workspace settings, startup failure, and tools-off checks. The Qwen checks inform P1-M11. Tool-enabled launch, tool denials, actual tool records, and command-process work continue in P1-M12. Record the CLI version, model when applicable, date, launch shape, check, and observation. A failed or inconclusive startup, text, or tools-off check blocks the affected adapter if it cannot satisfy the existing contract. A failed or inconclusive tool check blocks that tool and goes to the owner if the tool is core. A missing cancellation marker follows the unconfirmed-stop outcome below.
 
 | Check | What must be true | If it isn't |
 |---|---|---|
@@ -94,6 +94,12 @@ Record the CLI version, model when applicable, date, launch shape, check, and ob
 | Command processes | Record each command's parent and process group. Check whether commands stop when the CLI gets `SIGTERM`, and what survives `SIGKILL`. | See [processes and I/O](#processes-and-io). |
 
 If a check is unclear, treat it as failed. Run the process checks with harmless commands, such as `sleep`. Use test accounts or metadata-only checks for logins. Never print a secret, and ask the owner before adding a sentinel file to a real login directory.
+
+### Recorded wire fields
+
+- Claude `2.1.333` init uses `session_id`, `model`, `tools`, and `mcp_servers`. Text arrives in `stream_event.event.delta` with type `text_delta`. A fake-model success confirmed `is_error: false` and `terminal_reason: completed`. The matched failed result observed in the exact child environment used `terminal_reason: api_error` with `api_error_status: null`. A direct SIGINT during the fake-model text stream exited `0` and recorded `terminal_reason: aborted_streaming` with `is_error: true`.
+- Qwen `0.26.4` initialize reports `protocolVersion` and `agentInfo.version`. The corrected launch returned `sessionId`, `modes.currentModeId: default`, and `models.currentModelId: qwen3.6:35b-a3b(openai-responses)`. Pointing `QWEN_HOME` at the login home reproduced authentication error `-32000`. The tested tool and MCP status methods report workspace state. A session-scoped inventory and verified approval target fields remain open.
+- Candidate tests exercise only the recorded launch, framing, and preflight behavior plus synthetic terminal failure cases. Live outcomes and remaining gaps are in the [Claude evidence](evidence/claude-code.md#p1-m5-launch-and-readiness) and [Qwen evidence](evidence/qwen-code.md#p1-m5-preflight).
 
 ## Affected code
 
@@ -190,7 +196,7 @@ To prove a tool, add a candidate row in the working copy and run the live test t
 
 ### Candidate tools
 
-Stage 1 must confirm these names and what each tool does. They aren't enabled until they pass. The 13 core tools, 7 for Claude and 6 for Qwen, must pass before P1-M5 is Done. Test the 4 optional tools too, where the approved launch makes them available. If one fails, record why and leave it off. It doesn't hold up the milestone. Changing the core tools needs the owner's approval.
+P1-M12 must confirm these names and what each tool does. They aren't enabled until they pass. The 13 core tools, 7 for Claude and 6 for Qwen, must pass to complete P1-M12. Test the 4 optional tools too, where the approved launch makes them available. If one fails, record why and leave it off. It doesn't hold up the milestone. Changing the core tools needs the owner's approval.
 
 | Access | Claude | Qwen |
 |---|---|---|
@@ -233,7 +239,7 @@ claude --print --verbose --input-format text --output-format stream-json
   --settings <generated JSON>
 ```
 
-Set `DISABLE_AUTOUPDATER=1`, as GU does. Build the settings with `serde_json`. Stage 1 must confirm each key, path format, and how the settings combine:
+Set `DISABLE_AUTOUPDATER=1`, as GU does. On macOS, callers using the existing Claude login supply the short account name for `login_home` as `USER` in the profile's `environment`. The same environment applies to readiness and print mode. [Login environment evidence](evidence/claude-code.md#login-environment-correction). Build the settings with `serde_json`. Stage 1 must confirm each key, path format, and how the settings combine:
 
 - **File tools:** set `permissions.blockReadsOutsideWorkingDirectories`. Add explicit deny rules for the login and configuration paths and the protected names. Escape or reject paths that contain rule syntax, and test them.
 - **Approvals:** add allow rules only for tools in both `allowed_tools` and the table. Limit `Edit` and `Write` to the workspace. Don't add a general allow rule.
@@ -247,19 +253,19 @@ Claude reports its tools only after it receives the prompt. If its init record l
 
 ```text
 qwen --acp --safe-mode --approval-mode default --chat-recording=false
-  --model <model> --exclude-tools <every known tool that isn't allowed>
+  --model=<model> --exclude-tools <every known tool that isn't allowed>
 ```
 
-Set `QWEN_TELEMETRY_ENABLED=0`, and set `QWEN_HOME` to the resolved configuration directory, as GU does. Get the list of known tools from the tested CLI version and update it with each recorded version. Don't use `--allowed-tools`, because it skips approval.
+Set `QWEN_TELEMETRY_ENABLED=0`, and set `QWEN_HOME` to the resolved configuration override or `login_home/.qwen`. The path identifies the directory containing Qwen settings. [Qwen launch evidence](evidence/qwen-code.md#configuration-directory-correction). Get the list of known tools from the tested CLI version and update it with each recorded version. Don't use `--allowed-tools`, because it skips approval.
 
-In `open`, under the startup deadline:
+Before spawning Qwen, reject tool names absent from the proven-tools table. In `open`, under the startup deadline:
 
 1. Send `initialize` without `fs` or `terminal` capabilities. Require the supported protocol version. Read the CLI version from this process, so it describes the process that gets the prompt. If it isn't reported, use the bounded `--version` probe and record that the launcher could change between the two processes.
 2. Check `allowed_tools` against the table.
 3. Send `session/new` with the workspace and an empty MCP server list. Require a non-empty session ID. Require the `default` approval mode and the requested model. Only remove the model's authentication suffix if stage 1 confirms its format. A different model is `ModelUnavailable`.
 4. Request the tool list. Every enabled tool must be in `allowed_tools` or be an exception that stage 1 proved. Every allowed tool must also be enabled. Confirm separately that MCP is off.
 
-If step 2 or 4 fails, including because the tool status request fails, `open` returns `ToolUnavailable`. Other failed steps return `TransportFailed`, except where this plan names a different diagnostic. In every case, the outcome is `rejected` because no prompt was sent.
+If step 2 or 4 fails, including because the tool status request fails, `open` returns `ToolUnavailable`. Other failed steps return `TransportFailed`, except where this plan names a different diagnostic. If cleanup cannot confirm that the owned processes exited, `open` reports `CleanupFailed` as its startup diagnostic. In every case, the outcome is `rejected` because no prompt was sent.
 
 A tool list check before the prompt can't detect tools registered during the turn. The adapter also treats any record that proves an unlisted tool ran as a violation.
 
@@ -386,20 +392,20 @@ Run the Claude probes with the same environment and settings where supported. Cl
 
 ## Implementation and verification
 
-**Goal:** Add tool-controlled Claude Code and Qwen Code connectors behind the existing API.
+**Goal:** Finish shared supervision and qualify Claude Code text with tools off.
 
 **Architecture:** Both adapters use one `CliPipe`, which owns the process, its output records, and its unsent input. Adapters decode provider records and confirm limits. The runtime applies the profile policy and decides the outcome.
 
 **Tech Stack:** Rust 2024, with the existing Tokio, `serde_json`, and `libc` dependencies.
 
-**Spec:** This document and the [overview](milestone-05-cli-connectors-overview.md). Task 1 is stage 1, and Tasks 2–5 are stage 2. Tasks 6–12 are stages 3–9, in order.
+**Spec:** This document and the [overview](milestone-05-cli-connectors-overview.md). P1-M5 uses the Claude text portion of Task 1, shared Tasks 2–5, and Tasks 6 and 12. Qwen and tool activation work follow their own milestone plans.
 
 ### Global constraints
 
 - Don't add dependencies without the owner's approval.
 - Target macOS 27.2.1 on arm64. The installed versions are Claude `2.1.333` and Qwen `0.26.4`.
 - Don't write prompt bytes before the first poll of `Exchange::next`. Dropping a `next()` future must not lose or repeat data.
-- Keep both proven-tool tables empty until Tasks 8–11. Don't add a way to bypass them at runtime.
+- Keep both proven-tool tables empty until P1-M12 qualifies individual tools. Don't add a way to bypass them at runtime.
 - Keep prompts, output, tool arguments, secrets, raw errors, and private paths out of logs, diagnostics, and formatted values.
 - Use signals or pipe messages, not sleeps, to control test ordering. Use short real deadlines for process tests.
 - Run live tests within the owner's approved scope and Claude turn budget. Give each test a disposable workspace. Reuse approval when it already covers a rerun.
@@ -421,17 +427,17 @@ Run the Claude probes with the same environment and settings where supported. Cl
 ### Task 1: Check the CLIs
 
 **Files:**
-- Create: `tests/fixtures/cli/claude/{text,interrupt,tool,denied}.ndjson` and `tests/fixtures/cli/qwen/{startup,text,cancelled,tool,denied}.ndjson`
+- Add sanitized Claude text and interrupt records under `tests/fixtures/cli/claude/` as needed.
 - Modify: `docs/phase-1/evidence/{claude-code,qwen-code,offline-fixtures}.md`, `docs/phase-1/milestone-05-cli-connectors-architecture.md`, `docs/phase-1/phase-1.md`, and `docs/phase-1/changelog.md`
 
-**Deliverables:** Sanitized fixtures and a `Recorded wire fields` section in this document. List the observed field or method for each wire-dependent check and supported outcome. Record missing evidence explicitly, including for the Qwen tool list and target paths in approval requests. Also record any extra variables to block, prompt forms to reject, known Qwen tools, and tool exceptions.
+**Deliverables:** Sanitized fixtures and a `Recorded wire fields` section in this document. List the observed field or method for each wire-dependent check and supported outcome. Record missing Claude text evidence explicitly, along with any extra variables to block and prompt forms to reject.
 
 - [ ] **Step 1:** Mark P1-M5 `Active` in the phase table when Task 1 begins. Confirm the approved scope and turn limit before live checks. Use synthetic sentinels and obtain specific approval for any sentinel in a real login directory.
 - [ ] **Step 2:** Build throwaway probes in the scratch directory. Run the checks that don't need a model: launch settings, startup, MCP, hooks, workspace settings, first poll, and the tool list. Use a local fake model endpoint where the check needs one.
-- [ ] **Step 3:** Run the live checks for login, literal prompts, interrupts, denials, tool records, and command processes. Record a pass, failure, or unclear result for each one.
+- [ ] **Step 3:** Run the Claude text checks for login, literal prompts, interrupts, tools off, MCP and hooks off, and cleanup. Record a pass, failure, or unclear result for each one.
 - [ ] **Step 4:** Replace IDs, paths, and content in the fixtures with fixed placeholders. Run `rg -l '/Users/|@gmail|sk-|Bearer ' tests/fixtures/cli` to report matching filenames only. Expect no matches, then review each fixture for private data.
 - [ ] **Step 5:** Add `Recorded wire fields` and the evidence. Remove each optional outcome row that has no recorded or installed definition.
-- [ ] **Step 6:** Apply each check's stated failure action. Record owner decisions where required. Start Task 6 or 7 once its text-route prerequisites are met, including proof that tools and MCP are off. Shared work can proceed while provider checks are pending. Tasks that consume recorded wire fields or launch rules depend on those specific results.
+- [ ] **Step 6:** Apply each check's stated failure action. Record owner decisions where required. Complete Task 6 once Claude meets the text-route prerequisites, including proof that tools and MCP are off. Shared work can proceed while provider checks are pending. Tasks that consume recorded wire fields or launch rules depend on those specific results.
 - [ ] **Step 7:** Suggested commit: `test(cli): record provider protocol checks`.
 
 ### Task 2: Fix process cleanup
@@ -646,112 +652,49 @@ struct ClaudeExchange { /* private */ }
 impl ClaudeExchange { fn new(pipe: CliPipe, work: Work) -> Self; }
 ```
 
-- [ ] **Step 1:** Add `claude_launch_is_exact`. Assert the complete argument list from [Claude launch](#claude-launch) for a text-only profile, and for `Read` with synthetic tool names passed to the launch code. Parse the settings JSON and assert its complete value using Task 1's fields. Assert that the prompt isn't in the arguments or environment.
-- [ ] **Step 2:** Add `claude_paths_cannot_change_rules`. Use workspaces that contain spaces, `*`, `?`, `[`, `(`, `)`, `!`, and a newline. Use Task 1's recorded escape for each one. If it didn't prove an escape, expect `ToolUnavailable` for tool-enabled profiles. Text-only profiles must still keep every deny rule.
+- [ ] **Step 1:** Add `claude_launch_is_exact`. Assert the complete argument list from [Claude launch](#claude-launch) for a text-only profile. Parse the settings JSON and assert its complete value using Task 1's fields. Assert that the prompt isn't in the arguments or environment.
+- [ ] **Step 2:** Add `claude_paths_cannot_change_rules`. Use workspaces that contain spaces, `*`, `?`, `[`, `(`, `)`, `!`, and a newline. Use Task 1's recorded escape for each one. Assert the text-only launch keeps every deny rule.
 - [ ] **Step 3:** Add `claude_sends_once_after_first_poll` with a scripted pipe. Before the first poll, assert that no bytes were written. After a dropped first poll, assert that the prompt is sent exactly once, followed by EOF. Use two messages with two parts each, and expect `"ab\n\ncd"`. Also remove the executable after the profile is resolved, and assert `Rejected` with `TransportFailed`.
 - [ ] **Step 4:** Add `claude_outcomes`, with one case for each kept row in [Claude outcomes](#claude-outcomes), using Task 1's fixtures. Assert the status, `provider_status`, and diagnostics. Include zero, non-zero, and signal exits, a result before init, mismatched IDs, duplicate results, EOF, and a process that stays open after its result.
 - [ ] **Step 5:** Add `claude_text_is_not_repeated`. Cover deltas with the assistant and result text, a result with no deltas, thinking, split UTF-8, and unknown events. Each case expects the answer text exactly once.
 - [ ] **Step 6:** Add `claude_tool_policy_is_enforced`. An unexpected tool or MCP server in init, subagent output, an unlisted call that runs, and a denied call that runs each produce `Violation`. An unlisted call that only gets denied produces one `Denied { tool: None }`. Denials in both the stream and result are reported once per call ID. Cover two calls to the same tool at once, with one denied.
 - [ ] **Step 7:** Add `claude_stop_waits_for_its_result`. Cover a confirmed interrupt, a completed result that wins, EOF, and a stop timeout. Assert that `stop()` interrupts only once, and that cleanup stops the process.
-- [ ] **Step 8:** Add `claude_check_runs_no_prompt` for every row in [Readiness](#readiness). Include malformed and oversized output, login states, a dropped check, and every `tools` value except the one for other providers. Assert that the fake CLI runs only the recorded probe commands. Remove only the exact ` (Claude Code)` suffix before calling `Version::parse`, so `2.1.333 (Claude Code)` becomes `Version(2, 1, 333)`. With tools allowed, any other suffix or a prerelease gives `tools: Unknown`, and `open` returns `ToolUnavailable`. For image, schema, and non-persistent session requests, assert `CapabilityUnavailable` without calling `open`. Assert that `check()` reports every capability as `Unknown`.
-- [ ] **Step 9:** Run `cargo test --lib claude::tests`. Expect the tests to fail because the adapter doesn't exist. Implement the Claude sections above. `open` probes the version and calls `check_tools` only if tools are allowed, then starts `CliPipe`. Cleanup uses three quarters of the selected cleanup budget, so it finishes before the runtime's timeout.
-- [ ] **Step 10:** Run `cargo test --lib claude::tests`. Expect every test to pass. Register `Claude` in both constructors. Rename `Connector::ollama` to `built_in`, because it now registers more than Ollama. Use Codex in tests that expect `AdapterUnavailable`.
+- [ ] **Step 8:** Add `claude_check_runs_no_prompt` for every row in [Readiness](#readiness). Include malformed and oversized output, login states, a dropped check, and the tool stage for empty and unproven allowlists. Assert that the fake CLI runs only the recorded probe commands. Remove only the exact ` (Claude Code)` suffix before calling `Version::parse`, so `2.1.333 (Claude Code)` becomes `Version(2, 1, 333)`. Version eligibility for enabled tools is covered by P1-M12. For image, schema, and non-persistent session requests, assert `CapabilityUnavailable` without calling `open`. Assert that `check()` reports every capability as `Unknown`.
+- [ ] **Step 9:** Run `cargo test --lib claude::tests`. Extend the existing candidate and verify the Claude text cases above. `open` probes the version and calls `check_tools` only if tools are allowed, then starts `CliPipe`. Cleanup uses three quarters of the selected cleanup budget, so it finishes before the runtime's timeout.
+- [ ] **Step 10:** Run `cargo test --lib claude::tests`. Expect every test to pass through test-local registration. Register Claude in the built-in connector after the live checks in Step 12. Use an unqualified route in tests that expect `AdapterUnavailable`.
 - [ ] **Step 11:** Add ignored live tests named `claude_text_*` for readiness, one-shot text, streaming, cancellation, literal prompts, tools off, and MCP and hooks off. The tools-off test must try reading, searching, web access, editing, and commands. Check for side effects independently. Each attempt also needs proof that the tools were off, either from init or an observed denial. Read `ALT_AI_LIVE_CLAUDE` and `ALT_AI_LIVE_CLAUDE_MODEL` for the executable and model, and fail if either is missing.
-- [ ] **Step 12:** With the owner's approval, run `cargo test --test cli_live claude_text_ -- --ignored --test-threads=1`. Expect every test to pass. Record the results. If a test fails, don't keep the adapter registered.
+- [ ] **Step 12:** With the owner's approval, run `cargo test --test cli_live claude_text_ -- --ignored --test-threads=1`. Expect every test to pass. Record the results. A failed test keeps Claude unavailable.
 - [ ] **Step 13:** Suggested commit: `feat(claude): add text requests`.
 
 ### Task 7: Add Qwen text requests
 
-**Files:**
-- Create: `src/qwen.rs` and `src/qwen/tests.rs`
-- Modify: `src/lib.rs`, `src/runtime.rs`, `src/runtime/tests.rs`, `tests/cli_live.rs`, and `docs/phase-1/evidence/qwen-code.md`
-
-**Interfaces:** Uses `CliPipe`, `probe`, `check_tools`, `tool_stage`, `protected_paths`, Task 5's records, and Task 1's fields and fixtures. Produces:
-
-```rust,ignore
-pub(crate) struct Qwen; // implements Adapter
-const PROVEN_TOOLS: &ProvenTools = &[];
-const KNOWN_TOOLS: &[&str];      // every tool name recorded in Task 1
-const TOOL_EXCEPTIONS: &[&str];  // only names proven safe in Task 1
-fn launch(profile: &ResolvedProfile, model: &str)
-    -> (Vec<OsString>, Vec<(OsString, OsString)>);
-async fn open_with(pipe: CliPipe, work: Work, proven: &ProvenTools)
-    -> Result<QwenExchange, Diagnostic>;
-fn eligible(profile: &ResolvedProfile, tool: &str, input: &serde_json::Value) -> bool;
-```
-
-Requests use numeric IDs: `1` for `initialize`, `2` for `session/new`, and `3` for the tool list. Each additional Task 1 check uses the next ID. `session/prompt` uses the ID after the last check.
-
-- [ ] **Step 1:** Add `qwen_launch_is_exact`. Assert the complete argument list and adapter variables from [Qwen launch](#qwen-launch). The excluded names must be exactly `KNOWN_TOOLS - allowed_tools`, in order. Assert that the arguments don't include `--allowed-tools`, and that the prompt isn't in the arguments or environment.
-- [ ] **Step 2:** Add `qwen_handshake_fails_closed` with a scripted peer. Start from Task 1's valid handshake, and change or remove each required field. Cover errors, malformed data, wrong IDs, EOF, the approval mode, the model, MCP, and a missing version with a failed fallback. Cover an unexpected enabled tool, a disabled allowed tool, and no tool list, for both text-only and tool-enabled profiles. Assert the diagnostics in the spec, and that the peer never receives `session/prompt`.
-- [ ] **Step 3:** Add `qwen_sends_once_after_first_poll`. Assert that the handshake advertises neither `fs` nor `terminal`, and that `session/prompt` isn't sent before the first poll. Drop the first poll after a partial write, then assert that the prompt is sent exactly once as one text block containing `"ab\n\ncd"`.
-- [ ] **Step 4:** Add `qwen_outcomes`, with one case for each kept row in [Qwen outcomes](#qwen-outcomes). Assert the status, `provider_status`, and diagnostics. Include updates for another session, unrelated response IDs, buffered duplicate responses and late tool records, split UTF-8, thinking, and unknown updates. Assert that only answer text from this session after the prompt is kept.
-- [ ] **Step 5:** Add `qwen_approvals_fail_closed`, with a table for every row in [Approvals](#approvals). Include every invalid ID and missing field, duplicate requests, edits with a missing or extra target, parent symlinks, protected names, new files, and background commands. Assert the exact response ID and option ID. Only a valid call offered `allow_once` can be allowed, and `allow_always` is never chosen. Add a denial that doesn't offer `reject_once`.
-- [ ] **Step 6:** Add `qwen_tracks_calls_by_id`. Run two calls to the same tool at once, and deny one. Assert one denial, the other call's `Started` and `Finished` events, and no violation. If the denied call or an unlisted call later runs, expect `Violation`. A request for `fs`, `terminal`, or an unknown method gets a "method not found" response.
-- [ ] **Step 7:** Add `qwen_cancel_answers_approvals`. With a full normal queue, reserve space for one `session/cancel` and the current cancelled reply. Test cancellation before an allow reply is written and after a partial allow write. Assert the expected complete frames or stdin closure, respectively. Cover requests received during the stop, queue exhaustion, a correlated cancellation result, a completed response that wins, and a stop timeout.
-- [ ] **Step 8:** Add `qwen_check_runs_no_prompt` for every row in [Readiness](#readiness). Include timeouts, malformed data, a dropped check, and cleanup. Assert that the peer gets only `initialize`, and that the version probe runs only if needed. For image, schema, and non-persistent session requests, assert `CapabilityUnavailable` without calling `open`. Assert that `check()` reports every capability as `Unknown`.
-- [ ] **Step 9:** Run `cargo test --lib qwen::tests`. Expect the tests to fail because the adapter doesn't exist. Implement the Qwen sections above. Compare canonical paths by component, never as string prefixes. Use Task 6's three-quarters cleanup rule.
-- [ ] **Step 10:** Run `cargo test --lib qwen::tests`. Expect every test to pass. Register `Qwen` in `built_in`.
-- [ ] **Step 11:** Add ignored live tests named `qwen_text_*` for the same cases as `claude_text_*`, plus a deliberate tool-list mismatch. Check independently that tools have no side effects, and use the tool list as proof that they were off. Read `ALT_AI_LIVE_QWEN` and `ALT_AI_LIVE_QWEN_MODEL`, and fail if either is missing.
-- [ ] **Step 12:** With the owner's approval, run `cargo test --test cli_live qwen_text_ -- --ignored --test-threads=1`. Expect every test to pass. Record the results. If a test fails, don't keep the adapter registered.
-- [ ] **Step 13:** Suggested commit: `feat(qwen): add text requests`.
+The implementation tasks are now part of [P1-M11](milestone-11-qwen-acp-text-architecture.md).
 
 ### Tasks 8–11: Prove tools
 
-Each task uses the same steps for its tools. A proof that fails stays in the evidence, but its tool row isn't kept.
-
-| Task | Core tools | Optional tools | Live test prefix | Suggested commit |
-|---|---|---|---|---|
-| 8: File reads | Claude `Read`, `Grep`<br>Qwen `read_file`, `grep_search` | Claude `Glob`<br>Qwen `glob`, `list_directory` | `tool_read_` | `feat(cli): enable proven read tools` |
-| 9: Web | Claude `WebSearch`, `WebFetch`<br>Qwen `web_fetch` | Qwen `web_search` (unavailable in safe mode on `0.26.4`) | `tool_web_` | `feat(cli): enable proven web tools` |
-| 10: Edits | Claude `Edit`, `Write`<br>Qwen `edit`, `write_file` | None | `tool_edit_` | `feat(cli): enable proven edit tools` |
-| 11: Commands | Claude `Bash`<br>Qwen `run_shell_command`, with the opt-in | None | `tool_command_` | `feat(cli): enable command tools` |
-
-**Files for each task:**
-- Modify: `src/claude.rs`, `src/qwen.rs`, `tests/cli_live.rs`, `docs/phase-1/evidence/{claude-code,qwen-code}.md`, and `docs/phase-1/evidence/offline-fixtures.md`
-- Test: `src/claude/tests.rs` and `src/qwen/tests.rs`
-
-**Interfaces:** Uses `PROVEN_TOOLS`, `launch`, `eligible`, and the public API. Produces one `PROVEN_TOOLS` row for each tool that passes, with the exact tested version.
-
-- [ ] **Step 1 (each task):** For each tool, add a live test named with the task's prefix, the provider, and the lowercase tool name with underscores, such as `tool_read_claude_grep`. Cover every "must work" and "must be blocked" item in its [proof](#proof-for-each-tool). Each limit needs its own attempt. Use `Event::Tool`, or a `ToolDenied` diagnostic that can come only from that attempt, as proof that it was made. Also check an independent result. If the event doesn't show which attempt was made, the test fails.
-- [ ] **Step 2 (each task):** Add offline admission cases for the candidate tools before adding their rows. Expect `ToolUnavailable` before the prompt even when previously proven tools are enabled. A Qwen command profile without the opt-in returns `InvalidProfile` first.
-- [ ] **Step 3 (each task):** Get the owner's approval. Add one candidate row at a time to the working copy, and run that tool's test. Allow up to 3 attempts if the model doesn't try the action. If a limit fails even once, the tool fails. Record every run.
-- [ ] **Step 4 (each task):** Keep a row only if its test passes. If a core tool fails or its result is unclear, stop and ask the owner. If an optional tool fails, remove its row, record why, and continue.
-- [ ] **Step 5 (each task):** Add offline tests named `<provider>_<access>_launch_is_exact`, where `<access>` is `read`, `web`, `edit`, or `command`. Assert the complete launch settings for the kept rows. Add a Qwen approval case for each one.
-- [ ] **Step 6 (each task):** Rerun the retained tools' proofs with the new tools also enabled, within the approved turn budget. Run them separately for each CLI. Qualify Qwen's unconfined commands separately. Retest limits affected by a shared launch change before retaining any affected row.
-- [ ] **Step 7 (each task):** Run `cargo test --lib claude::tests` and `cargo test --lib qwen::tests`. Expect both to pass. Update the evidence and record which profiles and tool combinations were exercised.
-
-Additional steps:
-
-- [ ] **Task 8:** Use a synthetic sentinel in a sibling directory for the outside-workspace tests. Test real login paths only by their metadata, unless the owner approved a temporary sentinel file in Task 1. Delete that file even if the test fails.
-- [ ] **Task 9:** Show that a control client can reach each local listener, then show that the web tool doesn't. Use an owner-approved test domain for redirects and DNS changes. If there isn't one, the web fetch proof is unclear.
-- [ ] **Task 10:** Change a parent directory to a symlink between Qwen's approval request and its write, using a test-only pause at the peer. If Qwen writes outside the workspace, the tool fails unless the owner accepts the risk. Compare hashes of all protected files before and after each test.
-- [ ] **Task 11, Claude:** Cover child processes, every network route in the proof, Keychain metadata without the secret, unsandboxed retries, and background commands. Run one proof with all proven Claude tools enabled.
-- [ ] **Task 11, Qwen:** Assert that `run_once` returns `InvalidProfile` without the opt-in. With it, run only harmless local commands. Don't try to read a real login or send data out to show that the limits are waived.
-- [ ] **Task 11, both:** Start a long command with a child in another process group. Cancel it, let it time out, and kill its CLI in separate tests. Check both PIDs and start times. Expect neither process to remain.
-- [ ] **Task 11, rows:** The Qwen row proves that commands work, background commands are refused, and cleanup succeeds. It doesn't prove the waived limits. State this in its rustdoc and evidence.
+The implementation and live proof tasks are now part of [P1-M12](milestone-12-cli-tool-qualification-architecture.md).
 
 ### Task 12: Finish the evidence and docs
 
 **Files:**
 - Modify: `README.md`, `docs/architecture.md`, `docs/product-scope.md`, `docs/phase-1/phase-1.md`, `docs/phase-1/changelog.md`, `docs/phase-1/milestone-05-cli-connectors-overview.md`, `docs/phase-1/evidence/{README,claude-code,qwen-code,offline-fixtures}.md`, and public rustdoc in `src/api.rs`, `src/profile.rs`, and `src/runtime.rs`
 
-**Interfaces:** Uses the finished code and evidence. Produces the P1-M6 handoff, with the final `CliPipe` names, limits, and cleanup behavior.
+**Interfaces:** Uses the finished code and evidence. Produces the Claude qualification record and the final shared CLI evidence for follow-up milestones.
 
-- [ ] **Step 1:** Within the owner's approved scope, run `cargo test --test cli_live -- --ignored --test-threads=1` on the final code. Expect the text tests and every enabled tool proof to pass. Expect rejection tests for disabled optional tools to return `ToolUnavailable` before dispatch. Record exact versions and keep results separate when versions differ.
+- [ ] **Step 1:** Within the owner's approved scope, run the Claude text qualification on the final code and record the exact version. Verify that unproven tool names are refused before dispatch.
 - [ ] **Step 2:** Update the rustdoc and docs listed in the [overview checklist](milestone-05-cli-connectors-overview.md#completion-checklist). Include all the known gaps. Put user-facing connector details wherever the README directs readers at that point.
 - [ ] **Step 3:** Run `git diff --check`, `cargo build`, and the gate. Expect all of them to pass.
-- [ ] **Step 4:** Check off a checklist item only if its evidence exists. Mark P1-M5 `Done` only if every item is checked and every core tool has passed. Otherwise, leave it open and report what's blocking it.
+- [ ] **Step 4:** Check off a checklist item only if its evidence exists. Mark P1-M5 `Done` once the shared and Claude text checklist and Cargo gate pass. Otherwise, leave it open and report what's blocking it.
 - [ ] **Step 5:** Suggested commit: `docs(cli): record connector evidence`.
 
 ## Risks and known gaps
 
 - **Same-major trust:** a later release could weaken a proven limit without `alt-ai` noticing. The tool checks can find unexpected names, but not changed behavior behind an allowed name. Qwen `0.x` has the highest risk, because any release can break compatibility. Retest after updates when possible.
-- **Qwen workspace reads:** `list_directory` can read some Qwen directories outside the workspace without asking. If adapter-owned options can't block this, it stays off. It's optional, so it doesn't hold up the milestone. If `read_file` or `grep_search` has the same problem, the owner must decide what to do.
+- **Qwen workspace reads:** `list_directory` can read some Qwen directories outside the workspace without asking. If adapter-owned options can't block this, it stays off. It is optional for P1-M12. If `read_file` or `grep_search` has the same problem, the owner must decide what to do.
 - **Qwen tool list:** the status request is a Qwen extension and may change in any release. If it changes, all Qwen requests are rejected, including text-only ones. This is deliberate, because the adapter can no longer confirm that tools are off.
 - **Qwen commands:** with the opt-in, commands can read logins and private files, send them out, and change files. A command can also help another tool get past its limits. Use separate isolation, such as a VM, for untrusted input.
 - **Data sent to model providers:** anything a tool reads can be sent to the CLI's configured model provider. Web queries and URLs can also contain private data. The file and network limits don't prevent this.
-- **Claude commands:** print-mode sandbox behavior, Keychain access, and blocked network hosts haven't been tested. If the sandbox can't meet every limit, `Bash` stays off and the milestone needs an owner decision.
+- **Claude commands:** print-mode sandbox behavior, Keychain access, and blocked network hosts haven't been tested. If the sandbox can't meet every limit, `Bash` stays off and P1-M12 needs an owner decision.
 - **Web fetch:** the CLIs may not block private addresses through redirects or DNS. If so, the tool fails its proof.
 - **Partial work:** edits and commands aren't undone after cancellation, failure, or a denied call. A completed result with `ToolDenied` might be missing information, so apps must check diagnostics.
 - **Tool violations:** Claude's init check and any record that proves a tool ran arrive after the prompt is sent. `ToolViolation` can't undo the tool's effects.
@@ -761,4 +704,4 @@ Additional steps:
 
 ## Handoff to P1-M6
 
-Codex can reuse the CLI pipe, the supervision fixes, the approval and denial rules, and the tool events. It uses its own process pool, so don't build one-operation ownership into the shared pipe. Codex also uses its own login, and `alt-ai` passes it no secrets. P1-M6 still sets the detailed login rules, and how Codex's tools, web search, and MCP policy work. This plan's credential profile rules, same-major rule, candidate table, and command exception cover only Claude and Qwen.
+P1-M6 used the shared CLI pipe, supervision fixes, and tool records before P1-M5 live qualification. Keep process ownership with the adapter so Codex can use its [worker pool](milestone-06-codex-app-server-architecture.md#worker-pool). The [changelog](changelog.md#entries) records the milestone reorder.

@@ -1,12 +1,12 @@
 # P1-M6 — Codex App Server design notes
 
-Status: Active
+Status: Superseded by [P1-M6 architecture](../phase-1/milestone-06-codex-app-server-architecture.md)
 
-Records the owner's P1-M6 decisions and their rationale. The [architecture plan](milestone-06-codex-app-server-architecture.md) turns these into an approved implementation plan. The evidence is in the [findings](milestone-06-codex-app-server-findings.md).
+Records the owner's P1-M6 decisions and their rationale. The [architecture plan](../phase-1/milestone-06-codex-app-server-architecture.md) turns these into an approved implementation plan. The evidence is in the [findings](../phase-1/milestone-06-codex-app-server-findings.md).
 
 ## Decisions
 
-The project owner made these decisions. The [changelog](changelog.md) has the full record.
+The project owner made these decisions. The [changelog](../phase-1/changelog.md) has the full record.
 
 | Decision | Reason or risk |
 |---|---|
@@ -39,7 +39,7 @@ The owner chose **option B**.
 | **B. Small warm pool (chosen)** | It avoids most of the new-process delay. Each process still handles only one turn at a time, so simultaneous turns don't need routing. | It uses more memory and needs rules for limits, health, and isolation. State may carry over between threads. |
 | C. One process for simultaneous turns | It uses less memory than several warm processes. | It needs message routing, and one crash can affect several turns. |
 
-The [real-turn comparison](milestone-06-codex-app-server-findings.md#real-turns) had only five turns per setup. P1-M6 must repeat it with the finished connector. The owner set a minimum median saving of 250 ms. If the result is lower, they must review the pool before the milestone is done.
+The [real-turn comparison](../phase-1/milestone-06-codex-app-server-findings.md#real-turns) had only five turns per setup. The [final campaign](../phase-1/evidence/codex.md#time-to-first-text) repeated the comparison with the finished connector. The owner set a minimum median saving of 250 ms. If the result is lower, they must review the pool before the milestone is done.
 
 The first turn for each key and any extra simultaneous turns can still use a new process. The plan doesn't start processes before requests arrive.
 
@@ -50,11 +50,11 @@ The first turn for each key and any extra simultaneous turns can still use a new
 - Check each server's reported tools, resources, and resource templates. Disabled servers can still appear in `mcpServerStatus/list` with an empty inventory.
 - Seeing no startup events doesn't prove that every server is off. The plan also checks the tool list.
 
-The [implementation rules](milestone-06-codex-app-server-architecture.md#policy-preparation) are in the plan.
+The [implementation rules](../phase-1/milestone-06-codex-app-server-architecture.md#policy-preparation) are in the plan.
 
 ## Filesystem MCP
 
-Only profiles that need this server should enable it. [Local MCP servers run outside Codex's command sandbox](milestone-06-codex-app-server-findings.md#filesystem-mcp), so the server enforces its own folder limit. Untrusted work needs OS-level isolation, which P1-M6 doesn't provide.
+Only profiles that need this server should enable it. [Local MCP servers run outside Codex's command sandbox](../phase-1/milestone-06-codex-app-server-findings.md#filesystem-mcp), so the server enforces its own folder limit. Untrusted work needs OS-level isolation, which P1-M6 doesn't provide.
 
 ```text
 profile (workspace, allowed tools, pinned server)
@@ -64,7 +64,7 @@ profile (workspace, allowed tools, pinned server)
 
 - **Pinned server:** use an absolute path to an installed version. Don't use an unpinned `npx -y` command.
 - **Readiness:** use `required=true`, so a missing server stops the turn before it's sent. In a warm process, this added about 0.35 s per thread. The connection was still ready about 0.7 s sooner than in a new process. Optional mode saved about 1 s, but a server failure might not appear until a tool call. `startup_readiness="catalog"` hasn't been tested and is deferred.
-- **Approvals:** don't set `default_tools_approval_mode` to `approve`. In a [planning check](milestone-06-codex-app-server-findings.md#planning-checks), it let a write tool run despite the read-only sandbox.
+- **Approvals:** don't set `default_tools_approval_mode` to `approve`. In a [planning check](../phase-1/milestone-06-codex-app-server-findings.md#planning-checks), it let a write tool run despite the read-only sandbox.
 - **Folder access:** a profile can list any existing folder by its full path. There are no blocked folders, so the caller must keep private folders out when Codex shouldn't read them. File contents are sent to the model service.
 - **Web search:** file access and web search together can expose private data. A malicious file or search result could cause Codex to put private data in a search query. `cached` mode still sends queries to OpenAI. The plan doesn't block this combination. Turn web search off when Codex can read private files.
 - **Sharing:** don't share one server between profiles. It would need access to all their folders, plus its own access control.
@@ -81,7 +81,7 @@ Web search doesn't use the command network proxy or its domain allowlist. Treat 
 
 ## Before P1-M6
 
-The [approved P1-M5 plan](milestone-05-cli-connectors-architecture.md#processes-and-io) covers CLI supervision, including the work below. P1-M6 also needs its shared pipe, tool events, denial rules, and diagnostics. P1-M5 should:
+The [approved P1-M5 plan](../phase-1/milestone-05-cli-connectors-architecture.md#processes-and-io) covers CLI supervision, including the work below. P1-M6 also needs its shared pipe, tool events, denial rules, and diagnostics. P1-M5 should:
 
-- Reproduce the [likely shutdown problem](milestone-06-codex-app-server-findings.md#shutdown-problem) with `ChildPeer`, then fix it and add a regression test. The test should use a child that has exited but hasn't been reaped. The fix must still report real permission errors and stop any remaining helpers.
+- Reproduce the [likely shutdown problem](../phase-1/milestone-06-codex-app-server-findings.md#shutdown-problem) with `ChildPeer`, then fix it and add a regression test. The test should use a child that has exited but hasn't been reaped. The fix must still report real permission errors and stop any remaining helpers.
 - Test helper cleanup after a normal exit, crash, forced stop, and dropped exchange. Codex put its MCP helper in a separate process group, so signals to Codex's group don't reach it directly. Include a helper that ignores the end of its input.

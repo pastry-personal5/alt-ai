@@ -1,6 +1,6 @@
 # Token savings and context management
 
-Status: Active
+Status: Archived
 
 Studies how `alt-ai` can reduce model work and preserve useful context across CLI and HTTP connectors. It covers the counters that can support decisions, how conversation ownership affects the available controls, and a benchmark for comparing cost, latency, and recall.
 

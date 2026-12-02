@@ -12,7 +12,7 @@ See [README.md](README.md) for the overview and [docs/product-scope.md](docs/pro
 
 - Work only on a clear task in the active milestone. Read its plans, relevant design docs, and applicable "Undecided" items first.
 - Before implementation, add a verifiable completion checklist to the milestone overview. Check items only when evidence exists.
-- Keep implementation, tests, and affected docs together. A milestone is done only when its checklist is complete and the gate passes: `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, and `cargo test`. If a command cannot run, leave its item unchecked and report the blocker.
+- Keep implementation, tests, and affected docs together. Follow the [milestone definition of done](docs/development-process.md#definition-of-done). If a command cannot run, leave its item unchecked and report the blocker.
 - Ask before building on an undecided item, changing dependencies or build tools, deleting user data, or broadly restructuring the repository. Other work within the approved task and milestone may proceed.
 - Follow the active phase and milestone order in `docs/roadmap.md` unless the phase plan says otherwise. Create the roadmap when planning the first phase.
 
@@ -25,19 +25,11 @@ See [README.md](README.md) for the overview and [docs/product-scope.md](docs/pro
 
 Add open product and architecture questions here.
 
-## Environment
+- **P1-M7:** Does 1.0.0 need handles that survive application restarts, and which process lifetime should each route use for retained and nonpersistent sessions? See the [session design questions](docs/phase-1/milestone-07-native-sessions-architecture.md#decisions-before-session-implementation).
 
-- A stable Rust toolchain with Cargo.
-- The `rustfmt` and `clippy` components (`rustup component add rustfmt clippy` when using rustup).
+## Environment and commands
 
-## Commands
-
-```sh
-cargo build                                # build the library
-cargo test                                 # run the tests
-cargo fmt --all                            # format the Rust code
-cargo clippy --all-targets -- -D warnings  # lint and treat warnings as errors
-```
+See the [contribution guide](docs/contribution-guide.md#setup-and-development) for the Rust toolchain, Cargo commands, and validation.
 
 ## Code conventions
 

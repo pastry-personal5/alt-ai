@@ -1,6 +1,6 @@
 # Model discovery, attachments, and batching
 
-Status: Active
+Status: Archived
 
 Compares model selection, multimodal input, and multiple-request workflows for the three CLI connectors and two local HTTP connectors. It records which capabilities can be discovered, which require model-specific verification, and which behaviors belong in the Rust package.
 

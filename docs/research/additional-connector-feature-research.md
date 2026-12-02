@@ -1,6 +1,6 @@
 # Additional connector feature research
 
-Status: Proposal
+Status: Archived
 
 This follow-up to the [feature brainstorm](feature-brainstorm.md#additional-feature-candidates) examines seven ways to make connectors easier to integrate or use for additional workloads. Each candidate includes provider or prior-art evidence, an ownership proposal, and a verification case.
 
@@ -70,4 +70,4 @@ Consider reuse for an opt-in, stateless, tool-free application workflow. The cal
 
 ## Evidence limits and decisions
 
-Provider behavior here comes from documentation and the previous local findings. The proposed contracts and verification cases are design hypotheses. Installed-version behavior, memory and latency impact, model equality checks, and live evaluation results remain to be verified. The owner still needs to select the candidates for P1-M2. [P1-M1 research overview](../phase-1/milestone-01-research-overview.md)
+Provider behavior here comes from documentation and the previous local findings. The proposed contracts and verification cases are design hypotheses. Installed-version behavior, memory and latency impact, model equality checks, and live evaluation results remain to be verified. The [product scope](../product-scope.md) records the resulting release decisions. [P1-M1 research overview](../phase-1/milestone-01-research-overview.md)

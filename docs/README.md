@@ -2,14 +2,36 @@
 
 Status: Active
 
-This index lists the design and process docs, one line each. Read only the doc you need. The rules for writing docs are in [AGENTS.md](../AGENTS.md) under "Documentation".
+Find current support, architecture, and implementation plans here. See [AGENTS.md](../AGENTS.md#documentation) for documentation rules.
+
+## Project and contributing
 
 | Doc | What it covers |
-|-----|----------------|
-| [product-scope.md](product-scope.md) | Product-wide decisions on the target platform, technical stack, and license. |
+|---|---|
+| [Product scope](product-scope.md) | Owner decisions on the target platform, 1.0.0 scope, and tool policy. |
 | [architecture.md](architecture.md) | Consolidated 1.0.0 software architecture, public contract, adapter boundaries, lifecycle, security, and evidence strategy. |
 | [roadmap.md](roadmap.md) | Phase order and status. |
-| [phase-1.md](phase-1/phase-1.md) | Phase 1 milestone themes and exit gate exemptions. |
+| [Phase 1 plan](phase-1/phase-1.md) | Milestone order, status, prerequisites, and exit gates. |
+| [Development process](development-process.md) | Phase and milestone status, plan formats, and completion criteria. |
+| [Contribution guide](contribution-guide.md) | Rust setup, Cargo validation, and commit conventions. |
+
+## Connector evidence
+
+| Doc | What it covers |
+|---|---|
+| [Connector support matrix](phase-1/evidence/README.md) | Built-in support, public connector qualification, and earlier provider probes. |
+| [Ollama evidence](phase-1/evidence/ollama.md) | Native chat probes and relevant patterns from the existing local Ollama adapter. |
+| [Ollama dependency evidence](phase-1/evidence/ollama-dependencies.md) | Exact lockfile versions, target features, and license expressions verified for P1-M4. |
+| [Qwen Code evidence](phase-1/evidence/qwen-code.md) | Qwen Code transport probes and capability scope. |
+| [Claude Code evidence](phase-1/evidence/claude-code.md) | Claude print-mode probes and capability scope. |
+| [Codex evidence](phase-1/evidence/codex.md) | Codex App Server probes and capability scope. |
+| [Offline fixture inventory](phase-1/evidence/offline-fixtures.md) | Deterministic tests and sanitized fixtures for the runtime and adapters. |
+
+## Phase 1 milestone plans
+
+| Doc | What it covers |
+|---|---|
+| [Phase 1 changelog](phase-1/changelog.md) | Owner decisions and changes to the Phase 1 plan. |
 | [P1-M1 research overview](phase-1/milestone-01-research-overview.md) | Research scope, sequence, and completion checklist. |
 | [P1-M2 architecture overview](phase-1/milestone-02-architecture-overview.md) | Architecture scope, sequence, live verification gate, and completion checklist. |
 | [P1-M2 architecture plan](phase-1/milestone-02-architecture-architecture.md) | Selected transports, terminal evidence, dependency candidates, and the scaffolding handoff. |
@@ -17,19 +39,25 @@ This index lists the design and process docs, one line each. Read only the doc y
 | [P1-M3 scaffolding architecture plan](phase-1/milestone-03-scaffolding-architecture.md) | Crate, runtime, offline verification, and the Ollama handoff. |
 | [P1-M4 Ollama overview](phase-1/milestone-04-ollama-overview.md) | Scope, sequence, and completion checklist for the first production adapter. |
 | [P1-M4 Ollama architecture plan](phase-1/milestone-04-ollama-architecture.md) | Ollama exchange, HTTP and credential rules, outcome mapping, and verification. |
-| [P1-M5 CLI connectors overview](phase-1/milestone-05-cli-connectors-overview.md) | Scope, sequence, and completion checklist for the Qwen Code and Claude Code connectors and their tools. |
-| [P1-M5 CLI connectors architecture plan](phase-1/milestone-05-cli-connectors-architecture.md) | CLI launch, supervision, tool limits and proofs, outcome mapping, and verification. |
 | [P1-M6 Codex overview](phase-1/milestone-06-codex-app-server-overview.md) | Scope, prerequisites, sequence, and completion checklist for the Codex connector. |
 | [P1-M6 Codex architecture plan](phase-1/milestone-06-codex-app-server-architecture.md) | Codex adapter, warm pool, tool policy, and implementation tasks. |
-| [P1-M6 Codex findings](phase-1/milestone-06-codex-app-server-findings.md) | Startup, MCP, filesystem, web search, and process reuse results for Codex App Server. |
-| [P1-M6 Codex design notes](phase-1/milestone-06-codex-app-server-design-notes.md) | Owner decisions, rationale, and the P1-M5 handoff requirements. |
-| [Connector evidence index](phase-1/evidence/README.md) | Sanitized live probe records and offline fixture inventory for connector verification. |
-| [Ollama evidence](phase-1/evidence/ollama.md) | Native chat probes and relevant patterns from the existing local Ollama adapter. |
-| [Ollama dependency evidence](phase-1/evidence/ollama-dependencies.md) | Exact lockfile versions, target features, and license expressions verified for P1-M4. |
-| [Qwen Code evidence](phase-1/evidence/qwen-code.md) | Qwen Code transport probes and capability scope. |
-| [Claude Code evidence](phase-1/evidence/claude-code.md) | Claude print-mode probes and capability scope. |
-| [Codex evidence](phase-1/evidence/codex.md) | Codex App Server probes and capability scope. |
-| [Offline fixture inventory](phase-1/evidence/offline-fixtures.md) | Offline evidence and named P1-M3 contract cases. |
+| [P1-M5 CLI connectors overview](phase-1/milestone-05-cli-connectors-overview.md) | Shared CLI supervision and independent Claude Code text qualification. |
+| [P1-M5 CLI connectors architecture plan](phase-1/milestone-05-cli-connectors-architecture.md) | Shared CLI supervision, provider launch and outcomes, and tool-policy proof criteria. |
+| [P1-M7 native sessions overview](phase-1/milestone-07-native-sessions-overview.md) | Scope, prerequisites, and completion checklist for native sessions and verified optional capabilities. |
+| [P1-M7 native sessions architecture plan](phase-1/milestone-07-native-sessions-architecture.md) | Route candidates, session lifecycle, structured output, image input, and live qualification. |
+| [P1-M11 Qwen ACP text overview](phase-1/milestone-11-qwen-acp-text-overview.md) | Qwen tooling blocker and independent text qualification checklist. |
+| [P1-M11 Qwen ACP text architecture](phase-1/milestone-11-qwen-acp-text-architecture.md) | Session policy proof, ACP exchange, and text verification. |
+| [P1-M12 CLI tool qualification overview](phase-1/milestone-12-cli-tool-qualification-overview.md) | Scope and completion checklist for Claude and Qwen tools. |
+| [P1-M12 CLI tool qualification architecture](phase-1/milestone-12-cli-tool-qualification-architecture.md) | Per-tool implementation stages, live proofs, and combined policy tests. |
+| [P1-M8 release qualification overview](phase-1/milestone-08-release-qualification-overview.md) | 1.0.0 scope, prerequisites, release gates, and completion checklist. |
+| [P1-M8 release qualification architecture plan](phase-1/milestone-08-release-qualification-architecture.md) | Candidate identity, compatibility matrix, timing checks, package verification, and GU handoff. |
+
+## Archived research and design
+
+| Doc | What it covers |
+|---|---|
+| [P1-M6 Codex findings](phase-1/milestone-06-codex-app-server-findings.md) | Pre-qualification startup, MCP, filesystem, web search, and process reuse results for Codex App Server. |
+| [P1-M6 Codex design notes](archive/milestone-06-codex-app-server-design-notes.md) | Earlier design rationale and the CLI supervision handoff. |
 | [Feature brainstorm](research/feature-brainstorm.md) | Candidate features, priorities, and open product questions for the Rust package. |
 | [Additional connector feature research](research/additional-connector-feature-research.md) | Stream delivery, request preparation, result provenance, evaluation, residency, embeddings, and response reuse. |
 | [CLI connector runtime research](research/cli-connector-runtime-research.md) | Token use, streaming, concurrent sessions, turn interruption, and cleanup. |
@@ -41,6 +69,3 @@ This index lists the design and process docs, one line each. Read only the doc y
 | [Connector error handling research](research/connector-error-handling-research.md) | Provider failure evidence, typed outcomes, cancellation, retry, and reconciliation for 1.0.0. |
 | [Model discovery, attachments, and batching](research/model-discovery-attachments-and-batching.md) | Model and capability catalogs, media delivery, and client-scheduled and provider-hosted batch workflows. |
 | [P1-M1 research findings](phase-1/milestone-01-research-findings.md) | Prior art, provider interfaces, context lifecycle, and evidence for P1-M2. |
-| [Phase 1 changelog](phase-1/changelog.md) | Owner decisions and changes to the Phase 1 plan. |
-| [development-process.md](development-process.md) | Phases, milestones, IDs (`P1-M2`), definition of done, where plans live, and doc status values. |
-| [contribution-guide.md](contribution-guide.md) | Local setup, required validation, commit message style, and pull request conventions. |

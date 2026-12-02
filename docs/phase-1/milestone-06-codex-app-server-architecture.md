@@ -19,7 +19,7 @@ Start implementation after the [overview prerequisites](milestone-06-codex-app-s
 
 ## Decisions
 
-The project owner made these decisions. The [design notes](milestone-06-codex-app-server-design-notes.md#decisions) give the reasons and risks.
+The project owner made these decisions. The [design notes](../archive/milestone-06-codex-app-server-design-notes.md#decisions) give the reasons and risks.
 
 | Area | Decision |
 |---|---|
@@ -69,7 +69,7 @@ The owner approved these as part of the plan.
 | `src/transport.rs` | Let each operation reset the CLI pipe's framing limits. Remove `allow(dead_code)` where the code is now used. |
 | `src/runtime/tests.rs`, `src/transport/tests.rs` | Update Codex profile values and tests affected by the new adapter or role rules. Test `AdapterUnavailable` with an empty adapter list. |
 
-The current P1-M5 branch has `CliPipe::spawn`, `scripted`, `queue_prompt`, `queue_control`, `next`, `buffered`, and `shutdown`, plus `RecordDecoder` and the shared approval, denial, and violation records. Use these from [transport.rs](../../src/transport.rs) and [runtime.rs](../../src/runtime.rs). Reuse the child environment and typed `CODEX_HOME` handling. The shared interfaces and cleanup evidence are available in the worktree. The owner moved the remaining P1-M5 work after P1-M6.
+The shared CLI pipe provides `CliPipe::spawn`, `scripted`, `queue_prompt`, `queue_control`, `next`, `buffered`, and `shutdown`, plus `RecordDecoder` and the shared approval, denial, and violation records. Use these from [transport.rs](../../src/transport.rs) and [runtime.rs](../../src/runtime.rs). Reuse the child environment and typed `CODEX_HOME` handling. P1-M6 used the [shared cleanup evidence](evidence/offline-fixtures.md#p1-m5-cases) before P1-M5 live qualification.
 
 ## Public API and profile scope
 
@@ -696,7 +696,7 @@ impl FakePeer {
 
 ## Handoff to P1-M7
 
-Codex pooled workers use ephemeral threads. Native sessions need decisions about process ownership, resume, and reuse in P1-M7. Codex rejects system messages. The GU revision `02d5a9f` used user messages for these connectors. Check its current role usage before P1-M9.
+Codex pooled workers use ephemeral threads. Native sessions need decisions about process ownership, resume, and reuse under the [P1-M7 plan](milestone-07-native-sessions-architecture.md#decisions-before-session-implementation). Codex rejects system messages. The GU revision `02d5a9f` used user messages for these connectors. Check its current role usage before P1-M9.
 
 ## Risks to verify
 

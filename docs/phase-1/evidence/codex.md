@@ -2,7 +2,7 @@
 
 Status: Active
 
-Live verification of App Server over stdio on Codex CLI `0.172.0` and model `gpt-5.6-luna`.
+Initial direct App Server probes used Codex CLI `0.172.0` and model `gpt-5.6-luna`. The [P1-M6 qualification](#p1-m6-connector-qualification) records public connector checks under the implemented tool policy.
 
 - Profile `codex-app-server-r1`: authenticated CLI configuration. The server reported `readOnly` and approval policy `never` when creating and resuming the test thread.
 - Command shape: `codex app-server --listen stdio:// --disable shell_tool --disable unified_exec -c 'mcp_servers={}'`. The client exchanged newline-delimited RPC records. Later [startup tests](#startup-and-mcp) found that `mcp_servers={}` doesn't turn off configured servers, so these probes don't show that MCP was off.

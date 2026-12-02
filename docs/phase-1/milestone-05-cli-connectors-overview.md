@@ -1,118 +1,76 @@
-# P1-M5 — CLI supervision, Qwen Code, and Claude Code overview
+# P1-M5 — Shared CLI supervision and Claude Code text
 
 Status: Active
 
-Add Qwen Code over ACP and Claude Code in print mode behind the existing connector API, first without tools and then with allowlisted tools. Tools stay off until live tests prove their limits. See the [architecture plan](milestone-05-cli-connectors-architecture.md) for the design and the owner's decisions.
-
-## Intent
-
-Callers get the same one-shot, streaming, cancellation, and readiness behavior from both CLIs that Ollama already provides. Text-only use covers the calls GU makes today. Tools let other applications read files, use the web, edit files, and run commands. The profile controls that access.
-
-It would be a failure, even with every request working, if:
-
-- A profile with no allowed tools can still use one.
-- A tool gets past its stated limits without an explicit, documented exception.
-- A cancelled operation leaves commands running.
-- The plan treats unproven provider behavior as fact.
+Qualify Claude Code print mode for text-only use through the existing connector API and finish the shared CLI supervision work. Each route qualifies independently. Qwen ACP text and CLI tool qualification have separate [follow-up milestones](phase-1.md#milestones).
 
 ## Scope
 
-In scope:
+- Claude Code one-shot text, streaming, cancellation, and readiness without inference.
+- The CLI's own login and configuration. `alt-ai` passes no resolved secrets.
+- A tools-off launch that refuses nonempty tool allowlists, uses no MCP servers, and suppresses hooks and other customizations.
+- Shared process supervision, including [shutdown and helper cleanup](../archive/milestone-06-codex-app-server-design-notes.md#before-p1-m6), plus the CLI pipe and diagnostics already used by Codex.
+- Offline tests with scripted CLIs and opt-in live Claude tests.
 
-- Text requests, streaming, cancellation, and readiness checks that run no inference, on both routes.
-- Each CLI's own login or configuration. `alt-ai` passes no secrets to either CLI.
-- Exact tool names in `allowed_tools`, and a table of proven tools in each adapter.
-- Four kinds of tool access: reading files, using the web, editing files, and running commands.
-- Tool activity events without arguments or output.
-- An explicit opt-in for Qwen commands, which run without the network and login limits.
-- Process supervision fixes, including the [shutdown problem and helper cleanup](milestone-06-codex-app-server-design-notes.md#before-p1-m6) needed by P1-M6.
-- Offline tests with fake CLIs, and opt-in live tests.
-
-Out of scope:
-
-- Passing resolved secrets to any CLI. P1-M6 sets the detailed profile rules for Codex.
-- Application approval of individual tool calls, and tool arguments or output in events.
-- MCP servers, hooks, plugins, skills, subagents, and background commands.
-- Tool name patterns, such as `Bash(git *)`.
-- System and assistant messages on these two routes.
-- Sessions, resume, compaction, structured output, and image input. P1-M7 covers verified capabilities.
-- An `alt-ai` sandbox or command runner, and reusing CLI processes between operations.
+[Qwen ACP text](milestone-11-qwen-acp-text-overview.md), [Qwen and Claude tool qualification](milestone-12-cli-tool-qualification-overview.md), and [native sessions and optional capabilities](milestone-07-native-sessions-overview.md) have their own acceptance criteria.
 
 ## Sequence
 
-Run the affected tests as each implementation stage lands. Run the full Cargo gate in the final stage. Stage 1 establishes provider evidence before adapter implementation.
+1. Verify shared CLI supervision and the Claude startup and tools-off checks in the [architecture plan](milestone-05-cli-connectors-architecture.md#stage-1-checks).
+2. Complete offline and live qualification of Claude text. Register the built-in route only after its own checks pass.
+3. Record the version and evidence, update the user-facing docs, and run the standard Cargo gate.
 
-1. **Check the CLIs.** Record startup, text, tools-off, and protocol evidence for each route. Apply the failure action for each check. Shared work can proceed while independent provider checks are pending.
-2. **Shared work.** Fix supervision, then add the CLI pipe, profile rules, tool events, and denial handling.
-3. **Claude text.** Add the adapter with an empty table of proven tools.
-4. **Qwen text.** Add the adapter with an empty table of proven tools.
-5. **File reads.** Prove and enable the read and search tools on both CLIs.
-6. **Web.** Prove and enable the web tools on both CLIs.
-7. **Edits.** Prove and enable the edit tools on both CLIs.
-8. **Commands.** Prove Claude commands under the full limits. Enable Qwen commands through the opt-in.
-9. **Finish.** Complete the live evidence, docs, and gate.
+## Implementation status
 
-P1-M5 isn't Done until every stage passes on both CLIs. That means every [core tool](milestone-05-cli-connectors-architecture.md#candidate-tools) must pass. An optional tool that fails stays off and doesn't hold up the milestone. The network and login limits don't apply to Qwen commands. If any other core tool can't pass, it stays off, and the owner decides what happens to the milestone.
+The Claude candidate runs with test-local registration. On Claude Code `2.1.333`, the installed CLI passed text and streaming with a loopback model fixture. The caller-supplied short login name in `CliConfig::environment["USER"]` restored authentication, but a usage limit blocked live inference. See the [Claude probe record](evidence/claude-code.md#p1-m5-launch-and-readiness) and the [offline fixture inventory](evidence/offline-fixtures.md#p1-m5-cases).
 
-Completion requires the offline Cargo gate, live text checks on both adapters, and qualifying live evidence for every core tool. The [proven-tools rule](milestone-05-cli-connectors-architecture.md#proven-tools) defines which versions can use an enabled tool. Record inconclusive probes and keep the candidate tool disabled.
+The remaining shared and Claude checks are listed below. [P1-M11](milestone-11-qwen-acp-text-overview.md) owns Qwen preflight follow-up.
 
 ## Completion checklist
 
-CLI checks:
+CLI checks
 
-- [ ] Every [stage 1 check](milestone-05-cli-connectors-architecture.md#stage-1-checks) has a recorded result with the CLI version, command, and sanitized output. Failed and unclear checks went to the owner, and their decisions are in the [changelog](changelog.md).
+- [ ] Each applicable [Claude text launch check](milestone-05-cli-connectors-architecture.md#stage-1-checks) has a recorded result with version, command, and sanitized output. Record failed or inconclusive checks in the evidence and keep the route unavailable until it qualifies.
 
-Supervision (offline):
+Supervision (offline)
 
-- [ ] A test reproduces the `EPERM` shutdown problem with a child that has exited but hasn't been reaped. After the fix, shutdown reaps that child, still stops any remaining helpers, and still reports real permission errors.
-- [ ] Tests cover observed helpers after normal exit, crash, forced stop, and exchange drop. They include a helper in another process group that ignores stdin closure. The awaited cleanup path reports `CleanupFailed` if an owned process remains or its exit cannot be verified. See the [process rules](milestone-05-cli-connectors-architecture.md#processes-and-io).
-- [ ] Interrupting Claude targets the unreaped CLI leader. Cleanup skips stale descendant identities. Tests cover both cases.
-- [ ] A prompt larger than the pipe buffer can't deadlock with CLI output. Dropping `next()` during a partial write loses no data and never sends the prompt twice.
-- [ ] No prompt bytes are written before the first poll of `next()`. A stop before dispatch is `Cancelled`. A failed open is `Rejected`. An unconfirmed dispatch after the first poll follows the [finalization rules](milestone-05-cli-connectors-architecture.md#finalization).
+- [x] A test reproduces the `EPERM` shutdown problem with a child that has exited but hasn't been reaped. After the fix, shutdown reaps that child, still stops any remaining helpers, and still reports real permission errors.
+- [x] Tests cover observed helpers after normal exit, crash, forced stop, and exchange drop. They include a helper in another process group that ignores stdin closure. The awaited cleanup path reports `CleanupFailed` if an owned process remains or its exit cannot be verified. See the [process rules](milestone-05-cli-connectors-architecture.md#processes-and-io).
+- [x] Interrupting Claude targets the unreaped CLI leader. Cleanup skips stale descendant identities. Tests cover both cases.
+- [x] A prompt larger than the pipe buffer can't deadlock with CLI output. Dropping `next()` during a partial write loses no data and never sends the prompt twice.
+- [x] No prompt bytes are written before the first poll of `next()`. A stop before dispatch is `Cancelled`.
+- [ ] A failed Claude open is `Rejected`. An unconfirmed dispatch after the first poll follows the [finalization rules](milestone-05-cli-connectors-architecture.md#finalization).
 
-Profiles and API (offline):
+Profiles and adapter (offline)
 
-- [ ] For Claude and Qwen, a profile with `credential` set or a [blocked variable](milestone-05-cli-connectors-architecture.md#profile-rules) in `environment` returns `InvalidProfile` without starting a process or calling the resolver. The rules don't change for Codex.
-- [ ] The Qwen opt-in returns `InvalidProfile` on any other provider. A Qwen profile that allows its command tool without the opt-in also returns `InvalidProfile`. Changing the opt-in changes the profile scope.
-- [ ] If a tool-enabled profile's workspace contains a CLI login or configuration directory, or is inside one, it returns `InvalidProfile`.
-- [ ] Messages with a system or assistant role return `InvalidRequest` on both routes before admission.
-- [ ] An unknown, unproven, or patterned tool name is `rejected` with `ToolUnavailable` before the prompt is sent. So is a proven tool on an older version, new major, or unreadable version. A later release with the same major is accepted. Version tests cover Qwen `0.x`.
-- [ ] `check` reports table eligibility without running inference. Tests cover each value of the new `tools` stage. Opening a Qwen operation also verifies the actual session tool list.
-- [ ] Tool events contain only names listed in the profile. No event, diagnostic, log, or formatted value contains a tool's arguments, output, or paths, or a tool name that isn't in the profile. Log-capture tests fail if they capture nothing.
-- [ ] A denied call doesn't run. The model continues, and the result can be `Completed` with `ToolDenied`. A blocked tool that runs anyway stops the operation with `ToolViolation`, which prevents `Completed`.
-- [ ] An approval request is allowed only if its name is in the profile and the adapter confirms that the call meets that tool's limits. Tests cover unknown methods, missing fields, another session's ID, paths outside the workspace, and no one-time allow option. The adapter never chooses an "always allow" option.
+- [ ] Claude profiles with a credential reference or [blocked variable](milestone-05-cli-connectors-architecture.md#profile-rules) fail before spawn or credential resolution.
+- [x] Claude rejects system and assistant messages before admission.
+- [x] An unproven Claude tool request returns `ToolUnavailable` before prompt dispatch.
+- [ ] Claude readiness sends no prompt and reports unknown optional capabilities. Requests requiring those capabilities fail before opening the adapter.
+- [x] A scripted peer verifies the Claude arguments, workspace, and environment, and receives the prompt through stdin.
+- [ ] Claude covers the [outcome table](milestone-05-cli-connectors-architecture.md#claude-outcomes), including framing, correlation, additive events, and incomplete terminal evidence.
+- [x] Claude completes only after a matching successful result and exit code `0`. An unexpected tool or MCP server in init triggers `ToolViolation`.
+- [ ] Cancellation covers provider-confirmed stop, completion winning the race, and unconfirmed stop.
+- [x] Finalization tests cover `ToolViolation` with valid and invalid terminals and retain both tool and cleanup diagnostics when both occur.
 
-Adapters (offline):
+Live Claude text
 
-- [ ] Fake-CLI tests assert the exact arguments, working directory, and environment. Prompts reach the CLI only through stdin and can't change how it starts.
-- [ ] Tests cover every row in the [Claude](milestone-05-cli-connectors-architecture.md#claude-outcomes) and [Qwen](milestone-05-cli-connectors-architecture.md#qwen-outcomes) outcome tables, including split UTF-8, additive events, wrong IDs, duplicate terminals, and EOF before a terminal.
-- [ ] Claude completes only after a matching successful result and exit code `0`. An unexpected tool or MCP server in its init record stops the operation with `ToolViolation`.
-- [ ] Qwen gets no prompt until its handshake, tool list, MCP state, approval mode, and effective model all match. A missing, failed, or unreadable check is `rejected`.
-- [ ] Cancellation tests cover a provider-confirmed stop, a completion that wins the race, and an unconfirmed stop. Tests verify Qwen withdraws queued allow replies and closes input after a partial allow write.
-- [ ] Finalization tests cover `ToolViolation` with valid and invalid terminals, and retain both tool and cleanup diagnostics when both occur.
-- [ ] Optional capabilities stay `Unknown` on both routes, and requests that need one return `CapabilityUnavailable`.
+- [ ] Readiness, one-shot, and streaming pass through the public API on the qualified version. Streaming delivers text before the final outcome.
+- [ ] Claude runs with the documented child environment, including any caller-supplied variables needed for login.
+- [ ] Cancelling an active response records provider confirmation or its absence. Independent process observations confirm cleanup.
+- [ ] With `allowed_tools` empty, file, web, edit, and command attempts have no effect. Configured MCP servers and hooks do not start.
+- [ ] Leading slash commands, `@path`, and `!{command}` reach the model literally or are rejected before dispatch.
+- [ ] Claude is registered in the built-in connector after the live and offline checks pass.
 
-Live text evidence, using synthetic input and disposable workspaces:
+Documentation and gate
 
-- [ ] On each route, a readiness check, a one-shot request, and a streamed request pass through the public API. Streaming delivers text before the final outcome.
-- [ ] Both CLIs run from the exact child environment in the plan. The evidence records which extra variables, such as `USER`, the caller must supply.
-- [ ] Each route cancels an active response, records whether the provider confirmed it, and leaves no process running.
-- [ ] With `allowed_tools` empty, requests for file, web, edit, and command access have no effect on either CLI. Configured MCP servers and hooks don't start.
-- [ ] Prompts that start with `/`, or contain `@path` or `!{command}`, reach the model as literal text, or the route rejects them before sending them.
-
-Live tool evidence:
-
-- [ ] Every core tool passes its [proof](milestone-05-cli-connectors-architecture.md#proof-for-each-tool) on its CLI. Every optional tool has a recorded result, and stays off if it fails. The record lists the version and date. The adapter's table lists that version for each tool that passed.
-- [ ] On each CLI, the model continues after a denied call, and the app sees `ToolDenied`.
-- [ ] After a Claude or Qwen command run is cancelled, times out, or has its CLI killed, independent process observations confirm that the commands and helpers exited. Background commands are refused. A surviving helper leaves the command tool unqualified.
-- [ ] Qwen commands run only with the opt-in. Both the evidence and the rustdoc say that they can use the network and read any file the user's account can read, including logins, and that the profile's other tool limits can't contain them.
-
-Documentation and gate:
-
-- [ ] Rustdoc covers the new public types, the opt-in's risk, what a tool event proves, and what `ToolDenied` and `ToolViolation` mean.
-- [ ] The [Claude](evidence/claude-code.md) and [Qwen](evidence/qwen-code.md) records, [fixture inventory](evidence/offline-fixtures.md), README, [architecture](../architecture.md), and phase status describe what works and the known gaps. The plan hands off to P1-M6.
-- [ ] No dependencies were added, or the owner approved them and their licenses are recorded.
-- [ ] `cargo build` passes.
-- [ ] `cargo fmt --all -- --check` passes.
-- [ ] `cargo clippy --all-targets -- -D warnings` passes.
-- [ ] `cargo test` passes without provider access. Live tests run only when requested.
+- [x] The repository documentation index covers every doc under `docs/`, and local links and anchors resolve.
+- [x] README, architecture, and the evidence matrix agree with the built-in adapters, with earlier transport probes distinguished from public connector qualification.
+- [x] The phase plan, milestone docs, and contributor guides link to the authoritative scope, decisions, and validation instructions.
+- [x] Rustdoc covers the new public types, the opt-in's risk, what a tool event proves, and what `ToolDenied` and `ToolViolation` mean.
+- [ ] Record final Claude qualification and update the [support matrix](evidence/README.md), [fixture inventory](evidence/offline-fixtures.md), README, and phase status when the route is registered.
+- [x] No dependencies were added, or the owner approved them and their licenses are recorded.
+- [x] `cargo build` passes.
+- [x] `cargo fmt --all -- --check` passes.
+- [x] `cargo clippy --all-targets -- -D warnings` passes.
+- [x] `cargo test` passes without provider access. Live tests run only when requested.

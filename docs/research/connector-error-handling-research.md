@@ -1,6 +1,6 @@
 # Connector error handling research
 
-Status: Active
+Status: Archived
 
 Compares failure evidence for the [1.0.0 connectors](../product-scope.md) for Qwen Code, Claude Code, Codex, and Ollama. It proposes a Rust error contract that helps callers distinguish an actionable failure from an operation whose remote or persisted outcome is unknown.
 

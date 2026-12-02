@@ -1,6 +1,6 @@
 # CLI connector runtime research
 
-Status: Active
+Status: Archived
 
 Compares how Qwen Code, Claude Code, and Codex can stream turns, manage multiple conversations, use fewer tokens, and release resources. The [initial CLI findings](../phase-1/milestone-01-research-findings.md) cover the basic interfaces and manual compaction wire signals.
 

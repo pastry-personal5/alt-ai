@@ -19,15 +19,15 @@ Connector implementation, dependency adoption, and application migrations belong
 - [x] Document [public Rust signatures](../architecture.md#public-contract) and their behavior, including operation handles, capability checks, session ownership, and typed provider options.
 - [x] Document [module responsibilities, data flow, and trust boundaries](../architecture.md#module-responsibilities), [provider mappings](milestone-02-architecture-architecture.md#selected-transports), and [dependency candidates with license evidence](milestone-02-architecture-architecture.md#dependency-candidates).
 - [x] Record installed versions, protocol evidence, and sanitized offline results for framing, terminal status, cancellation, overflow, isolation, and cleanup. See the [evidence index](evidence/README.md) and [fixture inventory](evidence/offline-fixtures.md).
-- [x] Record [live one-shot text, streaming, and cancellation smoke results](evidence/README.md) for Qwen Code, Claude Code, Codex, and Ollama on the reference Mac.
-- [x] Verify each optional capability claimed in the [provider matrix](evidence/README.md) for the tested version, transport, and applicable model.
+- [x] Record [direct one-shot text, streaming, and cancellation probes](milestone-02-architecture-architecture.md#selected-transports) for Qwen Code, Claude Code, Codex, and Ollama on the reference Mac.
+- [x] Verify each optional capability claimed in the [provider probe records](evidence/README.md#optional-capability-evidence) for the tested version, transport, and applicable model.
 - [x] Document the [implementation handoff](milestone-02-architecture-architecture.md#evidence-and-handoff), verify local documentation links, and update the available evidence records.
 - [x] Publish the consolidated architecture reference and link it from the documentation index. See [architecture.md](../architecture.md).
 - [x] Specify [caller-supplied connector configuration](../architecture.md#caller-supplied-configuration), including Codex home selection, profile identity, and launch behavior. Link the [implementation acceptance cases](evidence/offline-fixtures.md#p1-m3-cases) and verify the revised documentation links.
 
 Evidence for a checked item must be linked from the architecture plan or the provider evidence index. A design statement without a fixture, trace, command result, or owner decision is not completion evidence.
 
-If account access, a model, or the Ollama server blocks a required live test, finish the available work and leave the affected checklist items open. P1-M2 stays open until the required live evidence is available.
+The checked items refer to direct transport probes used to select the routes. Later implementation milestones qualify the public connector.
 
 ## Architecture review checklist
 

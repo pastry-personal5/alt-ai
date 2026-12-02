@@ -38,9 +38,9 @@ Complete these before implementation starts:
 - [x] [Pre-implementation checks](milestone-06-codex-app-server-findings.md#owner-requested-checks) covered GU's messages, trusted hooks, and remote control.
 - [x] The resolved questions are removed from "Undecided" in `AGENTS.md`, and the decisions are recorded.
 
-The owner moved [P1-M5 live qualification](milestone-05-cli-connectors-overview.md) after P1-M6.
+The owner moved [P1-M5 live qualification](milestone-05-cli-connectors-overview.md#implementation-status) after P1-M6.
 
-The owner has approved a Codex home, reference model, effort, and 190-reservation limit for the live tests. They've also approved `@modelcontextprotocol/server-filesystem` `2.4.1` for a separate test installation in Task 8.
+The [qualification record](evidence/codex.md#p1-m6-connector-qualification) documents the authorized campaign and test installation.
 
 ## Sequence
 

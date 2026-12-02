@@ -1,8 +1,8 @@
 # P1-M6 — Codex App Server findings
 
-Status: Active
+Status: Archived
 
-Startup, MCP, web search, and process reuse results that inform P1-M6. Decisions and proposals are in the [design notes](milestone-06-codex-app-server-design-notes.md), and earlier measurements are in the [Codex evidence](evidence/codex.md#startup-and-mcp).
+Startup, MCP, web search, and process reuse results that inform P1-M6. Decisions and proposals are in the [design notes](../archive/milestone-06-codex-app-server-design-notes.md), and earlier measurements are in the [Codex evidence](evidence/codex.md#startup-and-mcp).
 
 ## Summary
 

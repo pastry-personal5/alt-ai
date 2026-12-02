@@ -1,6 +1,6 @@
 # API-based connector research
 
-Status: Active
+Status: Archived
 
 Compares Ollama and LM Studio HTTP interfaces for client-managed history and server-side continuation. [Product scope](../product-scope.md) selects Ollama for the first version and defers LM Studio.
 

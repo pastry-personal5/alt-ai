@@ -1,8 +1,8 @@
-# Contribution Guide
+# Contribution guide
 
 Status: Active
 
-How to set up `alt-ai`, validate a change, write commit messages, and open a pull request.
+How to set up `alt-ai`, validate a change, and write commit messages.
 
 ## Setup and development
 
@@ -40,7 +40,3 @@ Keep each commit focused. Example:
 
     Nested list items were flattened into a single level. Keep the nesting
     so the parsed document matches the source.
-
-## Pull requests
-
-TBD

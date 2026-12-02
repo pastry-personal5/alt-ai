@@ -1,6 +1,6 @@
 # Connector compatibility research
 
-Status: Active
+Status: Archived
 
 Defines compatibility targets from the installed CLIs and examines how executable, wire, settings, session, and endpoint compatibility can drift independently. It proposes evidence for supporting the current major and later versions without pinning the package to the installed patch releases.
 
@@ -14,7 +14,7 @@ The reference host reports macOS **27.2.1**, **arm64**. The resolved Claude Code
 | Claude Code | `2.1.332` | Major 2 and later | Version, help, and isolated JSON auth status. GU recordings cover print-mode output at 2.1.319. |
 | Codex | `0.172.0` | Major 0 and later | Version, exec flags, stdio app-server initialization, generated schema, and ephemeral thread setup. GU recordings cover exec at 0.167.0. |
 
-The installed versions are reference points. Versions elsewhere in the same major and future majors are in scope for compatibility work. Verification remains per release, transport, and operation. Major zero explicitly allows public API instability under SemVer, and a future major can introduce incompatible changes. Even a patch can change behavior if a CLI surface has no stability promise. Separate version eligibility from verified compatibility. This also avoids treating prerelease builds or wrappers that print a compatible-looking version as proven. [Semantic Versioning](https://semver.org/)
+These versions were observed during P1-M1. For later versions and results, see the [connector support matrix](../phase-1/evidence/README.md). Versions elsewhere in the same major and future majors are in scope for compatibility work. Verification remains per release, transport, and operation. Major zero explicitly allows public API instability under SemVer, and a future major can introduce incompatible changes. Even a patch can change behavior if a CLI surface has no stability promise. Separate version eligibility from verified compatibility. This also avoids treating prerelease builds or wrappers that print a compatible-looking version as proven. [Semantic Versioning](https://semver.org/)
 
 Ollama is the [first-version HTTP target](../product-scope.md). Its installed client reported **0.40.3** and could not connect to a server in the probe. For deferred LM Studio, the installed `lms` binary reported CLI commit **07b7252**. These client observations do not identify API server versions. Apply API-flavor and server capability checks to the selected URL. [Ollama API introduction](https://docs.ollama.com/api/introduction) · [LM Studio REST overview](https://lmstudio.ai/docs/developer/rest)
 
@@ -62,4 +62,4 @@ Use the [operational research](connector-operational-research.md#offline-test-fi
 
 ## Evidence limits
 
-The local CLI and host checks above used the installed versions. Earlier GU recordings and the [CLI runtime research](cli-connector-runtime-research.md) supply additional versioned examples. No alternate executables were installed. Later majors, historical releases beyond recorded fixtures, session migrations, and live HTTP servers remain unverified.
+The local CLI and host checks above used the installed versions. Earlier GU recordings and the [CLI runtime research](cli-connector-runtime-research.md) supply additional versioned examples. No alternate executables were installed. This study did not verify later majors, other historical releases, session migrations, or live HTTP servers.

@@ -233,4 +233,4 @@ The limit on `hyper-util` resends comes from reading the `hyper-util` 0.1.21 and
 
 ## Handoff to P1-M5
 
-Every adapter must follow the [first-poll rule](#exchange-lifecycle): a CLI adapter can start its process in `open`, but must not send the turn until `next()` is first polled. P1-M5 can reuse the resolver, shared decoder, and terminal diagnostics. It still needs to decide how each CLI receives a resolved secret, including environment variable names and how to keep secrets away from tools. The Ollama bearer and loopback rules don't settle those questions.
+The CLI adapters share the [first-poll rule](#exchange-lifecycle), record decoder, and terminal diagnostics. The [CLI credential policy](../product-scope.md#decided--ask-before-changing) uses provider-owned login or configuration.

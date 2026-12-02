@@ -1,6 +1,6 @@
 # Connector security research
 
-Status: Active
+Status: Archived
 
 Examines trust boundaries for the Qwen Code, Claude Code, Codex, Ollama, and LM Studio connectors. It identifies controls a Rust connector can enforce, provider behavior that needs verification, and tests for sessions, tools, transport, and data handling.
 

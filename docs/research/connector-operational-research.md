@@ -1,6 +1,6 @@
 # Connector operational research
 
-Status: Active
+Status: Archived
 
 Compares connection profiles, readiness evidence, execution limits, and offline test coverage for Qwen Code, Claude Code, Codex, Ollama, and LM Studio. It proposes what the Rust interface can promise across those transports and what each adapter must verify.
 

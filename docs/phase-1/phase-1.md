@@ -6,26 +6,25 @@ Establish the project foundation, implement the four target connectors, and qual
 
 ## Exit criteria
 
-P1-M1 through P1-M10 are complete, with P1-M3 onward meeting the [standard exit gate](../development-process.md#definition-of-done). Offline and live checks verify one-shot text and streaming on all four target connectors. Each enabled optional capability has live evidence for its supported scope.
+All listed milestones are complete. Milestones from P1-M3 onward meet the [standard exit gate](../development-process.md#definition-of-done). Offline and live checks verify one-shot text and streaming on all four target connectors. Each enabled optional capability has live evidence for its supported scope.
 
 ## Milestones
 
 | ID | Theme | Status | Exit gate |
 |----|-------|--------|-----------|
 | P1-M1 | [Research](milestone-01-research-overview.md) | Done | Exempt from the standard Cargo gate |
-| P1-M2 | Architecture ([overview](milestone-02-architecture-overview.md), [architecture plan](milestone-02-architecture-architecture.md)) | Done | [Live connector smoke tests recorded](evidence/README.md). Exempt from the standard Cargo gate. |
+| P1-M2 | Architecture ([overview](milestone-02-architecture-overview.md), [architecture plan](milestone-02-architecture-architecture.md)) | Done | [Direct transport smoke tests recorded](milestone-02-architecture-architecture.md#selected-transports). Exempt from the standard Cargo gate. |
 | P1-M3 | Scaffolding ([overview](milestone-03-scaffolding-overview.md), [architecture plan](milestone-03-scaffolding-architecture.md)) | Done | [Standard gate passed](milestone-03-scaffolding-overview.md#completion-checklist) |
 | P1-M4 | Ollama and end-to-end connector operation ([overview](milestone-04-ollama-overview.md), [architecture plan](milestone-04-ollama-architecture.md)) | Done | [Standard gate and live Ollama checks passed](milestone-04-ollama-overview.md#completion-checklist) |
-| P1-M6 | Codex App Server ([overview](milestone-06-codex-app-server-overview.md), [architecture plan](milestone-06-codex-app-server-architecture.md), [findings](milestone-06-codex-app-server-findings.md), [design notes](milestone-06-codex-app-server-design-notes.md)) | Done | [Standard gate and live Codex checks passed](milestone-06-codex-app-server-overview.md#completion-checklist) |
-| P1-M5 | CLI supervision, Qwen Code, and Claude Code ([overview](milestone-05-cli-connectors-overview.md), [architecture plan](milestone-05-cli-connectors-architecture.md)) | Active | Standard |
-| P1-M7 | Native sessions and verified optional capabilities | Planned | Standard |
-| P1-M8 | 1.0.0 release qualification | Planned | Standard |
+| P1-M6 | Codex App Server ([overview](milestone-06-codex-app-server-overview.md), [architecture plan](milestone-06-codex-app-server-architecture.md), [findings](milestone-06-codex-app-server-findings.md), [design notes](../archive/milestone-06-codex-app-server-design-notes.md)) | Done | [Standard gate and live Codex checks passed](milestone-06-codex-app-server-overview.md#completion-checklist) |
+| P1-M5 | Shared CLI supervision and Claude Code text ([overview](milestone-05-cli-connectors-overview.md), [architecture plan](milestone-05-cli-connectors-architecture.md)) | Active | Standard and independent Claude text qualification |
+| P1-M7 | Native sessions and verified optional capabilities ([overview](milestone-07-native-sessions-overview.md), [architecture plan](milestone-07-native-sessions-architecture.md)) | Planned | Standard and scoped live qualification |
+| P1-M11 | Qwen ACP text ([overview](milestone-11-qwen-acp-text-overview.md), [architecture plan](milestone-11-qwen-acp-text-architecture.md)) | Planned | Standard and independent Qwen text qualification |
+| P1-M12 | Claude and Qwen tool qualification ([overview](milestone-12-cli-tool-qualification-overview.md), [architecture plan](milestone-12-cli-tool-qualification-architecture.md)) | Planned | Standard and live tool proofs |
+| P1-M8 | 1.0.0 release qualification ([overview](milestone-08-release-qualification-overview.md), [architecture plan](milestone-08-release-qualification-architecture.md)) | Planned | Standard, package consumer check, and live connector matrix |
 | P1-M9 | GU parity and cutover | Planned | Standard |
 | P1-M10 | BU Ollama migration | Planned | Standard |
 
-### Future milestone scope
+P1-M11 may proceed once its tooling gate passes and shared CLI supervision is verified. Claude and Qwen tool qualification each depend on their own text route. P1-M7 may qualify optional capabilities on routes that are ready. P1-M8 requires P1-M5, P1-M6, P1-M7, P1-M11, and P1-M12, as listed in its [prerequisites](milestone-08-release-qualification-overview.md#prerequisites).
 
-| ID | Theme | Scope |
-|----|-------|-------|
-| P1-M9 | GU parity and cutover | Verify parity for GU’s existing connector workflows, then switch GU in one cutover. |
-| P1-M10 | BU Ollama migration | After GU, migrate BU’s Ollama transport and image input while preserving its caption prompts and application logic. |
+P1-M9 verifies parity for GU’s existing connector workflows before a single cutover. After GU, P1-M10 migrates BU’s Ollama transport and image input while preserving its caption prompts and application logic.

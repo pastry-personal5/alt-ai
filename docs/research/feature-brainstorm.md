@@ -1,6 +1,6 @@
 # Feature brainstorm
 
-Status: Proposal
+Status: Archived
 
 Explore what a Rust application should be able to delegate to `alt-ai`. The suggested priorities below start with the [CLI connector research](../phase-1/milestone-01-research-findings.md) and extend to other ways applications might communicate with AI endpoints.
 

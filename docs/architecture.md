@@ -2,7 +2,7 @@
 
 Status: Active
 
-This document specifies the `alt-ai` 1.0.0 library contract and the boundaries between callers, the runtime, and provider adapters. The recorded smoke tests establish provider behavior on the reference Mac. The Rust library implements native Ollama chat and exercises the shared connector contract with deterministic fixtures. See the [Phase 1 plan](phase-1/phase-1.md) and [provider evidence](phase-1/evidence/README.md).
+This document specifies the `alt-ai` 1.0.0 library contract and the boundaries between callers, the runtime, and provider adapters. See the [connector support matrix](phase-1/evidence/README.md) for current availability and the [Phase 1 plan](phase-1/phase-1.md) for remaining work.
 
 ## Architectural goals
 
@@ -36,27 +36,23 @@ The runtime supervises operations and enforces the common lifecycle. Each adapte
 
 ## Module responsibilities
 
-This table describes logical module boundaries. The first scaffold can use fewer files.
-
 | Module | Responsibility |
 |---|---|
-| `api` | Public request, profile, session, operation, event, result, capability, usage, and error types. Public APIs carry rustdoc and avoid provider wire types. |
-| `profile` | Resolve and snapshot executable/endpoint, workspace, provider configuration, credential reference, permissions, limits, and revision identity. Never serialize secret values. |
-| `capability` | Represent scoped evidence and freshness for readiness, model, transport, structured output, images, sessions, compaction, and cancellation. Unknown is distinct from unsupported. |
-| `runtime` | Validate requests, enforce admission and resource limits, serialize session mutations, create operation IDs, supervise tasks/processes, and reconcile terminal state. |
-| `stream` | Deliver one bounded provisional event consumer, coalesce adjacent text deltas or adjacent progress events, signal overflow, and keep final-result retrieval independent of the event queue. |
-| `session` | Bind opaque native handles to provider, transport, resolved profile scope, and persistence policy. Implement resume, clear, compact, and per-session serialization. |
-| `adapters::{qwen,claude,codex,ollama}` | Translate typed requests to the selected transport, decode frames, map provider status, and expose only verified capabilities. |
-| `transport` | Process/stdio supervision and HTTP request/response limits, deadlines, cancellation, and cleanup primitives. |
-| `diagnostics` | Structured timing, wait-stage, outcome, and bounded error records. Exclude prompts, model output, credentials, raw bodies, and private workspace data. |
-| `test_support` | Fake CLI/peer, recorded sanitized fixtures, controlled clocks, and contract-test helpers. Not part of the production API. |
+| `api` | Public request, event, result, capability, usage, and error types. |
+| `profile` | Typed configuration, resolved launch settings, permissions, budgets, and scope identity. |
+| `runtime` | Readiness, admission, optional-capability checks, session serialization, operation supervision, and finalization. |
+| `operation` | Bounded provisional events, cancellation, and final result delivery. |
+| `ollama`, `codex` | Built-in adapters and provider-specific protocol handling. |
+| `claude`, `qwen` | Test-only candidate adapters pending independent qualification. |
+| `cli`, `transport` | Shared CLI policy records, framing, and process supervision. |
 
 ## Public contract
 
-These illustrative Rust signatures show how a caller checks a profile, starts an operation, and works with a native session.
+The public entry points below require a Tokio runtime with I/O and time enabled. The session methods require route-specific evidence. See [optional capability support](phase-1/evidence/README.md#optional-capability-evidence).
 
 ```rust,ignore
-trait Connector {
+impl Connector {
+    fn new() -> Self;
     async fn check(&self, profile: &Profile) -> CheckReport;
     async fn run_once(&self, profile: Profile, request: Request) -> Result<Operation, Error>;
     async fn start_session(&self, profile: Profile, options: SessionOptions)
@@ -72,11 +68,14 @@ impl Operation {
 }
 
 impl Session {
+    fn handle(&self) -> Option<SessionHandle>;
     async fn send(&self, request: Request) -> Result<Operation, Error>;
     async fn compact(&self, options: CompactOptions) -> Result<CompactOutcome, Error>;
     async fn clear(&self) -> Result<Self, Error>;
 }
 ```
+
+After taking the event stream, call `EventStream::recv().await` until it returns `None`. Retrieve the final outcome with `Operation::result().await`. See the [public API in the Ollama integration test](../tests/ollama_live.rs).
 
 ### Operation handle
 
@@ -92,7 +91,7 @@ impl Session {
 
 `ProviderOptions` is an enum with one variant per provider and a default variant. A provider-specific variant may hold typed model or generation overrides supported by that route. For example, Ollama options can carry its thinking flag and prediction limit, while Codex options can carry reasoning effort. A provider mismatch or an unsupported option fails before dispatch. Executable, endpoint, workspace, credentials, and tools remain profile settings.
 
-`CheckReport` records readiness by stage and capability evidence by scope. Readiness stages are local configuration, transport compatibility, authentication, model, and inference. Each stage can pass, fail, be unknown, or be inapplicable. A handshake can establish compatibility while inference remains unknown. Live inference checks use explicit probes. See the [readiness research](research/connector-operational-research.md#readiness-checks).
+`CheckReport` records readiness by stage and capability evidence by scope. Readiness stages are local configuration, transport compatibility, authentication, model, inference, and tools. Each stage can pass, fail, be unknown, or be inapplicable. A handshake can establish compatibility while inference remains unknown. Live inference checks use explicit probes. See the [readiness research](research/connector-operational-research.md#readiness-checks).
 
 Capability evidence carries the tested provider version, transport, resolved profile scope, workspace class, applicable model, and freshness. `verified` means a qualifying live probe passed in that scope. `unsupported` means the route lacks the operation or the tested combination rejected its support. `unknown` covers absent, stale, or out-of-scope evidence. Reject requests that require optional capabilities before dispatch unless the evidence verifies them in the applicable scope. Apply the capability gate to model overrides as well as to profile defaults.
 
@@ -112,7 +111,7 @@ An operation's final status describes the caller-visible result. Record the prov
 
 A malformed or missing terminal always prevents success. For example, EOF after Codex accepts a turn leaves its outcome uncertain, with the transport failure and turn ID recorded. An Ollama error frame after HTTP success and partial text establishes a provider failure. A cleanup error is reported alongside the primary result and prevents success if it compromises isolation or output integrity. Cancellation and failure can leave provider state or external effects in place. See the [failure research](research/connector-error-handling-research.md#terminal-handling-and-cancellation).
 
-Every outcome carries an operation ID, provider, transport, profile revision, requested model, final status, and sanitized diagnostics. Include the effective model and scoped provider IDs when observed. Preserve partial usage and provider status where available, including on failures.
+Every outcome carries an operation ID, provider, transport, profile revision, requested model, final status, and sanitized diagnostics. Include the effective model when observed. Adapters use native IDs for correlation. Preserve partial usage and provider status where available, including on failures.
 
 ## Request lifecycle
 
@@ -133,30 +132,15 @@ A profile is a capability and security boundary. CLI profiles control executable
 
 ### Caller-supplied configuration
 
-Applications construct profiles with typed Rust settings and can load those settings from their own configuration sources. The library uses the supplied profile directly. Provider-wide settings belong on the profile, while model and generation overrides for a turn belong in `ProviderOptions`. For example, the Codex profile variant carries the following setting (illustrative Rust API).
+Applications construct a `Profile` with a typed `ProfileConfig` and can load those settings from their own configuration sources. Per-turn model and generation overrides belong in `ProviderOptions`. Credentialed Ollama profiles require an application-supplied resolver via `Connector::with_credentials`. CLI profiles use the CLI's own login.
 
-```rust
-struct CodexProfileConfig {
-    /// Absolute path to an existing Codex configuration and state directory.
-    /// When omitted, use the Codex default for the profile's captured login home.
-    home: Option<std::path::PathBuf>,
-    /// Optional read-only filesystem MCP server and extra directories.
-    filesystem: Option<CodexFilesystem>,
-}
-```
+For Codex, set `CodexProfileConfig::home` to an absolute path to an existing configuration and state directory. Without an override, Codex uses `~/.codex` under the captured login home. Set the home through the typed field. When editing configuration in place, supply a new profile revision to avoid reusing an existing worker. See the [Codex profile settings](phase-1/milestone-06-codex-app-server-architecture.md#public-api-and-profile-scope) and the [public profile types](../src/profile.rs).
 
-The resolved profile scope includes the caller's profile ID and revision, provider and transport, executable or endpoint, workspace where applicable, provider configuration selection, credential source reference, and permission and persistence policies. Compare the scope before reusing readiness evidence, a worker, or a native session. Apply version, model, and freshness checks to readiness evidence.
-
-- **Explicit home.** During profile preparation, require an absolute path, resolve symlinks, and require an existing directory. Relative paths and shell-style expansions are invalid. Report invalid or inaccessible overrides as local configuration failures before spawning a child. The caller owns directory provisioning and credentials. Use the resolved path as the child process's `CODEX_HOME` for both readiness probes and App Server launches. An explicit path takes precedence over any inherited value.
-- **Default home.** With the field omitted, remove `CODEX_HOME` from the child environment and set the child process's `HOME` to the captured login home. Codex then resolves its native default (`~/.codex`). Include the default directory in the profile identity, resolving symlinks when it exists. Reserve `CODEX_HOME` in the generic environment allowlist so it cannot bypass the typed setting. Apply environment changes to each child process.
-- **Identity and reuse.** Include the home selection mode and resolved path in the profile scope checked by readiness caching, worker reuse, and session resume. Switching homes invalidates cached evidence and prevents reuse of workers or handles from the old scope even if the caller supplies the same revision. Existing operations and sessions keep their original resolved snapshot. After editing configuration in place, the caller supplies a new revision to refresh evidence and use a new worker. At a fixed path, Codex owns the on-disk state and may mutate it during execution.
-- **Effective policy.** A Codex home selects user-level configuration and state. Workspace and managed settings can also affect execution, so validate effective sandbox and approval policy under the selected profile. Profiles that share a home can share provider state. Omit directory paths and contents from default diagnostics.
-
-OpenAI shows how `CODEX_HOME` selects a configuration directory in the [Codex configuration example](https://developers.openai.com/cookbook/examples/partners/harness_aware_plugin_evals/harness_aware_plugin_evals).
+The runtime resolves each profile into a scope for worker reuse and session or capability checks. The scope includes the profile ID and revision, provider route, executable or endpoint, applicable workspace and configuration directories, credential reference, and policy.
 
 ### Session identity and history
 
-- **Start and send.** A one-shot call uses a fresh provider conversation when the route uses native sessions. A session turn sends new input to the bound conversation. Serialize mutations by native session identity within its resolved scope, including calls through multiple local handles to the same session.
+- **Start and send.** A one-shot call uses a fresh provider conversation when the route uses native sessions. A session turn sends new input to the bound conversation. Within one connector, serialize mutations by native session identity and resolved scope, including calls through multiple local handles. Cross-connector serialization and handle lifetime are open [P1-M7 design questions](phase-1/milestone-07-native-sessions-architecture.md#decisions-before-session-implementation).
 - **Resume.** A session exposes an opaque handle for continuation. Before issuing a resume request, match the provider, transport, and resolved profile scope. During resume, validate the returned native reference and effective policy before permitting a turn.
 - **Persistence and clear.** Persisting a handle requires profile opt-in and permission under the provider and workspace policy. Report provider retention separately. `clear` returns a replacement session only after creating a fresh conversation successfully. The previous conversation remains subject to its provider retention policy.
 - **History and compaction.** The caller owns the transcript and prepares the history it sends to stateless routes. Native history belongs to the provider. `compact` is an idle-session mutation and succeeds only on correlated completion evidence. Report automatic compaction when its event is identifiable. See the [context policy research](research/token-and-context-research.md#context-policies-by-owner).
@@ -164,8 +148,8 @@ OpenAI shows how `CODEX_HOME` selects a configuration directory in the [Codex co
 ### Execution and data boundaries
 
 - **CLI launch.** Launch the resolved binary with explicit arguments, working directory, and a child environment built from the profile allowlist and typed settings. Treat prompts and attachments as data. Enforce the profile's effective tool and approval policy, including on resume. Deny approval requests outside policy or whose method is unknown.
-- **Qwen and Claude tools.** Use each CLI's own controls, and enable a tool only after live tests prove its limits on that CLI. File access must stay in the workspace, tools must not reach logins, and commands get no network access. Trust a proven limit on later releases with the same major version, even though one could weaken it unnoticed. Refuse unproven tools before sending the prompt. If a call is denied, block it, report `ToolDenied`, and let the run continue. If a blocked tool runs anyway, stop the operation and don't report it as completed. Tool events show names and reported results, but not arguments or output. An app can explicitly opt a Qwen profile into commands without the network and login limits. Those commands have the user's full account access, so the profile's other tool limits can't contain them. See the [P1-M5 plan](phase-1/milestone-05-cli-connectors-architecture.md) for how these decisions will be implemented.
-- **Codex processes and MCP.** Use a small warm pool of App Server processes. Each process handles one turn at a time and is reused only for the same resolved profile scope and model. Each one-shot turn gets a new thread. Stop any process that can't be confirmed safe to reuse. Where a profile enables filesystem MCP, each process gets its own read-only server for the workspace and any existing folders the profile lists by their full paths. Filesystem access is an opt-in to reading any file the server can access in those folders, including through MCP resources. Turn off Codex hooks and check that none are listed. Remote control must report `disabled`. Codex can send its warm-up request before the first poll, but no user input or system messages can be sent until then. Trust a proven Codex tool on later releases with the same major version. Keep MCP servers off unless the profile allows them, including servers from user configuration, apps, and plugins. Fail before sending the turn if the adapter can't confirm this. Don't rely on `-c mcp_servers={}`, which left configured servers running in the [startup tests](phase-1/evidence/codex.md#startup-and-mcp). Built-in web search is a hosted tool, not an MCP server, so this rule doesn't turn it off. It's still subject to the profile's tool policy.
+- **Qwen and Claude tools.** The [product scope](product-scope.md) defines the approved limits and Qwen command opt-in. The [P1-M12 plan](phase-1/milestone-12-cli-tool-qualification-architecture.md) tracks implementation and evidence. Runtime tool events expose names and stages. Denials allow the turn to continue with a `ToolDenied` diagnostic. Evidence of disallowed execution stops the turn with `ToolViolation`.
+- **Codex processes and MCP.** The adapter uses a small warm pool keyed by resolved profile scope and model, with one new ephemeral thread per one-shot turn. It checks policy before dispatch, including configured MCP servers, apps, plugins, hooks, and remote control. A thread can trigger Codex's warm-up before the first poll without sending user input. See the [Codex policy](phase-1/milestone-06-codex-app-server-architecture.md#policy-preparation) for cached web search and the scope of opt-in filesystem access.
 - **HTTP destination.** Version 1.0.0 limits Ollama to HTTP and sends credentials only to literal loopback IPs (see the [endpoint policy](phase-1/milestone-04-ollama-architecture.md#endpoint-and-http-policy)). Normalize the destination before admission and use it for all requests. The Ollama client disables redirects and environment proxies. Resolve a bearer credential once per admitted credentialed operation and once per credentialed readiness check. Backend routing and retention require separate evidence from the deployment.
 - **Provider data.** Treat frames, model output, and error text as untrusted. Validate correlation and size before routing records. Default diagnostics and metrics omit prompt text, model output, credentials, raw error bodies, account identifiers, and private paths. Use synthetic fixture content and replace sensitive IDs and paths with stable placeholders.
 
@@ -180,13 +164,13 @@ See the [connector security research](research/connector-security-research.md).
 | Codex | App Server over stdio | Record acceptance from `turn/start` and reconcile using `turn/completed` for the same thread and turn. |
 | Ollama | Native `/api/chat` over HTTP | Use NDJSON for every request, whether or not the caller takes the event stream. Check for a qualifying `done: true` record and errors after HTTP success. A local abort leaves provider state uncertain without server evidence. |
 
-The supported CLI version policy targets the installed current major and later releases. Each version still needs qualifying evidence for the selected route and capability, except for [Qwen and Claude tool limits](#execution-and-data-boundaries). See the [route-specific acceptance and terminal rules](phase-1/milestone-02-architecture-architecture.md#selected-transports).
+The [product scope](product-scope.md) defines CLI version eligibility and the same-major exception for proven tool limits. Route and capability qualification use versioned evidence. See the [route-specific acceptance and terminal rules](phase-1/milestone-02-architecture-architecture.md#selected-transports).
 
 ## Capabilities and context
 
 The 1.0.0 baseline requires one-shot text and streaming on all four routes. Structured output, image input, native continuation, and compaction are optional and gated by live evidence. The reference Ollama endpoint rejected schema and image requests in the tested profile, including an image request for a model that advertised vision. See the [capability matrix](phase-1/evidence/README.md) and [Ollama record](phase-1/evidence/ollama.md).
 
-`Usage` records measured activity with its unit, scope, model, and provenance. `ContextSnapshot` describes available capacity and occupancy, estimate quality, and the observed effect of a context operation when reported. Leave unobserved fields unknown and preserve each provider's accounting scope.
+`Outcome::usage` carries provider-reported input and output token counts when observed. The [context research](research/token-and-context-research.md) describes richer context accounting and candidate controls.
 
 ## Observability and evidence
 
@@ -200,15 +184,9 @@ The contract has three offline verification layers.
 
 Live smoke tests on the reference Mac establish provider behavior for the recorded scope. They use synthetic input, isolated workspaces, authorized profiles and endpoints, and sanitized records. Use the [fixture inventory](phase-1/evidence/offline-fixtures.md) for deterministic library acceptance cases.
 
-## Dependency and implementation boundary
+## Dependencies and release scope
 
-Dependency adoption follows the repository approval and license rules. Record the exact feature selection and lockfile evidence and run the implementation gate. See the [dependency proposals](phase-1/milestone-02-architecture-architecture.md#dependency-candidates).
-
-The built-in connector supports Ollama one-shot text, streaming, cancellation reconciliation, and metadata-only readiness through the shared runtime. Codex App Server uses a small warm pool, one ephemeral thread per turn, and a verified model and tool policy. See the [Codex implementation plan](phase-1/milestone-06-codex-app-server-architecture.md). Qwen and Claude profiles still report `AdapterUnavailable`. See the [Ollama implementation plan](phase-1/milestone-04-ollama-architecture.md), [dependency evidence](phase-1/evidence/ollama-dependencies.md), and [CLI handoff](phase-1/milestone-04-ollama-architecture.md#handoff-to-p1-m5).
-
-## Release scope
-
-Callers own application prompts, transcripts, and retry scheduling. The release defers LM Studio, HTTPS Ollama endpoints, a public request-preview API, embeddings, durable provider-hosted batch jobs, response reuse, and broad model discovery. Downstream migrations follow the order in the [product scope](product-scope.md).
+Follow the [dependency approval and license rules](../AGENTS.md#dependencies). See the [Ollama dependency record](phase-1/evidence/ollama-dependencies.md) for the approved feature selection. The [product scope](product-scope.md) defines release requirements and downstream migration order. Broader discovery, provider-hosted batching, embeddings, and response reuse remain research topics.
 
 ## Source documents
 
