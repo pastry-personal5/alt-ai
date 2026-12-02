@@ -72,6 +72,7 @@ pub(crate) struct RecordDecoder {
     record_limit: usize,
     wire_limit: usize,
     partial: Vec<u8>,
+    last_record_bytes: usize,
 }
 
 impl RecordDecoder {
@@ -81,6 +82,7 @@ impl RecordDecoder {
             record_limit,
             wire_limit,
             partial: Vec::new(),
+            last_record_bytes: 0,
         }
     }
 
@@ -102,6 +104,7 @@ impl RecordDecoder {
         self.partial.extend_from_slice(&bytes[..payload]);
         self.consumed += used;
         let record = delimiter.map(|_| {
+            self.last_record_bytes = self.partial.len() + 1;
             if self.partial.last() == Some(&b'\r') {
                 self.partial.pop();
             }
@@ -116,6 +119,21 @@ impl RecordDecoder {
         } else {
             Err(Diagnostic::InvalidTerminal)
         }
+    }
+
+    fn reset_limits(&mut self, record: usize, wire: usize) -> Result<(), Diagnostic> {
+        let prefix = self.partial.len();
+        if prefix > record.min(wire) {
+            return Err(if record <= wire {
+                Diagnostic::RecordLimit
+            } else {
+                Diagnostic::WireLimit
+            });
+        }
+        self.consumed = prefix;
+        self.record_limit = record;
+        self.wire_limit = wire;
+        Ok(())
     }
 }
 
@@ -218,6 +236,7 @@ impl ChildPeer {
     }
 
     /// Interrupts only the CLI process, not its group.
+    #[allow(dead_code)] // Used by the pending Claude route.
     pub(crate) fn interrupt(&self) -> io::Result<()> {
         let pid = self
             .child
@@ -412,6 +431,7 @@ impl ChildPeer {
         }
     }
 
+    #[cfg(test)]
     pub(crate) async fn stderr_tail(&mut self) -> io::Result<VecDeque<u8>> {
         (&mut self.stderr).await.map_err(io::Error::other)?
     }
@@ -427,7 +447,9 @@ impl Drop for ChildPeer {
 }
 
 pub(crate) struct ChildReport {
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) exit: ExitStatus,
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) escalated: bool,
     /// True only when the group and every known descendant are gone.
     pub(crate) clean: bool,
@@ -449,7 +471,7 @@ pub(crate) trait Inspector: Send + Sync {
     fn signal(&self, pid: i32, signal: i32) -> io::Result<()>;
 }
 
-struct SystemInspector;
+pub(crate) struct SystemInspector;
 
 impl Inspector for SystemInspector {
     fn children(&self, pid: i32) -> io::Result<Vec<i32>> {
@@ -694,6 +716,7 @@ impl CliPipe {
     }
 
     /// Closes input after the queue is empty.
+    #[cfg_attr(not(test), allow(dead_code))] // Used by the pending Claude route.
     pub(crate) fn close_input(&mut self) {
         self.closing = true;
     }
@@ -754,6 +777,25 @@ impl CliPipe {
         self.output.as_mut().map_or(Ok(None), Records::buffered)
     }
 
+    pub(crate) fn reset_limits(&mut self, limits: &Limits) -> Result<(), Diagnostic> {
+        self.output
+            .as_mut()
+            .ok_or(Diagnostic::TransportFailed)?
+            .decoder
+            .reset_limits(limits.record_bytes, limits.wire_bytes)
+    }
+
+    pub(crate) fn last_record_bytes(&self) -> usize {
+        self.output
+            .as_ref()
+            .map_or(0, |output| output.decoder.last_record_bytes)
+    }
+
+    pub(crate) fn input_open(&self) -> bool {
+        self.input.is_some()
+    }
+
+    #[allow(dead_code)] // Used by the pending Claude route.
     pub(crate) fn interrupt(&self) -> io::Result<()> {
         match &self.peer {
             Peer::Child(child) => child.interrupt(),
@@ -762,6 +804,7 @@ impl CliPipe {
         }
     }
 
+    #[cfg_attr(not(test), allow(dead_code))] // Used by the pending Claude route.
     pub(crate) async fn wait(&mut self) -> io::Result<ExitStatus> {
         match &mut self.peer {
             Peer::Child(child) => child.wait().await,

@@ -12,7 +12,9 @@ enum Frame {
     WrongTerminal,
     RateLimit,
     Usage(Usage),
-    Approval(bool),
+    Approval(bool, &'static str),
+    Denied(Option<&'static str>),
+    Violation,
     ReadError(Diagnostic),
     Ignored,
     Wait(Duration),
@@ -188,10 +190,14 @@ impl Exchange for Scripted {
                         terminal(self.id, FinalStatus::Failed, Some(Diagnostic::RateLimited))
                     }
                     Frame::Usage(usage) => RecordKind::Usage(*usage),
-                    Frame::Approval(known_method) => RecordKind::Approval {
-                        known_method: *known_method,
-                        tool: "PRIVATE_TOOL".to_owned(),
+                    Frame::Approval(eligible, tool) => RecordKind::Approval {
+                        eligible: *eligible,
+                        tool: (*tool).to_owned(),
                     },
+                    Frame::Denied(tool) => RecordKind::Denied {
+                        tool: tool.map(str::to_owned),
+                    },
+                    Frame::Violation => RecordKind::Violation,
                     Frame::ReadError(error) => {
                         let error = *error;
                         self.frames.pop_front();
@@ -203,6 +209,10 @@ impl Exchange for Scripted {
                         let kind = match event {
                             Event::Text(text) => RecordKind::Text(text.clone()),
                             Event::Progress => RecordKind::Progress,
+                            Event::Tool { name, status } => RecordKind::Tool {
+                                name: name.clone(),
+                                status: *status,
+                            },
                         };
                         self.frames.pop_front();
                         return Ok(Some(Record { bytes, kind }));
@@ -289,6 +299,7 @@ fn cli_profile() -> Profile {
                 },
             },
             home: None,
+            filesystem: None,
         }),
         ..profile()
     }
@@ -353,14 +364,15 @@ async fn rejects_before_returning_operation() {
         connector.run_once(profile(), Request::default()).await,
         Err(Error::InvalidRequest)
     ));
+    let empty = Connector {
+        inner: Arc::new(Runtime::new(Vec::new())),
+    };
     assert!(matches!(
-        connector
-            .run_once(cli_profile(), Request::text("input"))
-            .await,
+        empty.run_once(cli_profile(), Request::text("input")).await,
         Err(Error::AdapterUnavailable)
     ));
     assert_eq!(
-        connector.check(&cli_profile()).await.inference,
+        empty.check(&cli_profile()).await.inference,
         StageStatus::Unknown
     );
 }
@@ -372,6 +384,8 @@ async fn keeps_readiness_and_capability_evidence_scoped() {
     assert_eq!(report.configuration, StageStatus::Passed);
     assert_eq!(report.transport, StageStatus::Passed);
     assert_eq!(report.inference, StageStatus::Unknown);
+    let codex = connector.check(&cli_profile()).await;
+    assert_eq!(codex.tools, StageStatus::Unknown);
     let request = Request {
         output: OutputMode::JsonSchema(serde_json::json!({"type":"string"})),
         options: ProviderOptions::Ollama {
@@ -828,21 +842,232 @@ async fn serializes_mutations_across_local_handles() {
     assert_ne!(alias.clear().await.unwrap().native_id, alias.native_id);
 }
 
+fn tool(name: &str, status: ToolStatus) -> Event {
+    Event::Tool {
+        name: name.into(),
+        status,
+    }
+}
+
+/// A CLI profile that allows only `Read`.
+fn read_profile() -> Profile {
+    let mut profile = cli_profile();
+    let ProfileConfig::Codex(codex) = &mut profile.config else {
+        unreachable!()
+    };
+    codex.cli.policy.allowed_tools.insert("Read".into());
+    profile
+}
+
+async fn outcome_and_events(operation: Operation) -> (Outcome, Vec<Event>) {
+    let mut stream = operation.events().unwrap();
+    let outcome = operation.result().await;
+    let mut events = Vec::new();
+    while let Some(event) = stream.recv().await {
+        events.push(event);
+    }
+    (outcome, events)
+}
+
 #[tokio::test(start_paused = true)]
-async fn denies_unauthorized_tool_requests() {
+async fn denies_tools_and_continues() {
+    let denied = || tool("Read", ToolStatus::Denied);
+    for (frames, approvals, has_denial, expected) in [
+        (
+            vec![
+                Frame::Approval(true, "PRIVATE_TOOL"),
+                Frame::Approval(false, "Read"),
+                text("after"),
+            ],
+            vec![false, false],
+            true,
+            vec![denied(), Event::Text("after".into())],
+        ),
+        (
+            vec![Frame::Approval(true, "Read")],
+            vec![true],
+            false,
+            Vec::new(),
+        ),
+        (
+            vec![
+                Frame::Denied(None),
+                Frame::Denied(Some("PRIVATE_TOOL")),
+                Frame::Denied(Some("Read")),
+            ],
+            Vec::new(),
+            true,
+            vec![denied()],
+        ),
+    ] {
+        let frames = frames.into_iter().chain([completed()]).collect();
+        let (connector, peer) =
+            connector(vec![Script::new(frames)], Some(Transport::CodexAppServer));
+        let operation = run(&connector, read_profile()).await;
+        let (outcome, events) = outcome_and_events(operation).await;
+        assert_eq!(outcome.status, FinalStatus::Completed);
+        assert_eq!(
+            outcome.diagnostics.contains(&Diagnostic::ToolDenied),
+            has_denial
+        );
+        assert_eq!(*peer.approvals.lock().unwrap(), approvals);
+        assert_eq!(events, expected);
+    }
+
+    // Every request is denied once a stop has started, even for an allowed tool.
     let (connector, peer) = connector(
-        vec![
-            Script::new(vec![Frame::Approval(true)]),
-            Script::new(vec![Frame::Approval(false)]),
-        ],
+        vec![Script::new(vec![
+            text("partial"),
+            Frame::WaitForStop,
+            Frame::Approval(true, "Read"),
+            Frame::Terminal(FinalStatus::Cancelled),
+        ])],
         Some(Transport::CodexAppServer),
     );
-    for _ in 0..2 {
-        let outcome = run(&connector, cli_profile()).await.result().await;
-        assert_ne!(outcome.status, FinalStatus::Completed);
-        assert!(outcome.diagnostics.contains(&Diagnostic::ToolDenied));
+    let operation = run(&connector, read_profile()).await;
+    let mut events = operation.events().unwrap();
+    events.recv().await.unwrap();
+    assert_eq!(operation.cancel().await.status, FinalStatus::Cancelled);
+    assert_eq!(events.recv().await, Some(denied()));
+    let outcome = operation.result().await;
+    assert!(outcome.diagnostics.contains(&Diagnostic::ToolDenied));
+    assert_eq!(*peer.approvals.lock().unwrap(), [false]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn violations_prevent_completion() {
+    let violation = || Frame::Violation;
+    let hour = Duration::from_secs(3600);
+    for (case, frames, cleanup, status, others) in [
+        (
+            "before a terminal",
+            vec![violation(), completed()],
+            Duration::ZERO,
+            FinalStatus::Failed,
+            vec![],
+        ),
+        (
+            "after a terminal",
+            vec![completed(), violation()],
+            Duration::ZERO,
+            FinalStatus::Failed,
+            vec![],
+        ),
+        (
+            "repeated",
+            vec![violation(), violation(), completed()],
+            Duration::ZERO,
+            FinalStatus::Failed,
+            vec![],
+        ),
+        (
+            "other established outcome",
+            vec![violation(), Frame::Terminal(FinalStatus::Refused)],
+            Duration::ZERO,
+            FinalStatus::Refused,
+            vec![],
+        ),
+        (
+            "no terminal",
+            vec![violation()],
+            Duration::ZERO,
+            FinalStatus::Uncertain,
+            vec![],
+        ),
+        (
+            "uncorrelated terminal",
+            vec![violation(), Frame::WrongTerminal],
+            Duration::ZERO,
+            FinalStatus::Uncertain,
+            vec![],
+        ),
+        (
+            "duplicate terminal",
+            vec![violation(), completed(), completed()],
+            Duration::ZERO,
+            FinalStatus::Uncertain,
+            vec![Diagnostic::InvalidTerminal],
+        ),
+        (
+            "no clean end",
+            vec![violation(), completed(), Frame::Wait(hour)],
+            Duration::ZERO,
+            FinalStatus::Uncertain,
+            vec![Diagnostic::InvalidTerminal],
+        ),
+        (
+            "failed cleanup",
+            vec![completed(), violation()],
+            hour,
+            FinalStatus::Failed,
+            vec![Diagnostic::CleanupFailed],
+        ),
+    ] {
+        let provider_status = frames.iter().find_map(|frame| match frame {
+            Frame::Terminal(status) => Some(*status),
+            _ => None,
+        });
+        let script = Script {
+            cleanup,
+            ..Script::new(frames)
+        };
+        let (connector, _) = connector(vec![script], Some(Transport::CodexAppServer));
+        let outcome = run(&connector, read_profile()).await.result().await;
+        assert_eq!(outcome.status, status, "{case}");
+        assert_eq!(outcome.provider_status, provider_status, "{case}");
+        for diagnostic in others.into_iter().chain([Diagnostic::ToolViolation]) {
+            assert!(
+                outcome.diagnostics.contains(&diagnostic),
+                "{case}: {:?}",
+                outcome.diagnostics
+            );
+        }
     }
-    assert_eq!(*peer.approvals.lock().unwrap(), [false, false]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn reports_only_listed_tool_activity() {
+    let finished = ToolStatus::Finished {
+        succeeded: Some(true),
+    };
+    let (connector, _) = connector(
+        vec![Script::new(vec![
+            Frame::Record(1, tool("PRIVATE_TOOL", ToolStatus::Started)),
+            Frame::Record(1, tool("Read", ToolStatus::Started)),
+            Frame::Record(1, tool("Read", finished)),
+            completed(),
+        ])],
+        Some(Transport::CodexAppServer),
+    );
+    let operation = run(&connector, read_profile()).await;
+    let (outcome, events) = outcome_and_events(operation).await;
+    assert_eq!(outcome.status, FinalStatus::Completed);
+    assert_eq!(
+        events,
+        [tool("Read", ToolStatus::Started), tool("Read", finished)]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn tool_records_reset_no_progress() {
+    let mut profile = read_profile();
+    profile.limits.no_progress = Duration::from_secs(10);
+    let almost = || Frame::Wait(Duration::from_secs(9));
+    let (connector, _) = connector(
+        vec![Script::new(vec![
+            almost(),
+            Frame::Record(1, tool("Read", ToolStatus::Started)),
+            almost(),
+            Frame::Denied(None),
+            almost(),
+            completed(),
+        ])],
+        Some(Transport::CodexAppServer),
+    );
+    let started = Instant::now();
+    let outcome = run(&connector, profile).await.result().await;
+    assert_eq!(outcome.status, FinalStatus::Completed);
+    assert_eq!(started.elapsed(), Duration::from_secs(27));
 }
 
 #[tokio::test(start_paused = true)]
@@ -1163,7 +1388,12 @@ async fn capture_private_diagnostic_fields() {
     let (connector, _) = connector(
         vec![
             Script::new(vec![text("PRIVATE_OUTPUT"), completed()]),
-            Script::new(vec![text("PRIVATE_OUTPUT"), Frame::Approval(false)]),
+            Script::new(vec![
+                text("PRIVATE_OUTPUT"),
+                Frame::Approval(false, "PRIVATE_TOOL"),
+                Frame::Record(1, tool("PRIVATE_TOOL", ToolStatus::Started)),
+                Frame::Denied(Some("PRIVATE_TOOL")),
+            ]),
         ],
         Some(Transport::CodexAppServer),
     );
@@ -1171,20 +1401,19 @@ async fn capture_private_diagnostic_fields() {
     let ProfileConfig::Codex(codex) = &mut profile.config else {
         unreachable!()
     };
-    codex.cli.credential = Some(crate::CredentialRef("PRIVATE_SECRET".into()));
     codex
         .cli
         .environment
         .insert("PRIVATE_SECRET".into(), "PRIVATE_SECRET".into());
     profile.model = "PRIVATE_ACCOUNT".into();
     for expected in [FinalStatus::Completed, FinalStatus::Uncertain] {
-        let outcome = connector
+        let operation = connector
             .run_once(profile.clone(), Request::text("PRIVATE_PROMPT"))
             .await
-            .unwrap()
-            .result()
-            .await;
+            .unwrap();
+        let (outcome, events) = outcome_and_events(operation).await;
         assert_eq!(outcome.status, expected);
+        assert!(!format!("{outcome:?} {events:?}").contains("PRIVATE_TOOL"));
     }
     let output = output.lock().unwrap();
     assert!(output.contains("Completed"), "captured fields: {output:?}");

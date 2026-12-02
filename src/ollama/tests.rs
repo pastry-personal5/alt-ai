@@ -992,6 +992,7 @@ async fn resolves_a_fresh_sensitive_credential_per_operation_or_check() {
         let report = connector.check(&profile).await;
         assert_eq!(report.authentication, StageStatus::Unknown);
         assert_eq!(report.model, StageStatus::Passed);
+        assert_eq!(report.tools, StageStatus::Inapplicable);
         assert_eq!(secrets.lookups.load(Ordering::Relaxed), 3);
     };
     timeout(TEST_TIMEOUT, async { tokio::join!(server, caller) })

@@ -1,8 +1,8 @@
 # P1-M6 — Codex App Server design notes
 
-Status: Draft
+Status: Active
 
-Records the owner's decisions, the reasons for them, and the questions still open for P1-M6. The [architecture plan](milestone-06-codex-app-server-architecture.md) turns these into an approved implementation plan. The evidence is in the [findings](milestone-06-codex-app-server-findings.md).
+Records the owner's P1-M6 decisions and their rationale. The [architecture plan](milestone-06-codex-app-server-architecture.md) turns these into an approved implementation plan. The evidence is in the [findings](milestone-06-codex-app-server-findings.md).
 
 ## Decisions
 
@@ -22,7 +22,7 @@ The project owner made these decisions. The [changelog](changelog.md) has the fu
 | Reject turns unless remote control is `disabled`. | A home where it can't be turned off won't work. The check of the owner-selected home reported only `disabled`. |
 | Trust a proven Codex tool on later releases with the same major version. | This wasn't the recommended option. It avoids retesting after each update, but a later `0.x` release could weaken a limit unnoticed. |
 | Use `@modelcontextprotocol/server-filesystem` `2.4.1` for live tests, installed separately. | The owner chose this version. Their normal Codex setup won't change. A lockfile must also pin its dependencies. |
-| Use at most 120 live turns with the owner-selected Codex home and `gpt-6.2-sol`. Use low effort, except in the `xhigh` test. | Timing needs 60 turns, leaving 60 for other tests and retries. Warm-up requests don't count as turns, but may affect usage. |
+| Use at most 190 reservations with the owner-selected Codex home and `gpt-6.2-sol`. Use low effort, except in the `xhigh` test. | Each full timing comparison needs 60 reservations. The owner raised the shared limit to cover the revised launch. The 60 timing turns include 20 unmeasured turns that prime the pool. Automatic connection warm-ups involve no `turn/start` and are tracked separately when observable. |
 | Keep MCP servers off unless the profile allows them. | This limits which tools can run. It didn't improve speed in the tests. |
 | Built-in web search can stay available under the profile's tool policy. | The approved plan uses `cached` or `disabled`. The owner also allowed file access and web search in one profile, despite the privacy risk. |
 | Let the caller choose the Codex home. | See [caller-supplied configuration](../architecture.md#caller-supplied-configuration). |
@@ -47,7 +47,7 @@ The first turn for each key and any extra simultaneous turns can still use a new
 
 - `-c mcp_servers={}` doesn't turn off configured servers. The adapter must set `enabled=false` for each one and turn off apps and plugins.
 - Servers the adapter adds need their own names. Reusing a configured name could bring in its old settings.
-- Check each server's tools, not just its name. Disabled servers can still appear in `mcpServerStatus/list` with no tools.
+- Check each server's reported tools, resources, and resource templates. Disabled servers can still appear in `mcpServerStatus/list` with an empty inventory.
 - Seeing no startup events doesn't prove that every server is off. The plan also checks the tool list.
 
 The [implementation rules](milestone-06-codex-app-server-architecture.md#policy-preparation) are in the plan.
@@ -78,10 +78,6 @@ Web search doesn't use the command network proxy or its domain allowlist. Treat 
 - **Codex `dynamicTools`:** the adapter would handle file access in Rust, with no separate server. The API is experimental, and the adapter would have to handle paths and symlinks safely.
 - **Separate Codex home:** this can reduce inherited settings, but needs its own login. Apps and plugins still need to be turned off, and project or managed settings may still apply.
 - **Shorter MCP wait:** this may start a turn sooner, but can leave out tools without causing an error. It doesn't meet the policy for required tools.
-
-## Open questions
-
-1. **Build method:** the owner hasn't chosen between separate agents for each task and one session. Choose before implementation starts.
 
 ## Before P1-M6
 

@@ -1,0 +1,1830 @@
+use super::*;
+use crate::{
+    CliConfig, CliPolicy, CodexProfileConfig, Connector, Event, Limits, Profile, ProfileConfig,
+    ReasoningEffort, Request, transport::tests::FixtureDirs,
+};
+use std::{collections::BTreeMap, os::unix::process::ExitStatusExt, process::ExitStatus};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream, ReadHalf, WriteHalf},
+    sync::mpsc,
+};
+
+struct Peer {
+    incoming: BufReader<ReadHalf<DuplexStream>>,
+    outgoing: WriteHalf<DuplexStream>,
+}
+
+impl Peer {
+    async fn message(&mut self) -> Value {
+        let mut line = String::new();
+        assert_ne!(
+            timeout(Duration::from_secs(2), self.incoming.read_line(&mut line))
+                .await
+                .unwrap()
+                .unwrap(),
+            0
+        );
+        serde_json::from_str(&line).unwrap()
+    }
+
+    async fn expect(&mut self, method: &str) -> Value {
+        let message = self.message().await;
+        assert_eq!(message["method"], method, "{message}");
+        message
+    }
+
+    async fn send(&mut self, value: Value) {
+        self.outgoing
+            .write_all(format!("{value}\n").as_bytes())
+            .await
+            .unwrap();
+    }
+
+    async fn reply(&mut self, request: &Value, result: Value) {
+        self.send(json!({"id":request["id"],"result":result})).await;
+    }
+
+    async fn notify(&mut self, method: &str, params: Value) {
+        self.send(json!({"method":method,"params":params})).await;
+    }
+
+    async fn initialize(&mut self, agent: &str) {
+        let init = self.expect("initialize").await;
+        assert_eq!(init["params"]["clientInfo"]["name"], "alt-ai");
+        self.notify("remoteControl/status/changed", json!({"status":"disabled"}))
+            .await;
+        self.reply(&init, json!({"userAgent":agent})).await;
+        self.expect("initialized").await;
+    }
+
+    async fn prepare(&mut self, model: &str, thread: &str) {
+        let hooks = self.expect("hooks/list").await;
+        let workspace = &hooks["params"]["cwds"][0];
+        self.reply(
+            &hooks,
+            json!({"data":[{"cwd":workspace,"errors":[],"hooks":[]}]}),
+        )
+        .await;
+        let config = self.expect("config/read").await;
+        assert_eq!(
+            config["params"],
+            json!({"cwd":workspace,"includeLayers":false})
+        );
+        self.reply(
+            &config,
+            json!({"config":{"mcp_servers":{"a.b":{}, "a b":{}}}}),
+        )
+        .await;
+        let start = self.expect("thread/start").await;
+        assert_eq!(
+            start["params"],
+            json!({"cwd":workspace,"model":model,"ephemeral":true,
+            "sandbox":"read-only","approvalPolicy":"never","config":{"mcp_servers":{
+            "a.b":{"enabled":false},"a b":{"enabled":false}}}})
+        );
+        self.reply(
+            &start,
+            json!({"cwd":workspace,"model":model,"sandbox":{"type":"readOnly"},
+            "approvalPolicy":"never","thread":{"ephemeral":true,"id":thread}}),
+        )
+        .await;
+        let inventory = self.expect("mcpServerStatus/list").await;
+        assert_eq!(inventory["params"]["threadId"], thread);
+        assert_eq!(inventory["params"]["detail"], "full");
+        self.reply(&inventory, json!({"data":[]})).await;
+    }
+
+    async fn accept(&mut self, start: &Value, turn: &str) {
+        self.reply(start, json!({"turn":{"id":turn,"status":"inProgress"}}))
+            .await;
+    }
+
+    async fn complete(&mut self, thread: &str, turn: &str, status: &str) {
+        self.notify(
+            "turn/completed",
+            json!({"threadId":thread,"turn":{"id":turn,"status":status}}),
+        )
+        .await;
+    }
+
+    async fn unsubscribe(&mut self, expected_thread: &str) {
+        let unsub = self.expect("thread/unsubscribe").await;
+        assert_eq!(unsub["params"]["threadId"], expected_thread);
+        self.reply(&unsub, json!({"status":"unsubscribed"})).await;
+    }
+
+    async fn closed(&mut self) {
+        let mut line = String::new();
+        assert_eq!(
+            timeout(Duration::from_secs(2), self.incoming.read_line(&mut line))
+                .await
+                .unwrap()
+                .unwrap(),
+            0,
+            "{line}"
+        );
+    }
+}
+
+fn fixture() -> (Codex, mpsc::UnboundedReceiver<Peer>) {
+    let (send, recv) = mpsc::unbounded_channel();
+    let launch: Arc<Launch> = Arc::new(move |profile: &ResolvedProfile, _: &str| {
+        let args = policy::launch_args(profile, None);
+        assert!(args.starts_with(&["app-server".into(), "--listen".into(), "stdio://".into()]));
+        let (client, server) = tokio::io::duplex(1024);
+        let (output, input) = tokio::io::split(client);
+        let (input_from_client, outgoing) = tokio::io::split(server);
+        send.send(Peer {
+            incoming: BufReader::new(input_from_client),
+            outgoing,
+        })
+        .ok()
+        .unwrap();
+        let pipe = CliPipe::scripted(
+            input,
+            output,
+            &profile.profile.limits,
+            ExitStatus::from_raw(0),
+        );
+        Box::pin(async move { Ok(Worker::new(pipe, None)) })
+    });
+    (
+        Codex {
+            launch,
+            pool: Arc::default(),
+        },
+        recv,
+    )
+}
+
+fn profile(dirs: &FixtureDirs) -> Profile {
+    Profile {
+        id: "codex-fixture".into(),
+        revision: 0,
+        model: "fixture-model".into(),
+        config: ProfileConfig::Codex(CodexProfileConfig {
+            cli: CliConfig {
+                executable: "/bin/sh".into(),
+                search_path: vec!["/bin".into(), "/usr/bin".into()],
+                workspace: dirs.second.clone(),
+                login_home: dirs.first.clone(),
+                environment: BTreeMap::new(),
+                credential: None,
+                policy: CliPolicy::default(),
+            },
+            home: None,
+            filesystem: None,
+        }),
+        limits: Limits::default(),
+    }
+}
+
+fn scoped(thread: &str, turn: &str, data: Value) -> Value {
+    let mut data = data;
+    data["threadId"] = json!(thread);
+    data["turnId"] = json!(turn);
+    data
+}
+
+#[tokio::test]
+async fn codex_completes_text_through_connector_and_reuses_worker() {
+    let dirs = FixtureDirs::new();
+    let (adapter, mut launches) = fixture();
+    let connector = Connector::test_adapter(adapter);
+    let provider = tokio::spawn(async move {
+        let mut peer = launches.recv().await.unwrap();
+        peer.initialize("alt-ai/0.172.0 (synthetic; arm64)").await;
+        for (thread, effort) in [
+            ("thread-low", "low"),
+            ("thread-medium", "medium"),
+            ("thread-high", "high"),
+            ("thread-extra", "xhigh"),
+        ] {
+            let turn = "turn";
+            peer.prepare("overridden", thread).await;
+            let request = peer.expect("turn/start").await;
+            assert_eq!(
+                request["params"],
+                json!({"input":[{"type":"text","text":"first"},{"type":"text","text":"second"}],
+                "threadId":thread,"effort":effort})
+            );
+            let scope = |data| scoped(thread, turn, data);
+            let item = |id, phase, text| {
+                scope(json!({"item":{"type":"agentMessage","id":id,"phase":phase,"text":text}}))
+            };
+            let delta = |id, text| scope(json!({"itemId":id,"delta":text}));
+            peer.notify(
+                "item/agentMessage/delta",
+                delta("comment", "private commentary"),
+            )
+            .await;
+            peer.notify("item/agentMessage/delta", delta("answer", "hel"))
+                .await;
+            peer.notify(
+                "item/agentMessage/delta",
+                scoped("wrong", turn, json!({"itemId":"answer","delta":"ignored"})),
+            )
+            .await;
+            peer.complete(thread, "wrong", "failed").await;
+            peer.accept(&request, turn).await;
+            peer.notify(
+                "item/completed",
+                item("comment", "commentary", "private commentary"),
+            )
+            .await;
+            peer.notify("item/agentMessage/delta", delta("answer", "lo"))
+                .await;
+            peer.notify("item/completed", item("answer", "final_answer", "hello"))
+                .await;
+            for (input, output) in [(9, 2), (12, 3)] {
+                peer.notify(
+                    "thread/tokenUsage/updated",
+                    scope(
+                        json!({"tokenUsage":{"total":{"inputTokens":input,"outputTokens":output},
+                    "last":{"inputTokens":1,"outputTokens":1}}}),
+                    ),
+                )
+                .await;
+            }
+            peer.notify("model/rerouted", scope(json!({"toModel":"effective"})))
+                .await;
+            peer.complete(thread, turn, "completed").await;
+            peer.unsubscribe(thread).await;
+        }
+        peer.closed().await;
+    });
+    for effort in [
+        ReasoningEffort::Low,
+        ReasoningEffort::Medium,
+        ReasoningEffort::High,
+        ReasoningEffort::ExtraHigh,
+    ] {
+        let mut request = Request::text("first");
+        request.messages.extend(Request::text("second").messages);
+        request.options = ProviderOptions::Codex {
+            model: Some("overridden".into()),
+            reasoning_effort: Some(effort),
+        };
+        let operation = connector.run_once(profile(&dirs), request).await.unwrap();
+        let mut stream = operation.events().unwrap();
+        let mut text = String::new();
+        while let Some(event) = stream.recv().await {
+            if let Event::Text(part) = event {
+                text.push_str(&part);
+            }
+        }
+        let outcome = operation.result().await;
+        assert_eq!(outcome.status, FinalStatus::Completed, "{outcome:?}");
+        assert_eq!(outcome.text, "hello");
+        assert_eq!(text, "hello");
+        assert_eq!(outcome.effective_model.as_deref(), Some("effective"));
+        assert_eq!(
+            (outcome.usage.input_tokens, outcome.usage.output_tokens),
+            (Some(12), Some(3))
+        );
+    }
+    drop(connector);
+    provider.await.unwrap();
+}
+
+#[tokio::test]
+async fn codex_denies_request_before_acceptance() {
+    let dirs = FixtureDirs::new();
+    let (adapter, mut launches) = fixture();
+    let connector = Connector::test_adapter(adapter);
+    let provider = tokio::spawn(async move {
+        let mut peer = launches.recv().await.unwrap();
+        peer.initialize("alt-ai/0.172.0").await;
+        peer.prepare("fixture-model", "thread").await;
+        let start = peer.expect("turn/start").await;
+        for (id, method) in [
+            (json!(4), "mcpServer/elicitation/request"),
+            (json!("tool-id"), "unknown/request"),
+        ] {
+            peer.send(json!({"id":id,"method":method,"params":{"secret":"synthetic"}}))
+                .await;
+            let reply = peer.message().await;
+            assert_eq!(reply["id"], id);
+            assert!(reply.get("error").is_some());
+        }
+        peer.accept(&start, "turn").await;
+        peer.complete("thread", "turn", "completed").await;
+        peer.closed().await;
+    });
+    let operation = connector
+        .run_once(profile(&dirs), Request::text("hello"))
+        .await
+        .unwrap();
+    let outcome = operation.result().await;
+    assert_eq!(outcome.status, FinalStatus::Completed, "{outcome:?}");
+    assert!(outcome.diagnostics.contains(&Diagnostic::ToolDenied));
+    provider.await.unwrap();
+}
+
+#[tokio::test]
+async fn codex_waits_for_matching_interrupt() {
+    let dirs = FixtureDirs::new();
+    let (adapter, mut launches) = fixture();
+    let connector = Connector::test_adapter(adapter);
+    let (ready, streaming) = tokio::sync::oneshot::channel();
+    let (finished, may_finish) = tokio::sync::oneshot::channel();
+    let provider = tokio::spawn(async move {
+        let mut peer = launches.recv().await.unwrap();
+        peer.initialize("alt-ai/0.172.0").await;
+        peer.prepare("fixture-model", "thread").await;
+        let start = peer.expect("turn/start").await;
+        peer.accept(&start, "turn").await;
+        ready.send(()).unwrap();
+        let interrupt = peer.expect("turn/interrupt").await;
+        assert_eq!(
+            interrupt["params"],
+            json!({"threadId":"thread","turnId":"turn"})
+        );
+        peer.reply(
+            &interrupt,
+            json!({"turn":{"id":"turn","status":"inProgress"}}),
+        )
+        .await;
+        peer.complete("thread", "different", "interrupted").await;
+        may_finish.await.unwrap();
+        peer.complete("thread", "turn", "interrupted").await;
+        peer.closed().await;
+    });
+    let operation = connector
+        .run_once(profile(&dirs), Request::text("hello"))
+        .await
+        .unwrap();
+    streaming.await.unwrap();
+    let mut cancellation = Box::pin(operation.cancel());
+    assert!(
+        timeout(Duration::from_millis(50), &mut cancellation)
+            .await
+            .is_err()
+    );
+    finished.send(()).unwrap();
+    assert_eq!(cancellation.await.status, FinalStatus::Cancelled);
+    provider.await.unwrap();
+}
+
+#[tokio::test]
+async fn codex_readiness_uses_a_fresh_worker_without_a_turn() {
+    let dirs = FixtureDirs::new();
+    let (adapter, mut launches) = fixture();
+    let connector = Connector::test_adapter(adapter);
+    let provider = tokio::spawn(async move {
+        let mut peer = launches.recv().await.unwrap();
+        peer.initialize("alt-ai/0.172.0").await;
+        let account = peer.expect("account/read").await;
+        assert_eq!(account["params"]["refreshToken"], false);
+        peer.reply(&account, json!({"requiresOpenaiAuth":false,"account":null}))
+            .await;
+        let models = peer.expect("model/list").await;
+        peer.reply(&models, json!({"data":[],"nextCursor":"next"}))
+            .await;
+        let models = peer.expect("model/list").await;
+        assert_eq!(models["params"]["cursor"], "next");
+        peer.reply(&models, json!({"data":[{"model":"fixture-model"}]}))
+            .await;
+        peer.closed().await;
+    });
+    let report = connector.check(&profile(&dirs)).await;
+    assert_eq!(
+        (
+            report.transport,
+            report.authentication,
+            report.model,
+            report.tools,
+            report.inference
+        ),
+        (
+            StageStatus::Passed,
+            StageStatus::Passed,
+            StageStatus::Passed,
+            StageStatus::Inapplicable,
+            StageStatus::Unknown
+        )
+    );
+    assert_eq!(report.provider_version.as_deref(), Some("0.172.0"));
+    provider.await.unwrap();
+}
+
+#[test]
+fn codex_maps_terminal_statuses_and_limits_resources() {
+    for (status, error, result) in [
+        ("completed", json!(null), (FinalStatus::Completed, None)),
+        ("interrupted", json!(null), (FinalStatus::Cancelled, None)),
+        (
+            "failed",
+            json!("usageLimitExceeded"),
+            (FinalStatus::Failed, Some(Diagnostic::RateLimited)),
+        ),
+        (
+            "failed",
+            json!({"rateLimitExceeded":{}}),
+            (FinalStatus::Failed, Some(Diagnostic::RateLimited)),
+        ),
+        (
+            "failed",
+            json!("unauthorized"),
+            (FinalStatus::Failed, Some(Diagnostic::AuthenticationFailed)),
+        ),
+        (
+            "failed",
+            json!("modelNotFound"),
+            (FinalStatus::Failed, Some(Diagnostic::ModelUnavailable)),
+        ),
+        ("failed", json!("cyberPolicy"), (FinalStatus::Refused, None)),
+        ("failed", json!("bioPolicy"), (FinalStatus::Refused, None)),
+        (
+            "failed",
+            json!("misalignmentPolicyViolation"),
+            (FinalStatus::Refused, None),
+        ),
+        ("failed", json!("unknown"), (FinalStatus::Failed, None)),
+        ("failed", json!(null), (FinalStatus::Failed, None)),
+    ] {
+        assert_eq!(
+            turn::terminal(&json!({"status":status,"error":{"codexErrorInfo":error}})),
+            Ok(result)
+        );
+    }
+    for status in [json!("inProgress"), json!("unknown"), json!(4), json!(null)] {
+        assert_eq!(
+            turn::terminal(&json!({"status":status})),
+            Err(Diagnostic::InvalidTerminal)
+        );
+    }
+    for filesystem in [false, true] {
+        for server in [policy::FILESYSTEM_SERVER, "codex", "other", ""] {
+            for tool in [
+                "list_mcp_resources",
+                "list_mcp_resource_templates",
+                "read_mcp_resource",
+            ] {
+                let allowed = filesystem
+                    && (server == policy::FILESYSTEM_SERVER
+                        || (server == "codex" && tool != "read_mcp_resource"));
+                let item = json!({"type":"mcpToolCall","server":server,"tool":tool});
+                for completed in [false, true] {
+                    let result =
+                        turn::tool_record(&item, completed, &Default::default(), filesystem);
+                    assert_eq!(matches!(result, Ok(RecordKind::Progress)), allowed);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn validates_codex_filesystem() {
+    use crate::CodexFilesystem;
+    use std::{
+        fs,
+        os::unix::{
+            ffi::OsStringExt,
+            fs::{PermissionsExt, symlink},
+        },
+        path::PathBuf,
+    };
+    let dirs = FixtureDirs::new();
+    let command = dirs.root.join("server");
+    fs::write(&command, "#!/bin/sh\n").unwrap();
+    fs::set_permissions(&command, fs::Permissions::from_mode(0o700)).unwrap();
+    let command_alias = dirs.root.join("server alias");
+    let folder_alias = dirs.root.join("folder alias");
+    symlink(&command, &command_alias).unwrap();
+    symlink(&dirs.first, &folder_alias).unwrap();
+    let mut profile = profile(&dirs);
+    let ProfileConfig::Codex(config) = &mut profile.config else {
+        unreachable!()
+    };
+    config.filesystem = Some(CodexFilesystem {
+        command: command_alias,
+        extra_folders: vec![
+            dirs.second.clone(),
+            folder_alias,
+            dirs.first.clone(),
+            "/".into(),
+        ],
+    });
+    let resolved = ResolvedProfile::resolve(&profile).unwrap();
+    let filesystem = policy::config(&resolved).filesystem.as_ref().unwrap();
+    assert_eq!(filesystem.command, command.canonicalize().unwrap());
+    assert_eq!(
+        filesystem.extra_folders,
+        [PathBuf::from("/"), dirs.first.canonicalize().unwrap()]
+    );
+
+    let private = dirs.root.join("unreadable");
+    fs::create_dir(&private).unwrap();
+    fs::set_permissions(&private, fs::Permissions::from_mode(0o0)).unwrap();
+    let not_executable = dirs.root.join("not executable");
+    fs::write(&not_executable, "synthetic").unwrap();
+    let invalid_utf = dirs
+        .root
+        .join(std::ffi::OsString::from_vec(vec![b'x', 0xff]));
+    let _ = fs::create_dir(&invalid_utf);
+    let mut bad_folders = vec![
+        PathBuf::from("relative"),
+        dirs.root.join("missing"),
+        command.clone(),
+        invalid_utf,
+    ];
+    if private.read_dir().is_err() {
+        bad_folders.push(private.clone());
+    }
+    for folder in bad_folders {
+        let mut invalid = profile.clone();
+        let ProfileConfig::Codex(config) = &mut invalid.config else {
+            unreachable!()
+        };
+        config.filesystem.as_mut().unwrap().extra_folders = vec![folder];
+        assert!(matches!(
+            ResolvedProfile::resolve(&invalid),
+            Err(Error::InvalidProfile)
+        ));
+    }
+    fs::set_permissions(private, fs::Permissions::from_mode(0o700)).unwrap();
+    for command in [
+        PathBuf::from("relative"),
+        dirs.root.join("missing"),
+        not_executable,
+    ] {
+        let mut invalid = profile.clone();
+        let ProfileConfig::Codex(config) = &mut invalid.config else {
+            unreachable!()
+        };
+        config.filesystem.as_mut().unwrap().command = command;
+        assert!(matches!(
+            ResolvedProfile::resolve(&invalid),
+            Err(Error::InvalidProfile)
+        ));
+    }
+    for name in [
+        "OPENAI_API_KEY",
+        "CODEX_API_KEY",
+        "CODEX_ACCESS_TOKEN",
+        "NODE_OPTIONS",
+        "BASH_ENV",
+        "ENV",
+        "ZDOTDIR",
+        "DYLD_INSERT_LIBRARIES",
+    ] {
+        let mut invalid = profile.clone();
+        let ProfileConfig::Codex(config) = &mut invalid.config else {
+            unreachable!()
+        };
+        config
+            .cli
+            .environment
+            .insert(name.into(), "synthetic".into());
+        assert!(matches!(
+            ResolvedProfile::resolve(&invalid),
+            Err(Error::InvalidProfile)
+        ));
+    }
+}
+
+fn work(profile: &Profile, request: Request) -> Work {
+    Work {
+        profile: ResolvedProfile::resolve(profile).unwrap(),
+        request,
+        model: profile.model.clone(),
+        operation_id: 42,
+        native_session: None,
+        compact: false,
+    }
+}
+
+#[test]
+fn scopes_workers_to_process_settings() {
+    let dirs = FixtureDirs::new();
+    let mut fixed = profile(&dirs);
+    let ProfileConfig::Codex(settings) = &mut fixed.config else {
+        unreachable!()
+    };
+    settings.filesystem = Some(crate::CodexFilesystem {
+        command: "/bin/sh".into(),
+        extra_folders: Vec::new(),
+    });
+    let key = |profile: &Profile| work(profile, Request::text("synthetic")).worker_key();
+    let base = key(&fixed);
+    let changes: [fn(&mut Profile); 4] = [
+        |profile| profile.revision += 1,
+        |profile| profile.limits.stderr_bytes += 1,
+        |profile| profile.model.push_str("-changed"),
+        |profile| profile.id.push_str("-changed"),
+    ];
+    for change in changes {
+        let mut modified = fixed.clone();
+        change(&mut modified);
+        assert!(key(&modified) != base);
+    }
+    for change in [0, 1, 2, 3] {
+        let mut modified = fixed.clone();
+        let ProfileConfig::Codex(config) = &mut modified.config else {
+            unreachable!()
+        };
+        match change {
+            0 => config.filesystem.as_mut().unwrap().command = "/bin/cat".into(),
+            1 => config
+                .filesystem
+                .as_mut()
+                .unwrap()
+                .extra_folders
+                .push(dirs.first.clone()),
+            2 => {
+                config
+                    .cli
+                    .policy
+                    .allowed_tools
+                    .insert("read_text_file".into());
+            }
+            _ => {
+                config.cli.policy.allowed_tools.insert("web_search".into());
+            }
+        }
+        assert!(key(&modified) != base);
+    }
+    fixed.limits.wire_bytes += 1;
+    assert!(key(&fixed) == base);
+}
+
+#[tokio::test]
+async fn rejects_unsupported_codex_roles() {
+    let dirs = FixtureDirs::new();
+    let (adapter, mut launches) = fixture();
+    let connector = Connector::test_adapter(adapter);
+    for role in [crate::Role::System, crate::Role::Assistant] {
+        let mut request = Request::text("synthetic");
+        request.messages[0].role = role;
+        assert!(matches!(
+            connector.run_once(profile(&dirs), request).await,
+            Err(Error::InvalidRequest)
+        ));
+    }
+    assert!(launches.try_recv().is_err());
+    let _operation = connector
+        .run_once(profile(&dirs), Request::text("synthetic"))
+        .await
+        .unwrap();
+    assert!(launches.recv().await.is_some());
+}
+
+#[tokio::test]
+async fn codex_sends_turn_once_on_first_poll() {
+    let dirs = FixtureDirs::new();
+    let (adapter, mut launches) = fixture();
+    let (release, wait) = tokio::sync::oneshot::channel();
+    let (started, confirmed) = tokio::sync::oneshot::channel();
+    let provider = tokio::spawn(async move {
+        let mut peer = launches.recv().await.unwrap();
+        peer.initialize("alt-ai/0.172.0").await;
+        peer.prepare("fixture-model", "thread").await;
+        assert!(
+            timeout(Duration::from_millis(40), peer.message())
+                .await
+                .is_err()
+        );
+        release.send(()).unwrap();
+        let start = peer.expect("turn/start").await;
+        assert!(start.to_string().contains("not-before-poll"));
+        assert!(
+            timeout(Duration::from_millis(40), peer.message())
+                .await
+                .is_err(),
+            "duplicated turn"
+        );
+        confirmed.await.unwrap();
+        peer.accept(&start, "turn").await;
+        peer.complete("thread", "turn", "completed").await;
+        peer.unsubscribe("thread").await;
+    });
+    let mut exchange = adapter
+        .open(work(&profile(&dirs), Request::text("not-before-poll")))
+        .await
+        .unwrap();
+    drop(exchange.next());
+    wait.await.unwrap();
+    for _ in 0..2 {
+        assert!(
+            timeout(Duration::from_millis(25), exchange.next())
+                .await
+                .is_err()
+        );
+    }
+    started.send(()).unwrap();
+    let result = exchange.next().await.unwrap().unwrap();
+    assert!(matches!(result.kind, RecordKind::Accepted));
+    let terminal = exchange.next().await.unwrap().unwrap();
+    assert!(matches!(
+        terminal.kind,
+        RecordKind::Terminal {
+            status: FinalStatus::Completed,
+            ..
+        }
+    ));
+    assert!(exchange.next().await.unwrap().is_none());
+    assert!(exchange.cleanup().await);
+    provider.await.unwrap();
+}
+
+#[tokio::test]
+async fn worker_rejects_unmatched_responses_and_keeps_notifications() {
+    let dirs = FixtureDirs::new();
+    let (adapter, mut launches) = fixture();
+    let profile = ResolvedProfile::resolve(&profile(&dirs)).unwrap();
+    let mut worker = (adapter.launch)(&profile, &profile.profile.model)
+        .await
+        .unwrap();
+    let mut peer = launches.recv().await.unwrap();
+    let provider = tokio::spawn(async move {
+        let request = peer.expect("known").await;
+        peer.notify("first", json!({})).await;
+        peer.reply(&request, json!({"ok":true})).await;
+        let request = peer.expect("duplicate").await;
+        peer.reply(&request, json!({})).await;
+        peer.reply(&request, json!({})).await;
+    });
+    assert_eq!(
+        worker.call("known", json!({})).await,
+        Ok(Ok(json!({"ok":true})))
+    );
+    assert!(
+        matches!(worker.deferred.pop_front(),Some(Message::Notification { method,.. }) if method == "first")
+    );
+    assert_eq!(worker.call("duplicate", json!({})).await, Ok(Ok(json!({}))));
+    assert!(matches!(
+        worker.recv().await,
+        Err(Diagnostic::InvalidTerminal)
+    ));
+    provider.await.unwrap();
+}
+
+#[tokio::test]
+async fn policy_rejects_unconfirmed_threads() {
+    for variant in [
+        "hook",
+        "hook-error",
+        "hook-workspace",
+        "hook-start",
+        "sandbox",
+        "approval",
+        "ephemeral",
+        "cwd",
+        "model",
+        "thread-id",
+        "server-conflict",
+        "unexpected-start",
+        "remote-change",
+        "remote-missing",
+        "remote-connecting",
+        "remote-errored",
+        "remote-invalid",
+        "server-request",
+        "cursor",
+        "resources",
+        "resource-templates",
+        "tools",
+        "required-server",
+        "missing-read-tool",
+        "eleventh-page",
+    ] {
+        let dirs = FixtureDirs::new();
+        let (adapter, mut launches) = fixture();
+        let connector = Connector::test_adapter(adapter);
+        let provider = tokio::spawn(async move {
+            let mut peer = launches.recv().await.unwrap();
+            if variant == "remote-missing" {
+                let init = peer.expect("initialize").await;
+                peer.reply(&init, json!({"userAgent":"alt-ai/0.172.0"}))
+                    .await;
+                peer.expect("initialized").await;
+            } else {
+                peer.initialize("alt-ai/0.172.0").await;
+            }
+            let hooks = peer.expect("hooks/list").await;
+            let cwd = &hooks["params"]["cwds"][0];
+            let mut data = json!({"data":[{"cwd":cwd,"hooks":[],"errors":[]}]});
+            if variant == "hook" {
+                data["data"][0]["hooks"] = json!([{"name":"synthetic"}]);
+            }
+            if variant == "hook-error" {
+                data["data"][0]["errors"] = json!([{"error":"synthetic"}]);
+            }
+            if variant == "hook-workspace" {
+                data["data"][0]["cwd"] = json!("/");
+            }
+            peer.reply(&hooks, data).await;
+            if matches!(variant, "hook" | "hook-error" | "hook-workspace") {
+                return peer.closed().await;
+            }
+            let config = peer.expect("config/read").await;
+            let config_data = if variant == "server-conflict" {
+                json!({"config":{"mcp_servers":{"alt_ai_filesystem":{}}}})
+            } else {
+                json!({"config":{}})
+            };
+            peer.reply(&config, config_data).await;
+            if variant == "server-conflict" {
+                return peer.closed().await;
+            }
+            let thread = peer.expect("thread/start").await;
+            let mut data = json!({"cwd":cwd,"model":"fixture-model","sandbox":{"type":"readOnly"},
+                "approvalPolicy":"never","thread":{"ephemeral":true,"id":"thread"}});
+            match variant {
+                "sandbox" => data["sandbox"]["type"] = json!("dangerFullAccess"),
+                "approval" => data["approvalPolicy"] = json!("on-request"),
+                "ephemeral" => data["thread"]["ephemeral"] = json!(false),
+                "cwd" => data["cwd"] = json!("/"),
+                "model" => data["model"] = json!("incorrect"),
+                "thread-id" => data["thread"]["id"] = json!(""),
+                _ => {}
+            }
+            peer.reply(&thread, data).await;
+            if matches!(
+                variant,
+                "sandbox" | "approval" | "ephemeral" | "cwd" | "model" | "thread-id"
+            ) {
+                return peer.closed().await;
+            }
+            let inventory = peer.expect("mcpServerStatus/list").await;
+            match variant {
+                "unexpected-start" => {
+                    peer.notify(
+                        "mcpServer/startupStatus/updated",
+                        json!({"name":"unexpected","status":"ready"}),
+                    )
+                    .await;
+                    peer.reply(&inventory, json!({"data":[]})).await;
+                }
+                "hook-start" => {
+                    peer.notify("hook/started", json!({"threadId":"thread"}))
+                        .await;
+                    peer.reply(&inventory, json!({"data":[]})).await;
+                }
+                "remote-missing" => peer.reply(&inventory, json!({"data":[]})).await,
+                "remote-change" | "remote-connecting" | "remote-errored" | "remote-invalid" => {
+                    let status = match variant {
+                        "remote-change" => json!("connected"),
+                        "remote-connecting" => json!("connecting"),
+                        "remote-errored" => json!("errored"),
+                        _ => json!(21),
+                    };
+                    peer.notify("remoteControl/status/changed", json!({"status":status}))
+                        .await;
+                }
+                "server-request" => {
+                    peer.send(json!({"id":"request","method":"synthetic/request"}))
+                        .await;
+                }
+                "eleventh-page" => {
+                    let mut page = inventory;
+                    for i in 0..10 {
+                        peer.reply(&page, json!({"data":[],"nextCursor":i.to_string()}))
+                            .await;
+                        if i < 9 {
+                            page = peer.expect("mcpServerStatus/list").await;
+                        }
+                    }
+                }
+                "required-server" | "missing-read-tool" => {
+                    let tools = if variant == "required-server" {
+                        peer.notify("mcpServer/startupStatus/updated",
+                            json!({"threadId":"thread","name":"alt_ai_filesystem","status":"failed"})).await;
+                        json!({"read_text_file":{"name":"read_text_file"},"read_media_file":{"name":"read_media_file"}})
+                    } else {
+                        json!({"read_text_file":{"name":"read_text_file"}})
+                    };
+                    peer.reply(&inventory,json!({"data":[{
+                        "name":"alt_ai_filesystem","tools":tools,"resources":[],"resourceTemplates":[]
+                    }]})).await;
+                }
+                "cursor" => {
+                    peer.reply(&inventory, json!({"data":[],"nextCursor":"repeated"}))
+                        .await;
+                    let next = peer.expect("mcpServerStatus/list").await;
+                    peer.reply(&next, json!({"data":[],"nextCursor":"repeated"}))
+                        .await;
+                }
+                "resources" | "resource-templates" | "tools" => {
+                    peer.reply(&inventory, json!({"data":[],"nextCursor":"next"}))
+                        .await;
+                    let next = peer.expect("mcpServerStatus/list").await;
+                    let mut entry =
+                        json!({"name":"other","tools":{},"resources":[],"resourceTemplates":[]});
+                    match variant {
+                        "resources" => entry["resources"] = json!([{}]),
+                        "resource-templates" => entry["resourceTemplates"] = json!([{}]),
+                        _ => entry["tools"] = json!({"unlisted":{}}),
+                    }
+                    peer.reply(&next, json!({"data":[entry]})).await;
+                }
+                _ => unreachable!(),
+            }
+            peer.closed().await;
+        });
+        let mut profile = profile(&dirs);
+        if matches!(variant, "required-server" | "missing-read-tool") {
+            let ProfileConfig::Codex(config) = &mut profile.config else {
+                unreachable!()
+            };
+            config.filesystem = Some(crate::CodexFilesystem {
+                command: "/bin/sh".into(),
+                extra_folders: Vec::new(),
+            });
+            config
+                .cli
+                .policy
+                .allowed_tools
+                .extend(["read_text_file".into(), "read_media_file".into()]);
+        }
+        let outcome = connector
+            .run_once(profile, Request::text("not-dispatched"))
+            .await
+            .unwrap()
+            .result()
+            .await;
+        assert_eq!(
+            outcome.status,
+            FinalStatus::Rejected,
+            "{variant}: {outcome:?}"
+        );
+        assert_eq!(
+            outcome.diagnostics,
+            [Diagnostic::ToolUnavailable],
+            "{variant}"
+        );
+        provider.await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn codex_pool_retires_idle_policy_changes() {
+    let dirs = FixtureDirs::new();
+    let (adapter, mut launches) = fixture();
+    let connector = Connector::test_adapter(adapter);
+    let (parked, wait_for_parked) = tokio::sync::oneshot::channel();
+    let (retired, wait_for_retired) = tokio::sync::oneshot::channel();
+    let provider = tokio::spawn(async move {
+        let mut peer = launches.recv().await.unwrap();
+        peer.initialize("alt-ai/0.172.0").await;
+        peer.prepare("fixture-model", "thread-old").await;
+        let start = peer.expect("turn/start").await;
+        peer.accept(&start, "turn").await;
+        peer.complete("thread-old", "turn", "completed").await;
+        peer.unsubscribe("thread-old").await;
+        wait_for_parked.await.unwrap();
+        peer.notify(
+            "remoteControl/status/changed",
+            json!({"status":"connecting"}),
+        )
+        .await;
+        peer.closed().await;
+        retired.send(()).unwrap();
+
+        let mut peer = launches.recv().await.unwrap();
+        peer.initialize("alt-ai/0.172.0").await;
+        peer.prepare("fixture-model", "thread-new").await;
+        let start = peer.expect("turn/start").await;
+        peer.accept(&start, "turn").await;
+        peer.complete("thread-new", "turn", "completed").await;
+        peer.unsubscribe("thread-new").await;
+        peer.closed().await;
+    });
+    let operation = connector
+        .run_once(profile(&dirs), Request::text("synthetic"))
+        .await
+        .unwrap();
+    assert_eq!(operation.result().await.status, FinalStatus::Completed);
+    parked.send(()).unwrap();
+    wait_for_retired.await.unwrap();
+    let operation = connector
+        .run_once(profile(&dirs), Request::text("synthetic"))
+        .await
+        .unwrap();
+    assert_eq!(operation.result().await.status, FinalStatus::Completed);
+    drop(connector);
+    provider.await.unwrap();
+}
+
+#[tokio::test]
+async fn codex_drops_worker_if_unsubscribe_receives_request() {
+    let dirs = FixtureDirs::new();
+    let (adapter, mut launches) = fixture();
+    let connector = Connector::test_adapter(adapter);
+    let provider = tokio::spawn(async move {
+        for thread in ["disqualified", "new"] {
+            let mut peer = launches.recv().await.unwrap();
+            peer.initialize("alt-ai/0.172.0").await;
+            peer.prepare("fixture-model", thread).await;
+            let start = peer.expect("turn/start").await;
+            peer.accept(&start, "turn").await;
+            peer.complete(thread, "turn", "completed").await;
+            peer.expect("thread/unsubscribe").await;
+            peer.send(json!({"id":"blocked","method":"unknown/server/request"}))
+                .await;
+            peer.closed().await;
+        }
+    });
+    for _ in 0..2 {
+        let operation = connector
+            .run_once(profile(&dirs), Request::text("synthetic"))
+            .await
+            .unwrap();
+        assert_eq!(operation.result().await.status, FinalStatus::Completed);
+    }
+    provider.await.unwrap();
+}
+
+#[tokio::test]
+async fn codex_retries_once_if_a_reused_worker_loses_transport_before_thread() {
+    let dirs = FixtureDirs::new();
+    let (adapter, mut launches) = fixture();
+    let connector = Connector::test_adapter(adapter);
+    let provider = tokio::spawn(async move {
+        let mut peer = launches.recv().await.unwrap();
+        peer.initialize("alt-ai/0.172.0").await;
+        peer.prepare("fixture-model", "original").await;
+        let start = peer.expect("turn/start").await;
+        peer.accept(&start, "turn").await;
+        peer.complete("original", "turn", "completed").await;
+        peer.unsubscribe("original").await;
+        peer.expect("hooks/list").await;
+        drop(peer);
+        let mut retry = launches.recv().await.unwrap();
+        retry.initialize("alt-ai/0.172.0").await;
+        retry.prepare("fixture-model", "retry").await;
+        let start = retry.expect("turn/start").await;
+        retry.accept(&start, "turn").await;
+        retry.complete("retry", "turn", "failed").await;
+        retry.closed().await;
+    });
+    for expected in [FinalStatus::Completed, FinalStatus::Failed] {
+        let operation = connector
+            .run_once(profile(&dirs), Request::text("synthetic"))
+            .await
+            .unwrap();
+        assert_eq!(operation.result().await.status, expected);
+    }
+    provider.await.unwrap();
+}
+
+#[tokio::test]
+async fn codex_maps_rpc_rejection_and_missing_terminal() {
+    for (mode, status) in [
+        ("rpc", FinalStatus::Failed),
+        ("eof", FinalStatus::Uncertain),
+        ("malformed", FinalStatus::Uncertain),
+    ] {
+        let dirs = FixtureDirs::new();
+        let (adapter, mut launches) = fixture();
+        let connector = Connector::test_adapter(adapter);
+        let provider = tokio::spawn(async move {
+            let mut peer = launches.recv().await.unwrap();
+            peer.initialize("alt-ai/0.172.0").await;
+            peer.prepare("fixture-model", "thread").await;
+            let start = peer.expect("turn/start").await;
+            match mode {
+                "rpc" => {
+                    peer.send(
+                        json!({"id":start["id"],"error":{"code":-32000,"message":"PRIVATE_RPC"}}),
+                    )
+                    .await
+                }
+                "malformed" => {
+                    peer.accept(&start, "turn").await;
+                    peer.outgoing.write_all(b"}\n").await.unwrap();
+                }
+                _ => peer.accept(&start, "turn").await,
+            }
+        });
+        let outcome = connector
+            .run_once(profile(&dirs), Request::text("synthetic"))
+            .await
+            .unwrap()
+            .result()
+            .await;
+        assert_eq!(outcome.status, status, "{mode}: {outcome:?}");
+        match mode {
+            "rpc" => assert!(outcome.diagnostics.is_empty()),
+            "malformed" => assert!(outcome.diagnostics.contains(&Diagnostic::InvalidTerminal)),
+            _ => assert!(outcome.diagnostics.contains(&Diagnostic::TransportFailed)),
+        }
+        provider.await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn codex_accepts_before_delivering_early_messages_and_counts_crlf() {
+    let dirs = FixtureDirs::new();
+    let (adapter, mut launches) = fixture();
+    let peer = tokio::spawn(async move {
+        let mut peer = launches.recv().await.unwrap();
+        peer.initialize("alt-ai/0.172.0").await;
+        peer.prepare("fixture-model", "thread").await;
+        let start = peer.expect("turn/start").await;
+        let scope = |data| scoped("thread", "turn", data);
+        let frames = [
+            json!({"method":"item/agentMessage/delta","params":scope(json!({"itemId":"answer","phase":"final_answer","delta":"a"}))}),
+            json!({"method":"item/completed","params":scope(json!({"item":{"type":"agentMessage","id":"answer","phase":"final_answer","text":"a"}}))}),
+            json!({"method":"turn/completed","params":{"threadId":"thread","turn":{"id":"turn","status":"completed"}}}),
+            json!({"id":start["id"],"result":{"turn":{"id":"turn"}}}),
+        ];
+        let mut sizes = Vec::new();
+        for frame in frames {
+            let frame = format!("{frame}\r\n");
+            sizes.push(frame.len());
+            peer.outgoing.write_all(frame.as_bytes()).await.unwrap();
+        }
+        assert_ne!(sizes[0], sizes[3]);
+        peer.unsubscribe("thread").await;
+        sizes
+    });
+    let mut exchange = adapter
+        .open(work(&profile(&dirs), Request::text("synthetic")))
+        .await
+        .unwrap();
+    let accepted = exchange.next().await.unwrap().unwrap();
+    assert!(matches!(accepted.kind, RecordKind::Accepted));
+    let text = exchange.next().await.unwrap().unwrap();
+    assert!(matches!(text.kind,RecordKind::Text(text) if text == "a"));
+    let completed_item = exchange.next().await.unwrap().unwrap();
+    let terminal = exchange.next().await.unwrap().unwrap();
+    assert!(matches!(
+        terminal.kind,
+        RecordKind::Terminal {
+            status: FinalStatus::Completed,
+            ..
+        }
+    ));
+    assert!(exchange.next().await.unwrap().is_none());
+    assert!(exchange.cleanup().await);
+    let sizes = peer.await.unwrap();
+    assert_eq!(
+        [
+            accepted.bytes,
+            text.bytes,
+            completed_item.bytes,
+            terminal.bytes
+        ],
+        [sizes[3], sizes[0], sizes[1], sizes[2]]
+    );
+}
+
+#[tokio::test]
+async fn codex_does_not_dispatch_if_stopped_before_poll() {
+    let dirs = FixtureDirs::new();
+    let (adapter, mut launches) = fixture();
+    let peer = tokio::spawn(async move {
+        let mut peer = launches.recv().await.unwrap();
+        peer.initialize("alt-ai/0.172.0").await;
+        peer.prepare("fixture-model", "thread").await;
+        peer.closed().await;
+    });
+    let mut exchange = adapter
+        .open(work(&profile(&dirs), Request::text("synthetic")))
+        .await
+        .unwrap();
+    exchange.stop().await;
+    assert!(exchange.next().await.unwrap().is_none());
+    assert!(exchange.cleanup().await);
+    peer.await.unwrap();
+}
+
+#[tokio::test]
+async fn worker_writes_large_prompt_while_reading_notifications() {
+    let dirs = FixtureDirs::new();
+    let (adapter, mut launches) = fixture();
+    let profile = ResolvedProfile::resolve(&profile(&dirs)).unwrap();
+    let mut worker = (adapter.launch)(&profile, &profile.profile.model)
+        .await
+        .unwrap();
+    let mut peer = launches.recv().await.unwrap();
+    let payload = "p".repeat(1024 * 1024);
+    let provider = tokio::spawn(async move {
+        let data = "x".repeat(64 * 1024);
+        for i in 0..16 {
+            peer.notify("noise", json!({"data":data,"i":i})).await;
+        }
+        assert_eq!(
+            peer.expect("turn/start").await["params"]["text"]
+                .as_str()
+                .unwrap()
+                .len(),
+            1024 * 1024
+        );
+    });
+    worker
+        .request("turn/start", json!({"text":payload}))
+        .unwrap();
+    for index in 0..16 {
+        let frame = timeout(Duration::from_secs(4), worker.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(matches!(frame,Some(Message::Notification{params,..}) if params["i"] == index));
+    }
+    assert!(
+        timeout(Duration::from_secs(4), worker.recv())
+            .await
+            .unwrap()
+            .unwrap()
+            .is_none()
+    );
+    provider.await.unwrap();
+}
+
+#[tokio::test]
+async fn pool_separates_simultaneous_turns_and_retires_after_twenty() {
+    let dirs = FixtureDirs::new();
+    let (adapter, mut launches) = fixture();
+    let connector = Connector::test_adapter(adapter);
+    let provider = tokio::spawn(async move {
+        let mut peers = [
+            launches.recv().await.unwrap(),
+            launches.recv().await.unwrap(),
+        ];
+        for peer in &mut peers {
+            peer.initialize("alt-ai/0.172.0").await;
+            peer.prepare("fixture-model", "first").await;
+        }
+        let first = peers[0].expect("turn/start").await;
+        let second = peers[1].expect("turn/start").await;
+        for (peer, request) in peers.iter_mut().zip([first, second]) {
+            peer.accept(&request, "turn").await;
+            peer.complete("first", "turn", "completed").await;
+            peer.unsubscribe("first").await;
+        }
+
+        // Give the newer worker nineteen more turns; the older one remains idle.
+        for i in 2..=20 {
+            let thread = format!("thread-{i}");
+            let peer = &mut peers[1];
+            peer.prepare("fixture-model", &thread).await;
+            let request = peer.expect("turn/start").await;
+            peer.accept(&request, "turn").await;
+            peer.complete(&thread, "turn", "completed").await;
+            if i < 20 {
+                peer.unsubscribe(&thread).await;
+            } else {
+                peer.closed().await;
+            }
+        }
+        peers[0].closed().await;
+    });
+    let prof = profile(&dirs);
+    let first = connector
+        .run_once(prof.clone(), Request::text("one"))
+        .await
+        .unwrap();
+    let second = connector
+        .run_once(prof.clone(), Request::text("two"))
+        .await
+        .unwrap();
+    assert_eq!(first.result().await.status, FinalStatus::Completed);
+    assert_eq!(second.result().await.status, FinalStatus::Completed);
+    for _ in 2..=20 {
+        let operation = connector
+            .run_once(prof.clone(), Request::text("continue"))
+            .await
+            .unwrap();
+        assert_eq!(operation.result().await.status, FinalStatus::Completed);
+    }
+    drop(connector);
+    provider.await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn pool_enforces_idle_capacity_and_deadline() {
+    let dirs = FixtureDirs::new();
+    let (adapter, mut launches) = fixture();
+    for same_key in [false, true] {
+        let total = if same_key { 3 } else { 5 };
+        let mut peers = Vec::with_capacity(total);
+        let mut keys = Vec::with_capacity(total);
+        for revision in 0..total {
+            let mut profile = profile(&dirs);
+            profile.revision = if same_key { 0 } else { revision as u64 };
+            let key = work(&profile, Request::text("synthetic")).worker_key();
+            let profile = ResolvedProfile::resolve(&profile).unwrap();
+            let mut worker = (adapter.launch)(&profile, &profile.profile.model)
+                .await
+                .unwrap();
+            let mut peer = launches.recv().await.unwrap();
+            let reply = async {
+                let request = peer.expect("initialize").await;
+                peer.notify("remoteControl/status/changed", json!({"status":"disabled"}))
+                    .await;
+                peer.reply(&request, json!({"userAgent":"alt-ai/0.172.0"}))
+                    .await;
+            };
+            let (result, _) = tokio::join!(worker.initialize(), reply);
+            result.unwrap();
+            adapter
+                .pool
+                .park(key.clone(), worker, Default::default(), false);
+            peer.expect("initialized").await;
+            peers.push(peer);
+            keys.push(key);
+        }
+        peers[0].closed().await;
+        assert!(adapter.pool.checkout(keys.last().unwrap()).await.is_some());
+        peers[total - 1].closed().await;
+        if !same_key {
+            for peer in &mut peers[1..total - 1] {
+                let payload = "x".repeat(2048);
+                peer.notify("idle/noise", json!({"data":payload})).await;
+            }
+        }
+        tokio::time::advance(Duration::from_secs(301)).await;
+        for peer in &mut peers[1..total - 1] {
+            peer.closed().await;
+        }
+        assert!(adapter.pool.checkout(&keys[1]).await.is_none());
+    }
+}
+
+#[tokio::test]
+async fn codex_optional_requests_do_not_start_threads() {
+    let dirs = FixtureDirs::new();
+    let (adapter, mut launches) = fixture();
+    let connector = Connector::test_adapter(adapter);
+    let provider = tokio::spawn(async move {
+        for _ in 0..3 {
+            let mut peer = launches.recv().await.unwrap();
+            peer.initialize("alt-ai/0.172.0").await;
+            let account = peer.expect("account/read").await;
+            peer.reply(&account, json!({"requiresOpenaiAuth":true,"account":null}))
+                .await;
+            let models = peer.expect("model/list").await;
+            peer.reply(&models, json!({"data":[]})).await;
+            peer.closed().await;
+        }
+    });
+    let profile = profile(&dirs);
+    let mut request = Request::text("synthetic");
+    request.messages[0].parts.push(Part::Image {
+        media_type: "image/png".into(),
+        bytes: vec![1],
+    });
+    assert!(matches!(
+        connector.run_once(profile.clone(), request).await,
+        Err(Error::CapabilityUnavailable(crate::Capability::ImageInput))
+    ));
+    let request = Request {
+        output: crate::OutputMode::JsonSchema(json!({"type":"string"})),
+        ..Request::text("synthetic")
+    };
+    assert!(matches!(
+        connector.run_once(profile.clone(), request).await,
+        Err(Error::CapabilityUnavailable(
+            crate::Capability::StructuredOutput
+        ))
+    ));
+    assert!(matches!(
+        connector
+            .start_session(profile.clone(), Default::default())
+            .await,
+        Err(Error::CapabilityUnavailable(
+            crate::Capability::NativeSession
+        ))
+    ));
+    assert!(matches!(
+        connector
+            .start_session(profile, crate::SessionOptions { persistent: true })
+            .await,
+        Err(Error::SessionUnavailable)
+    ));
+    provider.await.unwrap();
+}
+
+#[test]
+fn codex_diagnostics_are_private() {
+    crate::runtime::tests::run_isolated_test("codex::tests::capture_codex_diagnostics", &[]);
+}
+
+#[tokio::test]
+#[ignore = "runs with an isolated global tracing subscriber"]
+async fn capture_codex_diagnostics() {
+    let logs = crate::runtime::tests::capture_logs();
+    let dirs = FixtureDirs::new();
+    let (adapter, mut launches) = fixture();
+    let connector = Connector::test_adapter(adapter);
+    let provider = tokio::spawn(async move {
+        let mut peer = launches.recv().await.unwrap();
+        peer.initialize("alt-ai/0.172.0 (PRIVATE_ACCOUNT)").await;
+        peer.prepare("fixture-model", "PRIVATE_FIRST_THREAD").await;
+        let start = peer.expect("turn/start").await;
+        peer.accept(&start, "turn").await;
+        peer.notify(
+            "item/completed",
+            scoped(
+                "PRIVATE_FIRST_THREAD",
+                "turn",
+                json!({
+                    "item":{"id":"synthetic","type":"agentMessage","text":"PRIVATE_RESPONSE"}
+                }),
+            ),
+        )
+        .await;
+        peer.complete("PRIVATE_FIRST_THREAD", "turn", "completed")
+            .await;
+        peer.unsubscribe("PRIVATE_FIRST_THREAD").await;
+        peer.prepare("fixture-model", "PRIVATE_SECOND_THREAD").await;
+        let start = peer.expect("turn/start").await;
+        peer.send(json!({"id":"private-id","method":"PRIVATE_TOOL",
+            "params":{"secret":"PRIVATE_ARGUMENT","result":"PRIVATE_RESULT"}}))
+            .await;
+        let denied = peer.message().await;
+        assert!(denied.get("error").is_some());
+        peer.send(json!({"id":start["id"],"error":{"code":-32000,"message":"PRIVATE_ERROR"}}))
+            .await;
+        peer.closed().await;
+    });
+    for expected in [FinalStatus::Completed, FinalStatus::Failed] {
+        let operation = connector
+            .run_once(profile(&dirs), Request::text("PRIVATE_PROMPT"))
+            .await
+            .unwrap();
+        let outcome = operation.result().await;
+        assert_eq!(outcome.status, expected);
+        assert!(!format!("{outcome:?}").contains("PRIVATE_RESPONSE"));
+    }
+    provider.await.unwrap();
+    let output = logs.lock().unwrap();
+    assert!(
+        output.contains("reused=false")
+            && output.contains("reused=true")
+            && output.contains("ToolDenied")
+    );
+    assert!(!output.contains("PRIVATE_"));
+    assert!(!output.contains(dirs.second.to_str().unwrap()));
+}
+
+#[tokio::test]
+async fn codex_keeps_a_completion_that_precedes_interrupt_acceptance() {
+    let dirs = FixtureDirs::new();
+    let (adapter, mut launches) = fixture();
+    let connector = Connector::test_adapter(adapter);
+    let (submitted, submitted_rx) = tokio::sync::oneshot::channel();
+    let (allow_finish, allow_finish_rx) = tokio::sync::oneshot::channel();
+    let peer = tokio::spawn(async move {
+        let mut peer = launches.recv().await.unwrap();
+        peer.initialize("alt-ai/0.172.0").await;
+        peer.prepare("fixture-model", "thread").await;
+        let start = peer.expect("turn/start").await;
+        submitted.send(()).unwrap();
+        allow_finish_rx.await.unwrap();
+        peer.complete("thread", "turn", "completed").await;
+        peer.accept(&start, "turn").await;
+        peer.closed().await;
+    });
+    let operation = connector
+        .run_once(profile(&dirs), Request::text("synthetic"))
+        .await
+        .unwrap();
+    submitted_rx.await.unwrap();
+    let mut cancel = Box::pin(operation.cancel());
+    assert!(
+        timeout(Duration::from_millis(20), &mut cancel)
+            .await
+            .is_err()
+    );
+    allow_finish.send(()).unwrap();
+    assert_eq!(cancel.await.status, FinalStatus::Completed);
+    peer.await.unwrap();
+}
+
+#[tokio::test]
+async fn pool_applies_current_record_and_wire_limits() {
+    for record_limit in [true, false] {
+        let dirs = FixtureDirs::new();
+        let (adapter, mut launches) = fixture();
+        let connector = Connector::test_adapter(adapter);
+        let peer = tokio::spawn(async move {
+            let mut peer = launches.recv().await.unwrap();
+            peer.initialize("alt-ai/0.172.0").await;
+            for thread in ["first", "second"] {
+                peer.prepare("fixture-model", thread).await;
+                let start = peer.expect("turn/start").await;
+                peer.accept(&start, "turn").await;
+                peer.notify(
+                    "synthetic/noise",
+                    scoped(thread, "turn", json!({"data":"x".repeat(768)})),
+                )
+                .await;
+                if record_limit && thread == "second" {
+                    peer.expect("turn/interrupt").await;
+                    peer.closed().await;
+                    return;
+                }
+                peer.complete(thread, "turn", "completed").await;
+                peer.unsubscribe(thread).await;
+            }
+            peer.closed().await;
+        });
+        let profile = profile(&dirs);
+        let mut limits = profile.clone();
+        limits.limits.wire_bytes = 2200;
+        let first = connector
+            .run_once(limits.clone(), Request::text("synthetic"))
+            .await
+            .unwrap()
+            .result()
+            .await;
+        assert_eq!(first.status, FinalStatus::Completed);
+        if record_limit {
+            limits.limits.record_bytes = 600;
+            // The pipe keeps the oversized record buffered, so interrupt may
+            // race its failure. Treat shutdown as the definitive observation.
+        }
+        let second = connector
+            .run_once(limits, Request::text("synthetic"))
+            .await
+            .unwrap()
+            .result()
+            .await;
+        if record_limit {
+            assert_eq!(second.status, FinalStatus::Uncertain);
+            assert!(second.diagnostics.contains(&Diagnostic::RecordLimit));
+        } else {
+            assert_eq!(second.status, FinalStatus::Completed, "{second:?}");
+        }
+        drop(connector);
+        peer.await.unwrap();
+    }
+}
+
+#[test]
+fn pool_stops_real_child_on_runtime_drop() {
+    use crate::transport::{Inspector, SystemInspector};
+    let dirs = FixtureDirs::new();
+    let profile = profile(&dirs);
+    let resolved = ResolvedProfile::resolve(&profile).unwrap();
+    let key = work(&profile, Request::text("synthetic")).worker_key();
+    let pool = Pool::default();
+    let parked = dirs.second.join("idle-pid");
+    let runtime = || {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+    };
+    let mut previous = None;
+    for _ in 0..2 {
+        let rt = runtime();
+        let pid = rt.block_on(async {
+            assert!(pool.checkout(&key).await.is_none());
+            let script = r#"
+                printf '%s\n' "$$" > idle-pid
+                IFS= read -r initialize
+                printf '%s\n' '{"method":"remoteControl/status/changed","params":{"status":"disabled"}}' '{"id":1,"result":{"userAgent":"alt-ai/0.172.0"}}'
+                while IFS= read -r control; do :; done
+            "#;
+            let args = ["-c".into(),script.into()];
+            let mut worker = Worker::new(CliPipe::spawn(&resolved,&args,&[]).unwrap(),None);
+            worker.initialize().await.unwrap();
+            pool.park(key.clone(),worker,Default::default(),false);
+            std::fs::read_to_string(&parked).unwrap().trim().parse::<i32>().unwrap()
+        });
+        assert_ne!(previous, Some(pid));
+        previous = Some(pid);
+        drop(rt);
+        let started = std::time::Instant::now();
+        while SystemInspector.inspect(pid).unwrap().is_some() {
+            assert!(
+                started.elapsed() < Duration::from_secs(2),
+                "idle child remains live"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+
+#[test]
+fn policy_requires_both_reads_and_versioned_tool_evidence() {
+    let dirs = FixtureDirs::new();
+    let mut profile = profile(&dirs);
+    let stage = |profile: &Profile, version| {
+        policy::tools(&ResolvedProfile::resolve(profile).unwrap(), version)
+    };
+    assert_eq!(stage(&profile, None), StageStatus::Inapplicable);
+    let configure = |profile: &mut Profile, filesystem: bool, tools: &[&str]| {
+        let ProfileConfig::Codex(config) = &mut profile.config else {
+            unreachable!()
+        };
+        config.filesystem = filesystem.then(|| crate::CodexFilesystem {
+            command: "/bin/sh".into(),
+            extra_folders: Vec::new(),
+        });
+        config.cli.policy.allowed_tools = tools.iter().map(|tool| (*tool).to_owned()).collect();
+    };
+    for (filesystem, tools) in [
+        (false, &["read_text_file"][..]),
+        (false, &["read_mcp_resource"][..]),
+        (false, &["web_search(pattern)"][..]),
+        (true, &[][..]),
+        (true, &["read_text_file"][..]),
+        (true, &["read_media_file"][..]),
+        (
+            true,
+            &["read_text_file", "read_media_file", "list_directory"][..],
+        ),
+    ] {
+        configure(&mut profile, filesystem, tools);
+        assert_eq!(
+            stage(&profile, Some(Version(0, 172, 0))),
+            StageStatus::Failed
+        );
+    }
+    configure(&mut profile, true, &["read_text_file", "read_media_file"]);
+    assert_eq!(stage(&profile, None), StageStatus::Unknown);
+    for (version, result) in [
+        (Version(0, 171, 9), StageStatus::Failed),
+        (Version(0, 172, 0), StageStatus::Passed),
+        (Version(0, 173, 0), StageStatus::Passed),
+        (Version(1, 0, 0), StageStatus::Failed),
+    ] {
+        assert_eq!(stage(&profile, Some(version)), result);
+    }
+}
+
+#[tokio::test]
+async fn codex_readiness_checks_reported_versions_and_authentication() {
+    for (agent, expected_version, expected_transport) in [
+        (
+            "alt-ai/0.172.0 (Mac OS 27.2.1; arm64) synthetic-terminal (alt-ai; 0.1.0)",
+            Some("0.172.0"),
+            StageStatus::Passed,
+        ),
+        ("alt-ai/0.171.9", None, StageStatus::Failed),
+        ("unreadable-client", None, StageStatus::Passed),
+    ] {
+        let dirs = FixtureDirs::new();
+        let (adapter, mut launches) = fixture();
+        let connector = Connector::test_adapter(adapter);
+        let provider = tokio::spawn(async move {
+            let mut peer = launches.recv().await.unwrap();
+            let request = peer.expect("initialize").await;
+            peer.reply(&request, json!({"userAgent":agent})).await;
+            if expected_transport == StageStatus::Passed {
+                peer.expect("initialized").await;
+                let account = peer.expect("account/read").await;
+                peer.reply(&account, json!({"requiresOpenaiAuth":true,"account":null}))
+                    .await;
+                let models = peer.expect("model/list").await;
+                peer.reply(&models, json!({"data":[],"nextCursor":null}))
+                    .await;
+            }
+            peer.closed().await;
+        });
+        let report = connector.check(&profile(&dirs)).await;
+        assert_eq!(report.transport, expected_transport);
+        assert_eq!(report.provider_version.as_deref(), expected_version);
+        assert_eq!(
+            report.authentication,
+            if expected_transport == StageStatus::Passed {
+                StageStatus::Failed
+            } else {
+                StageStatus::Unknown
+            }
+        );
+        assert_eq!(report.model, StageStatus::Unknown);
+        assert_eq!(report.inference, StageStatus::Unknown);
+        provider.await.unwrap();
+    }
+}
+
+#[test]
+fn codex_reports_exact_allowed_tool_names_and_known_results() {
+    let allowed = ["read_text_file".to_owned(), "web_search".to_owned()]
+        .into_iter()
+        .collect();
+    for (kind, status, name, succeeded) in [
+        ("mcpToolCall", "completed", "read_text_file", Some(true)),
+        ("mcpToolCall", "failed", "read_text_file", Some(false)),
+        ("webSearch", "unknown", "web_search", None),
+    ] {
+        let item = json!({"type":kind,"status":status,"server":policy::FILESYSTEM_SERVER,
+            "tool":name,"arguments":{"text":"PRIVATE_ARG"},"result":{"text":"PRIVATE_RESULT"}});
+        for completed in [false, true] {
+            let record = turn::tool_record(&item, completed, &allowed, true).unwrap();
+            let RecordKind::Tool {
+                name: actual,
+                status,
+            } = record
+            else {
+                panic!("result must be a tool event")
+            };
+            assert_eq!(actual, name);
+            assert_eq!(
+                status,
+                if completed {
+                    crate::ToolStatus::Finished { succeeded }
+                } else {
+                    crate::ToolStatus::Started
+                }
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn codex_stops_on_inflight_policy_violations() {
+    for (method, params) in [
+        (
+            "remoteControl/status/changed",
+            json!({"status":"connecting"}),
+        ),
+        (
+            "mcpServer/startupStatus/updated",
+            json!({"name":"unlisted","status":"starting"}),
+        ),
+        ("hook/started", json!({"threadId":"thread","turnId":"turn"})),
+        (
+            "item/started",
+            scoped(
+                "thread",
+                "turn",
+                json!({"item":{"type":"commandExecution"}}),
+            ),
+        ),
+        (
+            "item/completed",
+            scoped(
+                "thread",
+                "turn",
+                json!({"item":{"type":"mcpToolCall",
+            "status":"failed","server":"unlisted","tool":"unlisted"}}),
+            ),
+        ),
+    ] {
+        let dirs = FixtureDirs::new();
+        let (adapter, mut launches) = fixture();
+        let connector = Connector::test_adapter(adapter);
+        let provider = tokio::spawn(async move {
+            let mut peer = launches.recv().await.unwrap();
+            peer.initialize("alt-ai/0.172.0").await;
+            peer.prepare("fixture-model", "thread").await;
+            let start = peer.expect("turn/start").await;
+            peer.accept(&start, "turn").await;
+            peer.notify(method, params).await;
+            let interrupt = peer.expect("turn/interrupt").await;
+            peer.reply(&interrupt, json!({})).await;
+            // Acknowledgement without the matching terminal is inconclusive.
+        });
+        let outcome = connector
+            .run_once(profile(&dirs), Request::text("synthetic"))
+            .await
+            .unwrap()
+            .result()
+            .await;
+        assert_eq!(outcome.status, FinalStatus::Uncertain);
+        assert!(outcome.diagnostics.contains(&Diagnostic::ToolViolation));
+        provider.await.unwrap();
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn codex_readiness_times_out_with_partial_results_and_closes_worker() {
+    let dirs = FixtureDirs::new();
+    let (adapter, mut launches) = fixture();
+    let connector = Connector::test_adapter(adapter);
+    let provider = tokio::spawn(async move {
+        let mut peer = launches.recv().await.unwrap();
+        peer.initialize("alt-ai/0.172.0").await;
+        peer.expect("account/read").await;
+        peer.closed().await;
+    });
+    let mut profile = profile(&dirs);
+    profile.limits.startup = Duration::from_secs(1);
+    let report = connector.check(&profile).await;
+    assert_eq!(report.transport, StageStatus::Passed);
+    assert_eq!(report.authentication, StageStatus::Unknown);
+    assert_eq!(report.model, StageStatus::Unknown);
+    assert_eq!(report.inference, StageStatus::Unknown);
+    provider.await.unwrap();
+}
+
+#[tokio::test]
+async fn codex_dropped_readiness_closes_pending_worker() {
+    let dirs = FixtureDirs::new();
+    let (adapter, mut launches) = fixture();
+    let connector = Connector::test_adapter(adapter);
+    let profile = profile(&dirs);
+    let (sent, received) = tokio::sync::oneshot::channel();
+    let provider = tokio::spawn(async move {
+        let mut peer = launches.recv().await.unwrap();
+        peer.expect("initialize").await;
+        sent.send(()).unwrap();
+        peer.closed().await;
+    });
+    let mut check = Box::pin(connector.check(&profile));
+    tokio::select! {
+        _ = &mut check => panic!("check finished without initialize response"),
+        result = received => result.unwrap(),
+    }
+    drop(check);
+    provider.await.unwrap();
+}

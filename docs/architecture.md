@@ -140,6 +140,8 @@ struct CodexProfileConfig {
     /// Absolute path to an existing Codex configuration and state directory.
     /// When omitted, use the Codex default for the profile's captured login home.
     home: Option<std::path::PathBuf>,
+    /// Optional read-only filesystem MCP server and extra directories.
+    filesystem: Option<CodexFilesystem>,
 }
 ```
 
@@ -202,7 +204,7 @@ Live smoke tests on the reference Mac establish provider behavior for the record
 
 Dependency adoption follows the repository approval and license rules. Record the exact feature selection and lockfile evidence and run the implementation gate. See the [dependency proposals](phase-1/milestone-02-architecture-architecture.md#dependency-candidates).
 
-The built-in connector supports Ollama one-shot text, streaming, cancellation reconciliation, and metadata-only readiness through the shared runtime. CLI profiles still report `AdapterUnavailable`. See the [Ollama implementation plan](phase-1/milestone-04-ollama-architecture.md), [dependency evidence](phase-1/evidence/ollama-dependencies.md), and [CLI handoff](phase-1/milestone-04-ollama-architecture.md#handoff-to-p1-m5).
+The built-in connector supports Ollama one-shot text, streaming, cancellation reconciliation, and metadata-only readiness through the shared runtime. Codex App Server uses a small warm pool, one ephemeral thread per turn, and a verified model and tool policy. See the [Codex implementation plan](phase-1/milestone-06-codex-app-server-architecture.md). Qwen and Claude profiles still report `AdapterUnavailable`. See the [Ollama implementation plan](phase-1/milestone-04-ollama-architecture.md), [dependency evidence](phase-1/evidence/ollama-dependencies.md), and [CLI handoff](phase-1/milestone-04-ollama-architecture.md#handoff-to-p1-m5).
 
 ## Release scope
 

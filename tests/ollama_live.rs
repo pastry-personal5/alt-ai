@@ -156,6 +156,7 @@ async fn reference_ollama_connector() {
                         text.push_str(&delta);
                     }
                     Event::Progress => thinking_progress = true,
+                    Event::Tool { .. } => panic!("unexpected tool event"),
                 }
             }
             (text, thinking_progress)

@@ -67,3 +67,23 @@ These tests use scripted exchanges or a local TCP listener and run as part of `c
 | Proxies, redirects, and no duplicate POST | `ignores_environment_proxies`, `maps_chat_status_without_exposing_or_waiting_for_unneeded_error_bodies`, and the reused-connection case in `distinguishes_unreachable_interrupted_and_terminal_free_chat` in [Ollama tests](../../../src/ollama/tests.rs) |
 | Credential scope, lookup, rotation, timeout, and redaction | `resolves_a_fresh_sensitive_credential_per_operation_or_check`, `fails_missing_or_invalid_credentials_before_using_the_network`, `checks_loopback_before_resolution_and_skips_lookup_without_a_reference`, `drops_inflight_credential_lookups_on_cancel_and_timeout`, `reports_401_and_403_with_a_resolved_credential`, and `redacts_ollama_secrets_inputs_and_outputs` in [Ollama tests](../../../src/ollama/tests.rs) |
 | Readiness and capability gates | `version_failure_short_circuits_chat_and_readiness`, `reports_model_readiness_without_chat_with_bounded_metadata`, `rejects_optional_capabilities_and_native_sessions_without_chat`, and `handles_client_construction_failure_without_dispatch` in [Ollama tests](../../../src/ollama/tests.rs) |
+
+## P1-M5 cases
+
+| Coverage | Evidence |
+|---|---|
+| macOS `EPERM` before reap and genuine permission errors | `shutdown_reaps_an_exited_child` and `preserves_group_permission_errors` in the [transport tests](../../../src/transport/tests.rs) |
+| Pipe cleanup after an unreaped normal exit or crash, a forced stop, and a dropped pipe. The fixture has helpers in two process groups that ignore stdin closure. | `cleanup_stops_helpers` and `drop_stops_known_helpers` in the [transport tests](../../../src/transport/tests.rs) |
+| Surviving or unverifiable helpers, stale process identities, and the public cleanup diagnostic | `reports_unstoppable_helpers` in the [transport tests](../../../src/transport/tests.rs) and `reports_cleanup_failure_independently_of_terminal_integrity` in the [runtime tests](../../../src/runtime/tests.rs) |
+| Bounded pipe reads and writes | [Transport tests](../../../src/transport/tests.rs) |
+| CLI profile resolution, tool version eligibility, and login directory overlap | [Profile tests](../../../src/profile.rs) |
+| Event redaction, denial continuation, violation finalization, and progress deadlines | [Runtime tests](../../../src/runtime/tests.rs) and [event delivery tests](../../../src/operation.rs) |
+
+## P1-M6 cases
+
+| Coverage | Evidence |
+|---|---|
+| Profile normalization, roles, process keys, and model catalog ownership | `validates_codex_filesystem`, `scopes_workers_to_process_settings`, and `rejects_unsupported_codex_roles` in the [Codex scripted tests](../../../src/codex/tests.rs) and `selects_one_model_and_owns_its_restricted_catalog` in the [catalog tests](../../../src/codex/catalog.rs) |
+| Large prompts and simultaneous output, framing resets, CRLF wire counts, response IDs, and split records | [Codex scripted tests](../../../src/codex/tests.rs) and [transport tests](../../../src/transport/tests.rs) |
+| First poll, early notifications, cumulative usage, terminal outcomes, and cancellation | [Codex scripted tests](../../../src/codex/tests.rs) |
+| Thread policy checks, tool request denial, idle retirement, reuse, and readiness | [Codex scripted tests](../../../src/codex/tests.rs) |

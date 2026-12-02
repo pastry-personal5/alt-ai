@@ -6,6 +6,14 @@ Records owner decisions and changes to the Phase 1 plan.
 
 ## Entries
 
+- 2026-12-02 — P1-M6 passed the offline gate and the live Codex campaign. The revised worker pool saved a median of 1,004 ms without filesystem MCP and 747.5 ms with it. P1-M5 is active again. [Completion checklist](milestone-06-codex-app-server-overview.md#completion-checklist), [live evidence](evidence/codex.md#p1-m6-connector-qualification).
+
+- 2026-12-02 — Project owner — Approved a connector-owned model catalog override after both `gpt-6.2-sol` and `gpt-5.6-luna` exposed MCP resource calls in tools-off mode. The owner also raised the shared campaign ceiling from 120 to 190 reservations to qualify the revised connector. [Codex verification](evidence/codex.md#p1-m6-connector-qualification).
+
+- 2026-12-02 — Project owner — Put P1-M6 before the remaining P1-M5 work. P1-M6 uses the shared CLI code already verified in the worktree. P1-M5 resumes after P1-M6. [Milestone order](phase-1.md#milestones).
+
+- 2026-12-02 — Codex — Reviewed the P1-M6 plan against the in-progress P1-M5 code and the installed App Server protocol schema. Clarified turn accounting, policy checks at worker handoff, and the shared live-test budget. Implementation still depends on the final P1-M5 handoff. See the [overview](milestone-06-codex-app-server-overview.md) and [schema findings](milestone-06-codex-app-server-findings.md#reference-protocol-schema).
+
 - 2026-12-01 — Claude — Made the P1-M5 blocked variable rule stricter than the approved list. Claude and Qwen profiles now reject whole groups of variable names, because the installed CLIs read hundreds of them. Some harmless CLI settings are rejected too. The owner hasn't reviewed this change yet. See the [profile rules](milestone-05-cli-connectors-architecture.md#profile-rules).
 - 2026-12-01 — Project owner — Made Qwen `web_search` optional for P1-M5, because Qwen `0.26.4` doesn't register it in safe mode. It stays off, safe mode stays on, and P1-M5 now has 13 core tools. See the [candidate tools](milestone-05-cli-connectors-architecture.md#candidate-tools).
 - 2026-12-01 — Project owner — Chose to reject Claude and Qwen prompts that start with `/`, including after leading whitespace. Both CLIs handled `/help` themselves instead of sending it to the model. Claude also rejects any prompt that contains `@`. In fake-model tests of Claude `2.1.333`, `@file` added a workspace file's contents to the request even with no tools allowed. The owner chose this over setting `CLAUDE_CODE_DISABLE_ATTACHMENTS`, which prevented it in the same tests. Prompts with email addresses or code decorators are rejected on Claude too.

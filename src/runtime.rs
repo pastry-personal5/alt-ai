@@ -73,6 +73,7 @@ pub(crate) struct Work {
 pub(crate) struct WorkerKey {
     scope: Scope,
     model: String,
+    stderr_bytes: usize,
 }
 
 #[cfg_attr(not(test), allow(dead_code))]
@@ -81,6 +82,7 @@ impl Work {
         WorkerKey {
             scope: self.profile.scope.clone(),
             model: self.model.clone(),
+            stderr_bytes: self.profile.profile.limits.stderr_bytes,
         }
     }
 }
@@ -102,6 +104,8 @@ pub(crate) enum RecordKind {
     Progress,
     Text(String),
     Usage(Usage),
+    /// Replaces the cumulative snapshot from a single provider turn.
+    UsageSnapshot(Usage),
     Terminal {
         operation_id: u64,
         status: FinalStatus,
@@ -110,9 +114,22 @@ pub(crate) enum RecordKind {
     },
     #[cfg_attr(not(test), allow(dead_code))]
     Approval {
-        known_method: bool,
+        /// The adapter recognizes the method and confirmed the call's limits.
+        eligible: bool,
         tool: String,
     },
+    #[cfg_attr(not(test), allow(dead_code))]
+    Tool {
+        name: String,
+        status: ToolStatus,
+    },
+    /// A call the CLI denied itself. `None` hides an unlisted name.
+    #[cfg_attr(not(test), allow(dead_code))]
+    Denied {
+        tool: Option<String>,
+    },
+    #[cfg_attr(not(test), allow(dead_code))]
+    Violation,
     Other,
 }
 
@@ -231,7 +248,7 @@ impl Default for Connector {
 impl Connector {
     /// Creates a connector using this build's provider routes.
     pub fn new() -> Self {
-        Self::ollama(None)
+        Self::with_resolver(None)
     }
 
     /// Creates a connector with a caller-supplied credential resolver.
@@ -240,14 +257,22 @@ impl Connector {
     /// operation resolves again after admission, under the startup deadline.
     /// Lookups are dropped on cancellation or timeout.
     pub fn with_credentials(resolver: Arc<dyn CredentialResolver>) -> Self {
-        Self::ollama(Some(resolver))
+        Self::with_resolver(Some(resolver))
     }
 
-    fn ollama(resolver: Option<Arc<dyn CredentialResolver>>) -> Self {
+    fn with_resolver(resolver: Option<Arc<dyn CredentialResolver>>) -> Self {
         Self {
-            inner: Arc::new(Runtime::new(vec![Arc::new(crate::ollama::Ollama::new(
-                resolver,
-            ))])),
+            inner: Arc::new(Runtime::new(vec![
+                Arc::new(crate::ollama::Ollama::new(resolver)),
+                Arc::new(crate::codex::Codex::default()),
+            ])),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_adapter(adapter: impl Adapter + 'static) -> Self {
+        Self {
+            inner: Arc::new(Runtime::new(vec![Arc::new(adapter)])),
         }
     }
 
@@ -667,16 +692,14 @@ impl Supervisor {
                     break true;
                 }
             };
-            match self.consume(record) {
+            match self.consume(record, false) {
                 Flow::Continue => {}
                 Flow::Progress => progress = Instant::now() + limits.no_progress,
                 Flow::Approval(allow) => {
                     exchange.approval(allow);
-                    if !allow {
-                        break true;
-                    }
+                    progress = Instant::now() + limits.no_progress;
                 }
-                Flow::Stop => break true,
+                Flow::Stop | Flow::Violation => break true,
             }
             tokio::task::consume_budget().await;
         };
@@ -697,8 +720,9 @@ impl Supervisor {
                             break;
                         }
                     };
-                    match self.consume(record) {
+                    match self.consume(record, true) {
                         Flow::Stop => break,
+                        Flow::Violation => {}
                         Flow::Approval(_) => exchange.approval(false),
                         Flow::Continue | Flow::Progress => {}
                     }
@@ -719,7 +743,7 @@ impl Supervisor {
         self.outcome.timings.cleanup = Some(start.elapsed());
     }
 
-    fn consume(&mut self, record: Record) -> Flow {
+    fn consume(&mut self, record: Record, stopping: bool) -> Flow {
         let limits = &self.profile.profile.limits;
         if record.bytes > limits.record_bytes {
             self.diagnostic(Diagnostic::RecordLimit);
@@ -749,6 +773,10 @@ impl Supervisor {
                 }
                 Flow::Continue
             }
+            RecordKind::UsageSnapshot(usage) => {
+                self.outcome.usage = usage;
+                Flow::Continue
+            }
             RecordKind::Progress if !self.terminal_seen => {
                 self.event(Event::Progress);
                 Flow::Progress
@@ -772,17 +800,27 @@ impl Supervisor {
                 }
                 Flow::Continue
             }
-            RecordKind::Approval { known_method, tool } if !self.terminal_seen => {
-                if !known_method
-                    || !self
-                        .profile
-                        .policy()
-                        .is_some_and(|p| p.allowed_tools.contains(&tool))
-                {
-                    self.diagnostic(Diagnostic::ToolDenied);
-                    return Flow::Approval(false);
+            RecordKind::Approval { eligible, tool } => {
+                let allowed = self.tool_allowed(&tool);
+                let allow = !stopping && !self.terminal_seen && eligible && allowed;
+                if !allow {
+                    self.tool_denied(allowed.then_some(tool));
                 }
-                Flow::Approval(true)
+                Flow::Approval(allow)
+            }
+            RecordKind::Tool { name, status } => {
+                if self.tool_allowed(&name) {
+                    self.event(Event::Tool { name, status });
+                }
+                Flow::Progress
+            }
+            RecordKind::Denied { tool } => {
+                self.tool_denied(tool.filter(|name| self.tool_allowed(name)));
+                Flow::Progress
+            }
+            RecordKind::Violation => {
+                self.diagnostic(Diagnostic::ToolViolation);
+                Flow::Violation
             }
             RecordKind::Terminal { operation_id, .. }
                 if operation_id != self.outcome.operation_id =>
@@ -816,6 +854,22 @@ impl Supervisor {
         }
     }
 
+    fn tool_allowed(&self, name: &str) -> bool {
+        self.profile
+            .policy()
+            .is_some_and(|policy| policy.allowed_tools.contains(name))
+    }
+
+    fn tool_denied(&mut self, name: Option<String>) {
+        self.diagnostic(Diagnostic::ToolDenied);
+        if let Some(name) = name {
+            self.event(Event::Tool {
+                name,
+                status: ToolStatus::Denied,
+            });
+        }
+    }
+
     fn diagnostic(&mut self, diagnostic: Diagnostic) {
         if !self.outcome.diagnostics.contains(&diagnostic) {
             self.outcome.diagnostics.push(diagnostic);
@@ -836,7 +890,6 @@ impl Supervisor {
                     Diagnostic::RecordLimit
                         | Diagnostic::WireLimit
                         | Diagnostic::ResultLimit
-                        | Diagnostic::ToolDenied
                         | Diagnostic::TransportFailed
                 )
             });
@@ -865,10 +918,12 @@ impl Supervisor {
             }
         }
         if self.outcome.status == FinalStatus::Completed
-            && self
-                .outcome
-                .diagnostics
-                .contains(&Diagnostic::CleanupFailed)
+            && self.outcome.diagnostics.iter().any(|diagnostic| {
+                matches!(
+                    diagnostic,
+                    Diagnostic::CleanupFailed | Diagnostic::ToolViolation
+                )
+            })
         {
             self.outcome.status = FinalStatus::Failed;
         }
@@ -892,6 +947,7 @@ enum Flow {
     Progress,
     Approval(bool),
     Stop,
+    Violation,
 }
 
 async fn wait_until(deadline: Instant) {
@@ -1048,7 +1104,9 @@ impl Prepared {
         let mut required = Vec::new();
         let mut size = 0usize;
         for message in &request.messages {
-            if message.parts.is_empty() {
+            if message.parts.is_empty()
+                || (profile.config.provider() == Provider::Codex && message.role != Role::User)
+            {
                 return Err(Error::InvalidRequest);
             }
             for part in &message.parts {

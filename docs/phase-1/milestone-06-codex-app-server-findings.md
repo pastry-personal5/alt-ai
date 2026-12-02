@@ -127,11 +127,17 @@ These measurements come from separate 11-run tests that sent no turns. The first
 
 This is a likely problem for P1-M5 to fix. On macOS, sending SIGTERM to a process group whose only member has exited but hasn't been reaped returned `EPERM`. The test used a small Python script, not `ChildPeer`.
 
-In [transport.rs](../../src/transport.rs), `signal_group` ignores `ESRCH` but not `EPERM`. `ChildPeer::shutdown` could therefore return before reaping the child. If the adapter reports this as a cleanup failure, the runtime changes a `Completed` outcome to `Failed`. This could affect any turn where Codex exits before cleanup.
+The original supervisor could return before reaping the child. The current shutdown path reaps the leader and rechecks the group before deciding whether to report a signal error. The P1-M5 regression reproduces `EPERM` with an unreaped `ChildPeer` on macOS and verifies successful shutdown. Other tests cover genuine permission errors and cleanup of observed helpers in a separate process group. [Offline fixture inventory](evidence/offline-fixtures.md#p1-m5-cases).
 
 ## Web search
 
 Built-in web search is a hosted tool, not an MCP server. The [offline checks](evidence/codex.md#web-search) found no startup difference between modes, and the real turns showed no clear difference either. With MCP off, cached search used 16,617 input tokens per turn, compared with 14,090 with search off. The tests didn't run any searches.
+
+## Reference protocol schema
+
+The installed Codex CLI `0.172.0` generated stable and experimental JSON Schemas without starting App Server or sending a turn. The stable schema includes `hooks/list`, `config/read`, `mcpServerStatus/list`, `mcpServer/startupStatus/updated`, `remoteControl/status/changed`, and `thread/unsubscribe`. The separate `remoteControl/status/read` RPC appears in the experimental schema. The plan uses the stable status notification.
+
+The reference schema gives agent messages `commentary`, `partial_answer`, and `final_answer` phases and identifies reroutes with a thread ID, turn ID, and destination model. The source adds each model response's usage to the thread total, which is why a single-turn thread can report cumulative usage even when a tool call requires another response. See the [App Server guide](https://developers.openai.com/codex/app-server/) and [versioned token usage source](https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/protocol/src/protocol.rs#L2458-L2492).
 
 ## Planning checks
 

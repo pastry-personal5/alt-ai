@@ -45,13 +45,39 @@ pub struct CliPolicy {
     pub allow_unconfined_commands: bool,
 }
 
-/// Settings for launching Codex App Server.
+/// Settings for launching Codex App Server for one-shot text.
+///
+/// A connector can reuse a process for the same resolved profile and model.
+/// Each turn gets a new ephemeral thread. Increment the profile revision
+/// after changes to configuration, login, or executable contents at the same
+/// path. Allow `web_search` to request cached search.
 #[derive(Clone, Eq, Hash, PartialEq)]
 pub struct CodexProfileConfig {
-    /// Common CLI launch configuration.
+    /// Common CLI launch configuration. Codex uses its own login. Leave
+    /// `credential` unset and supply no keys through the child environment.
     pub cli: CliConfig,
     /// Absolute existing directory for Codex configuration and state.
     pub home: Option<PathBuf>,
+    /// Opts in to read-only filesystem MCP. The policy must allow both
+    /// `read_text_file` and `read_media_file`. Filesystem access is off by default.
+    pub filesystem: Option<CodexFilesystem>,
+}
+
+/// Filesystem access for an ephemeral Codex thread.
+///
+/// The server runs outside Codex's command sandbox. It can read files in the
+/// workspace and listed folders, including private files and login data, and
+/// send their contents to the model service. Resource reads do not emit tool
+/// events. When `web_search` is also allowed, file contents could enter search
+/// queries even in cached mode.
+#[derive(Clone, Eq, Hash, PartialEq)]
+pub struct CodexFilesystem {
+    /// Absolute path to a pinned, trusted executable supporting
+    /// `@modelcontextprotocol/server-filesystem` 2.4.1 launch options.
+    /// Increment the profile revision when replacing it at the same path.
+    pub command: PathBuf,
+    /// Additional absolute, readable directories. Symlinks are resolved.
+    pub extra_folders: Vec<PathBuf>,
 }
 
 /// Settings for the native Ollama chat route.
@@ -250,10 +276,8 @@ impl ResolvedProfile {
                 restrict_cli(cli, Provider::Claude)?;
             }
             ProfileConfig::Codex(codex) => {
-                if codex.cli.policy.allow_unconfined_commands {
-                    return Err(Error::InvalidProfile);
-                }
                 resolve_cli(&mut codex.cli)?;
+                restrict_codex(codex)?;
                 codex
                     .cli
                     .environment
@@ -291,6 +315,7 @@ impl ResolvedProfile {
     }
 
     /// Login and configuration paths for Claude or Qwen. Empty for other providers.
+    #[cfg_attr(not(test), allow(dead_code))] // Reserved for P1-M5 tool policies.
     pub(crate) fn protected_paths(&self) -> Vec<PathBuf> {
         match &self.profile.config {
             ProfileConfig::Qwen(cli) => login_paths(cli, Provider::Qwen),
@@ -329,6 +354,7 @@ impl Version {
 pub(crate) type ProvenTools = [(&'static str, Version)];
 
 /// Fails unless every allowed name is proven for this version.
+#[cfg_attr(not(test), allow(dead_code))] // Used by the pending Claude and Qwen routes.
 pub(crate) fn check_tools(
     policy: &CliPolicy,
     version: Option<Version>,
@@ -494,14 +520,59 @@ fn directory(path: &Path) -> Result<PathBuf, Error> {
     Ok(resolved)
 }
 
-fn resolve_cli(cli: &mut CliConfig) -> Result<(), Error> {
+fn restrict_codex(codex: &mut CodexProfileConfig) -> Result<(), Error> {
+    let cli = &codex.cli;
+    if cli.credential.is_some()
+        || cli.policy.allow_unconfined_commands
+        || cli.workspace.to_str().is_none()
+        || cli.environment.keys().any(|name| {
+            let name = name.to_string_lossy();
+            matches!(
+                name.as_ref(),
+                "OPENAI_API_KEY"
+                    | "CODEX_API_KEY"
+                    | "CODEX_ACCESS_TOKEN"
+                    | "NODE_OPTIONS"
+                    | "BASH_ENV"
+                    | "ENV"
+                    | "ZDOTDIR"
+            ) || name.starts_with("DYLD_")
+        })
+    {
+        return Err(Error::InvalidProfile);
+    }
+    if let Some(filesystem) = &mut codex.filesystem {
+        filesystem.command = executable(&filesystem.command).ok_or(Error::InvalidProfile)?;
+        let mut folders = filesystem
+            .extra_folders
+            .iter()
+            .map(|path| directory(path))
+            .collect::<Result<Vec<_>, _>>()?;
+        if filesystem.command.to_str().is_none()
+            || folders.iter().any(|path| path.to_str().is_none())
+        {
+            return Err(Error::InvalidProfile);
+        }
+        folders.retain(|path| *path != cli.workspace);
+        folders.sort();
+        folders.dedup();
+        filesystem.extra_folders = folders;
+    }
+    Ok(())
+}
+
+fn executable(path: &Path) -> Option<PathBuf> {
     use std::os::unix::fs::PermissionsExt;
 
-    let executable = |path: &Path| {
-        let path = path.canonicalize().ok()?;
-        let meta = path.metadata().ok()?;
-        (meta.is_file() && meta.permissions().mode() & 0o111 != 0).then_some(path)
-    };
+    if !path.is_absolute() {
+        return None;
+    }
+    let path = path.canonicalize().ok()?;
+    let meta = path.metadata().ok()?;
+    (meta.is_file() && meta.permissions().mode() & 0o111 != 0).then_some(path)
+}
+
+fn resolve_cli(cli: &mut CliConfig) -> Result<(), Error> {
     cli.executable = if cli.executable.is_absolute() {
         executable(&cli.executable)
     } else if cli.executable.file_name() == Some(cli.executable.as_os_str()) {
@@ -550,7 +621,11 @@ mod tests {
             config: match provider {
                 Provider::Claude => ProfileConfig::Claude(cli),
                 Provider::Qwen => ProfileConfig::Qwen(cli),
-                _ => ProfileConfig::Codex(CodexProfileConfig { cli, home: None }),
+                _ => ProfileConfig::Codex(CodexProfileConfig {
+                    cli,
+                    home: None,
+                    filesystem: None,
+                }),
             },
             limits: Limits::default(),
         })
@@ -648,10 +723,20 @@ mod tests {
         ] {
             assert!(resolve_cli_profile(&dirs, provider, with_env(name, &dirs.second)).is_err());
         }
-        assert!(resolve_cli_profile(&dirs, Provider::Codex, credential).is_ok());
+        assert!(resolve_cli_profile(&dirs, Provider::Codex, credential).is_err());
         for name in reserved.into_iter().chain(["LANG", "USER"]) {
-            assert!(
-                resolve_cli_profile(&dirs, Provider::Codex, with_env(name, "value")).is_ok(),
+            let blocked = matches!(
+                name,
+                "OPENAI_API_KEY"
+                    | "BASH_ENV"
+                    | "DYLD_INSERT_LIBRARIES"
+                    | "ENV"
+                    | "NODE_OPTIONS"
+                    | "ZDOTDIR"
+            );
+            assert_eq!(
+                resolve_cli_profile(&dirs, Provider::Codex, with_env(name, "value")).is_err(),
+                blocked,
                 "{name}"
             );
         }

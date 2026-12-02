@@ -96,6 +96,7 @@ struct State {
 fn event_bytes(event: &Event) -> usize {
     match event {
         Event::Text(text) => text.len(),
+        Event::Tool { name, .. } => name.len(),
         Event::Progress => 0,
     }
 }
@@ -166,5 +167,26 @@ mod tests {
         assert_eq!(stream.recv().await, Some(Event::Text("ab".into())));
         assert_eq!(stream.recv().await, Some(Event::Progress));
         assert_eq!(stream.recv().await, None);
+    }
+
+    #[tokio::test]
+    async fn keeps_tool_events_separate_and_bounded() {
+        let started = || Event::Tool {
+            name: "Read".into(),
+            status: crate::ToolStatus::Started,
+        };
+        let delivery = Arc::new(Delivery::new(3, 8));
+        for event in [started(), started(), Event::Progress] {
+            assert!(!delivery.push(event));
+        }
+        let mut stream = EventStream { delivery };
+        assert_eq!(stream.recv().await, Some(started()));
+        assert_eq!(stream.recv().await, Some(started()));
+        assert_eq!(stream.recv().await, Some(Event::Progress));
+
+        assert!(Delivery::new(3, 3).push(started()));
+        assert!(format!("{:?}", started()).contains("Read"));
+        let text = format!("{:?}", Event::Text("PRIVATE_TEXT".into()));
+        assert!(!text.contains("PRIVATE_TEXT"));
     }
 }

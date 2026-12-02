@@ -8,7 +8,7 @@ Sanitized records from the macOS 27.2.1 arm64 reference host. Each linked record
 |---|---|---|---|
 | [Qwen Code](qwen-code.md) | ACP over stdio | Verified | Provider-confirmed |
 | [Claude Code](claude-code.md) | Print-mode stream JSON | Verified | Provider-confirmed |
-| [Codex](codex.md) | App Server over stdio | Verified | Provider-confirmed |
+| [Codex P1-M6](codex.md#p1-m6-connector-qualification) | App Server over stdio | Verified through the public connector | Provider-confirmed |
 | [Ollama](ollama.md) | Native HTTP chat | Verified | Local abort observed, provider state uncertain |
 
 | Connector | Structured output | Image input | Native resume | Compaction |

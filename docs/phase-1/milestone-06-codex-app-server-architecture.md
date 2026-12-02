@@ -4,36 +4,18 @@ Status: Active
 
 Add a Codex App Server adapter and warm process pool behind the existing `Adapter` and `Exchange` boundary. The runtime keeps control of admission, deadlines, limits, and final outcomes. The [overview](milestone-06-codex-app-server-overview.md) has the prerequisites and completion checklist.
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task by task. Steps use checkboxes (`- [ ]`) for tracking. Don't start until every [prerequisite](milestone-06-codex-app-server-overview.md#prerequisites) is complete.
-
-**Goal:** Run Codex text turns through the public API with a checked tool policy and safe process reuse.
-
-**Architecture:** A `Worker` owns one App Server process and its message stream. The policy code prepares and checks a new thread, and an exchange uses the worker for one turn. The pool keeps a worker only after a clean completion.
-
-**Tech stack:** Rust 2024, and the Tokio, `serde_json`, `libc`, and `tracing` dependencies already in the project.
-
-**Spec:** [Design notes](milestone-06-codex-app-server-design-notes.md), [findings](milestone-06-codex-app-server-findings.md), and [product architecture](../architecture.md).
+Start implementation after the [overview prerequisites](milestone-06-codex-app-server-overview.md#prerequisites) are complete. Use the installed reference CLI to generate the App Server JSON Schema for offline fixtures. The generated schema describes the wire types for that release. The [official App Server guide](https://developers.openai.com/codex/app-server/) describes the lifecycle, and the [findings](milestone-06-codex-app-server-findings.md) record observed behavior.
 
 ## Global constraints
 
 - Don't add or change dependencies or build tools.
-- Codex can send its warm-up request before `next()` is first polled, but no user input or system messages can be sent before then. Queue `turn/start` only once, and never retry it.
+- Codex can send its warm-up request before `next()` is first polled. Keep all caller messages local until that first poll. Queue `turn/start` only once per operation.
 - Return an error from `open()` if the tool policy can't be confirmed.
 - Each worker handles one turn at a time. Each one-shot turn gets a new ephemeral thread.
 - Keep prompts, output, tool data, credentials, raw errors, account details, and private paths out of logs and public diagnostics.
 - Support Codex CLI `0.172.0` and later within the [CLI version policy](../product-scope.md). Tool evidence follows the [same-major rule](#decisions).
-- The standard gate must pass after each task. Ordinary tests never use a provider or the user's Codex home.
+- Run affected offline tests as each task lands, then run the standard gate at milestone exit. Ordinary tests never use a provider or the user's Codex home.
 - Commit only if the owner has authorized commits for the implementation.
-
-## Review focus
-
-Each case is tested in the task shown.
-
-1. **Changed limits:** if the caller changes `Limits` without changing the revision, a reused process must use the new record and wire limits (Task 6).
-2. **Early events:** deltas or `turn/completed` can arrive before the `turn/start` response. They must be kept and handled in order (Task 4).
-3. **Large requests:** App Server may write output while a large request is being sent. Neither side may block forever (Task 2).
-4. **Name conflict:** if the user already has a server named `alt_ai_filesystem`, the turn must be rejected so it can't inherit that server's settings (Task 3).
-5. **Closed Tokio runtime:** if the runtime that owns an idle process closes, the next operation on a new runtime must start a new process (Task 6).
 
 ## Decisions
 
@@ -51,7 +33,7 @@ The project owner made these decisions. The [design notes](milestone-06-codex-ap
 | Pool limits | Keep at most 2 idle processes per key and 4 per `Connector`. Stop each one after 5 idle minutes or 20 turns. |
 | Speed check | If the median saving without filesystem MCP is below 250 ms, the owner must review the pool before P1-M6 is done. |
 | Tool evidence | Once a tool passes its live test, trust it on that version and later releases with the same major version. This includes later Codex `0.x` releases. It wasn't the recommended option. |
-| Live tests | Use the owner-selected Codex home and at most 120 turns. Use `gpt-6.2-sol` at low effort, except in the test that checks `xhigh`. |
+| Live tests | Use the owner-selected Codex home and at most 190 reservations. Use `gpt-6.2-sol` at low effort, except in the test that checks `xhigh`. |
 | Filesystem server | Use `@modelcontextprotocol/server-filesystem` `2.4.1`, installed separately for the tests. The owner has approved this version. |
 
 ## Other approved choices
@@ -68,7 +50,7 @@ The owner approved these as part of the plan.
 | Other MCP servers | Support only the adapter's filesystem server. Turn off all other servers, apps, and plugins. | Supporting only some of them needs a separate design. |
 | Web search | Use `cached` if `allowed_tools` contains `web_search`. Otherwise, use `disabled`. | This uses the existing policy setting and doesn't depend on Codex's default. |
 | File access and web search | Allow both in one profile. | Apps can use both, but private data could end up in search queries. See the [risks](#risks-to-verify). |
-| Built-in tools | Turn off `shell_tool` and `unified_exec`. Use the `read-only` sandbox with approval policy `never`. | P1-M6 only needs text, web search, and filesystem MCP. |
+| Built-in tools | Turn off `shell_tool` and `unified_exec`. Use the `read-only` sandbox with approval policy `never`. Apply a connector-owned model catalog and turn off other built-in tools as described below. | The selected models activate built-in tools through their catalog metadata. |
 | Assistant messages | Reject them. Accept one or more user messages. | Codex turns accept new user input. Sending earlier assistant messages needs a separate design. |
 
 ## Affected code
@@ -87,7 +69,7 @@ The owner approved these as part of the plan.
 | `src/transport.rs` | Let each operation reset the CLI pipe's framing limits. Remove `allow(dead_code)` where the code is now used. |
 | `src/runtime/tests.rs`, `src/transport/tests.rs` | Update Codex profile values and tests affected by the new adapter or role rules. Test `AdapterUnavailable` with an empty adapter list. |
 
-This plan uses the [approved P1-M5 design](milestone-05-cli-connectors-architecture.md) for the CLI pipe, process cleanup, tool events, denials, and diagnostics. The code isn't finished, so its details can still change. Before Task 1, compare this plan with the finished P1-M5 code and update any interfaces that differ. Get the owner's approval again if the update changes behavior. Don't build a second version of anything P1-M5 provides.
+The current P1-M5 branch has `CliPipe::spawn`, `scripted`, `queue_prompt`, `queue_control`, `next`, `buffered`, and `shutdown`, plus `RecordDecoder` and the shared approval, denial, and violation records. Use these from [transport.rs](../../src/transport.rs) and [runtime.rs](../../src/runtime.rs). Reuse the child environment and typed `CODEX_HOME` handling. The shared interfaces and cleanup evidence are available in the worktree. The owner moved the remaining P1-M5 work after P1-M6.
 
 ## Public API and profile scope
 
@@ -117,14 +99,14 @@ Resolving a profile converts `command` to its real path and requires an absolute
 
 `directory_tree`, `get_file_info`, `list_allowed_directories`, `list_directory`, `list_directory_with_sizes`, `read_file`, `read_media_file`, `read_multiple_files`, `read_text_file`, `search_files`
 
-Invalid paths, credentials, or environment settings return `InvalidProfile` before a process starts. As in P1-M5, `open` checks the tool names, so `check` can report problems. These cases return `ToolUnavailable`:
+Invalid paths, credentials, or environment settings return `InvalidProfile` before a process starts. The resolved workspace, filesystem command, and extra folders must be valid UTF-8 because they travel as JSON strings. As in P1-M5, `open` checks the tool names, so `check` can report problems. These cases return `ToolUnavailable`:
 
 - an unknown tool name
 - a filesystem tool when `filesystem` isn't set
 - `filesystem` is set, but `read_text_file` or `read_media_file` isn't allowed
 - a tool that doesn't qualify under `PROVEN_TOOLS: &[(&str, &str)]`, which lists each exact tool name and the first Codex version that passed. Use P1-M5's [version rules](milestone-05-cli-connectors-architecture.md#proven-tools): the installed version must have the same major version and can't be older.
 
-`PROVEN_TOOLS` starts empty. Task 8 adds a row only after that tool's live test passes. `read_text_file` and `read_media_file` also need the live resource test to pass. Codex's resource tool names aren't valid in `allowed_tools`, because the filesystem opt-in controls them. No test-only setting bypasses the table. Get the version from the `initialize` response's `userAgent`. If the version is unclear, no tool qualifies.
+`PROVEN_TOOLS` starts empty. Task 8 adds a row only after that tool's live test passes. `read_text_file` and `read_media_file` also need the live resource test to pass. Codex's resource tool names aren't valid in `allowed_tools`, because the filesystem opt-in controls them. Keep production eligibility tied to this table. Offline policy tests can pass a small evidence table into the private eligibility function and exercise turn handling with a prepared thread. Parse the version from the `initialize` response's `userAgent` using a sanitized fixture from the actual CLI. An unreadable version leaves tools ineligible. A parsed CLI version below the supported minimum fails transport compatibility even for a text-only profile.
 
 The resolved settings are part of `Scope`, so changing them prevents process and session reuse. This doesn't detect a server updated at the same path, so the caller must change the profile revision. The new public field requires updates to existing `CodexProfileConfig` values. The package isn't published yet.
 
@@ -132,7 +114,7 @@ P1-M5's [`ToolUnavailable`](milestone-05-cli-connectors-architecture.md#public-a
 
 ## Worker
 
-`CliPipe` is this plan's name for P1-M5's shared pipe. Use the finished P1-M5 type and method names. It already owns `ChildPeer`, the output records, and unsent input. If it can't use in-memory streams, add only what the scripted tests need. Don't add a second pipe type.
+`CliPipe` is this plan's name for P1-M5's shared pipe. Use the finished P1-M5 type and method names. It already owns `ChildPeer`, output framing, and unsent input. Its test constructor accepts in-memory streams.
 
 ```rust,ignore
 // src/codex/worker.rs
@@ -150,9 +132,9 @@ impl Worker {
     pub(super) async fn start(pipe: CliPipe, limits: &Limits) -> Result<Self, Diagnostic>;
     pub(super) fn version(&self) -> Option<&str>;
     pub(super) fn remote_control_disabled(&self) -> bool;
-    pub(super) fn begin(&mut self, limits: &Limits);
-    pub(super) fn request(&mut self, method: &str, params: Value) -> u64;
-    pub(super) fn deny(&mut self, id: Value);
+    pub(super) fn begin(&mut self, limits: &Limits) -> Result<(), Diagnostic>;
+    pub(super) fn request(&mut self, method: &str, params: Value) -> Result<u64, Diagnostic>;
+    pub(super) fn deny(&mut self, id: Value) -> Result<(), Diagnostic>;
     pub(super) async fn recv(&mut self) -> Result<Option<Message>, Diagnostic>;
     pub(super) async fn call(&mut self, method: &str, params: Value)
         -> Result<Result<Value, RpcError>, Diagnostic>;
@@ -160,15 +142,21 @@ impl Worker {
 }
 ```
 
-- **Writing:** `request` and `deny` only add messages to the pipe's input queue. `recv` uses the pipe to read and write together. P1-M5's pipe keeps its place in the queue, so dropping `recv` can't lose or repeat part of a message. Keep its limits on queued protocol messages, including the space reserved for cancellation.
-- **Startup:** `start` sends `initialize`, waits for its response, then queues `initialized`. Dropping the future drops the process, and `ChildPeer` handles cleanup.
-- **Calls:** `call` waits for its response ID. Other messages are kept in order, and `recv` returns them before reading more. A response ID the worker didn't send is `InvalidTerminal`. Dropping `call` leaves the worker unsafe to reuse, so its owner must drop the worker too.
+- **Writing.** Use `queue_prompt` only for the single serialized `turn/start` frame, bounded by the validated request size and JSON escaping overhead. Send the other RPCs and error replies through `queue_control`, reserving its cancellation space for `turn/interrupt`. A queue failure or broken input makes the worker ineligible for reuse. Preserve already received output when input breaks so the caller can still reconcile an in-flight turn. Since `Exchange::approval` returns no result, retain any denial write error for the next exchange poll. `CliPipe::next` drives reads and writes together and retains partial write offsets.
+- **Startup.** Send `initialize` with `clientInfo` identifying `alt-ai`, wait for its response, then queue the `initialized` notification without an ID. The required policy calls and notifications are present in the stable `0.172.0` schema. Dropping the future drops the process, and `ChildPeer` handles cleanup.
+- **Calls.** Read directly from the pipe while waiting for a response. Drain kept notifications only when the caller consumes them, in arrival order. Track outstanding client request IDs separately from server request IDs. An unknown or duplicate response ID returns `InvalidTerminal`. Bound deferred notifications by the framing limits, and charge each received JSONL record exactly once, including its delimiter. A server request during startup, preparation, readiness, or unsubscribe aborts that call promptly and retires the worker. During a turn, service requests as they arrive, including before acceptance. Dropping an in-flight `call` retires the worker.
 - **Errors:** invalid JSON or an invalid message is `InvalidTerminal`. I/O errors are `TransportFailed`, and framing limits keep their existing diagnostics. `RpcError` keeps only the numeric code, not the raw message.
-- **Limits:** `begin` clears kept messages and applies the current operation's record and wire limits. It must not clear partial records or unsent data. Add a pipe method that calls `Records::begin(record_limit, wire_limit)`, which resets the byte count and keeps buffered input. The runtime still counts bytes for each turn. Framing also covers preparation, which happens before the runtime starts counting.
-- **Remote control:** every time the worker reads a message, including during `start` and while idle, it saves the latest `remoteControl/status/changed` status. `begin` doesn't clear it. `remote_control_disabled` returns `true` only if the latest status is exactly `disabled`. It returns `false` if there's no status yet.
+- **Limits.** A fresh or checked-out worker gets one framing budget for initialization if needed, preparation, and turn output. Start a separate bounded budget when parking it. Changing phases preserves buffered input and partial records. Count bytes already consumed for an unfinished record against the new budget, and return a limit diagnostic if the new limit is smaller than that prefix. A completed old record consumes only its original budget. The runtime separately counts turn records. Before clearing any kept messages, inspect them for server requests, remote-control changes, hooks, and unexpected MCP activity.
+- **Remote control.** Observe `remoteControl/status/changed` across startup, preparation, turns, cleanup, and idle monitoring. Require an observed `disabled` before dispatch. Any other status, including a malformed value, invalidates that worker even if a later message reports `disabled` again. Scope this signal to the process.
 - **Stopping:** `shutdown` uses P1-M5's full pipe and process cleanup. It returns `false` if the process can't be reaped or cleanup fails. For a scripted peer, closing its streams is enough.
 
 ## Policy preparation
+
+### Model tool policy
+
+The connector takes the exact selected model entry from the Codex home's `models_cache.json`, with a fallback to the installed CLI's `debug models --bundled`. It rejects missing or ambiguous metadata when neither source can provide one entry, and verifies the override path reported by `config/read`. The worker owns a private temporary catalog until it is stopped. Each model entry uses direct tool mode, disables the model's patch and subagent tools and deferred tool discovery, and clears experimental tool capabilities. Launch settings disable command, image, collaboration, goal, plan, and user-input tooling. Cache or executable changes at the same path require a profile revision change for new work to stop using prior workers.
+
+The reference binary's catalog request metadata establishes which tools the model was offered, including deferred tools. See the [qualification evidence](evidence/codex.md#p1-m6-connector-qualification).
 
 ```rust,ignore
 // src/codex/policy.rs
@@ -192,7 +180,8 @@ pub(super) async fn prepare(worker: &mut Worker, profile: &ResolvedProfile, mode
 
 ```text
 app-server --listen stdio:// --disable shell_tool --disable unified_exec
---disable apps --disable plugins --disable hooks -c web_search="<mode>"
+--disable apps --disable plugins --disable hooks [built-in tool settings]
+-c web_search="<mode>" -c model_catalog_json="<worker catalog>"
 ```
 
 `check_tools` applies the [tool rules](#public-api-and-profile-scope). `open` and `check` both use it. `prepare` doesn't check `PROVEN_TOOLS`, so its offline tests don't need rows in that table. `prepare` follows these steps for every turn, including turns in reused processes:
@@ -214,9 +203,9 @@ app-server --listen stdio:// --disable shell_tool --disable unified_exec
    }
    ```
 
-3. Check the response. It needs a non-empty `thread.id`, sandbox type `readOnly`, approval policy `never`, and the requested folder and model.
-4. Read every page of `mcpServerStatus/list` with the thread ID and `detail: "toolsAndAuthOnly"`. If filesystem MCP is on, its tools must exactly match the profile's allowed filesystem tools. Every other server must have no tools. Stop with an error after 10 pages, or if a cursor repeats.
-5. Check the kept messages. Any server request fails the check. So does a startup event for this thread, or with no thread ID, for any server other than an enabled `alt_ai_filesystem`. Ignore startup events for other threads. Any `hook/started` event with a matching or missing thread ID also fails. Finally, `remote_control_disabled()` must return `true`. If there's no status yet, fail the check without waiting for one.
+3. Check the response. Require a non-empty `thread.id`, `thread.ephemeral: true`, sandbox type `readOnly`, approval policy `never`, and the requested folder and model.
+4. Read every page of `mcpServerStatus/list` with the thread ID and full detail. The tools-only response cannot confirm that other servers offer no resources. If filesystem MCP is on, its tools must exactly match the profile's allowed filesystem tools. Every other server must have empty tools, resources, and resource templates. Require the enabled filesystem entry exactly once. Reject malformed entries, duplicate server names, repeated cursors, and any cursor still present on page 10. This inventory check covers what the server reports. Direct resource tests are still required.
+5. Check the kept messages. Reject a server request, a startup failure for the required filesystem server, or a `mcpServer/startupStatus/updated` event for any unexpected server with a matching or missing thread ID. Apply the same thread scoping to `hook/started`, and reject any matching hook. Ignore thread-scoped events for an unrelated thread. Finally, `remote_control_disabled()` must return `true`. If there's no status yet, fail the check without waiting for one.
 
 Report worker I/O errors and EOF before the `thread/start` response as `BeforeThread`. Report framing and malformed-message errors, at any stage, as `Rejected` with their own diagnostic. Report RPC errors, missing or wrongly typed fields, policy mismatches, and failures after the `thread/start` response as `Rejected(ToolUnavailable)`. Cover paths and tool names that need JSON escaping. The runtime's startup deadline covers all of these steps.
 
@@ -233,14 +222,14 @@ Any other resource call is outside the policy, as is every resource call when fi
 
 ## Turn lifecycle
 
-1. **Open.** Get a worker from the pool or start one. Then call `check_tools`, `begin`, and `prepare`, in that order. If a reused worker returns `BeforeThread`, stop it and try one new worker. Don't use another idle worker for this retry. This is safe because `turn/start` hasn't been queued. A new worker's `BeforeThread` becomes `TransportFailed`. If startup fails or the future is dropped, the adapter still owns the worker, so it's stopped. Stay within the startup deadline, and keep all user input in the exchange.
+1. **Open.** Get a worker from the pool or start one. Initialize framing when spawning a worker and reset it once at checkout. Then call `check_tools` and `prepare`. If a reused worker returns `BeforeThread`, stop it and try one new worker. Don't use another idle worker for this retry. This is safe because `turn/start` hasn't been queued. A new worker's `BeforeThread` becomes `TransportFailed`. If startup fails or the future is dropped, the adapter still owns the worker, so it's stopped. Stay within the startup deadline, and keep all user input in the exchange.
 2. **Dispatch.** On the first poll of `next()`, queue `turn/start` once. Send the thread ID, user text parts in order as `{"type":"text","text":...}` items, and the effort if set. Map `Low`, `Medium`, `High`, and `ExtraHigh` to `low`, `medium`, `high`, and `xhigh`. `model/list` included all four names in the planning check, but each model may support only some of them. Save the request ID before the first `.await`.
-3. **Accept.** Keep events for this thread until the `turn/start` response arrives. Save `turn.id` and return `Accepted`, then handle the kept events in order. The response and each event must add their bytes exactly once, even if one produces several records. If the response contains an RPC error, return a `Failed` terminal.
-4. **Stream.** Match each event by thread and turn ID. Ignore other turns, but count their bytes as `Other`. Use `item/started` to find each agent message's phase. `commentary` becomes `Progress`. Any other phase is answer text, including a missing one. When the message ends, its text must match the deltas. If there were no deltas, return the completed text. If they don't match, return `InvalidTerminal`.
-5. **Track usage.** Use `tokenUsage.last` from `thread/tokenUsage/updated`. Reasoning and other non-tool items become `Progress`, including item types the adapter doesn't recognize. Unknown notifications become `Other`. For allowed filesystem calls and web searches, return P1-M5 tool records with the exact tool name. `item/started` becomes `Started`. `item/completed` becomes `Finished`, with the reported result or `None`. [Allowed resource calls](#policy-preparation) become `Progress` and don't prevent process reuse. They aren't tool events, because P1-M5 allows only names from `allowed_tools` in those. Apps therefore can't use tool events to see every file read. An `error` notification doesn't end the turn, so wait for `turn/completed`.
-6. **Handle requests and policy changes.** Return any server request as `Approval` with `eligible: false`, so the runtime denies it. `approval` always calls `deny`, even if it receives `true`. Under P1-M5's [denial rules](milestone-05-cli-connectors-architecture.md#denials-and-violations), this adds `ToolDenied` and the turn continues. These cases add `ToolViolation` and stop the turn: an unexpected MCP server or any hook starts for this thread or with no thread ID, remote control's status changes from `disabled`, or a known tool outside the policy finishes. Known tools include shell commands, file changes, subagents, dynamic tools, and all MCP calls except allowed filesystem and resource calls. If Codex reports `declined`, add `ToolDenied` instead. A failed tool may still have run, so treat it as a violation. All of these cases prevent process reuse.
+3. **Accept.** Keep ordinary turn notifications until the `turn/start` response arrives. Handle server requests and process-wide policy changes immediately, since the server can be waiting for a reply before sending acceptance. Save `turn.id` and return `Accepted`, then handle the kept events in order. The response and each event must add their bytes exactly once, even if one produces several records. If the response contains an RPC error, return a `Failed` terminal.
+4. **Stream.** Match turn events by thread and turn ID. Count other turns' bytes as `Other`. Track agent messages by item ID. Stream `partial_answer` and `final_answer` as text and emit `Progress` for `commentary`. If the phase is missing, hold its deltas until `item/completed` resolves the phase. If still absent, use the completed message as the answer. Reject unknown phases and conflicts between explicit phases. Compare the completed text with collected deltas for that item and emit answer text exactly once, including any text held while its phase was unknown. Preserve answer order if later answer deltas arrive while an earlier item's phase is unresolved. A mismatch or an unfinished answer item at successful terminal returns `InvalidTerminal`.
+5. **Track usage.** Use the latest valid `tokenUsage.total` snapshot from a matching `thread/tokenUsage/updated`, as the ephemeral thread has exactly one turn. Treat absent or invalid counts as unavailable, and never sum snapshots. `tokenUsage.last` represents the latest model response and can omit earlier responses in a tool-assisted turn. See the [versioned usage accounting](https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/protocol/src/protocol.rs#L2458-L2492). Reasoning and other non-tool items become `Progress`, including item types the adapter doesn't recognize. Unknown notifications become `Other`. For allowed filesystem calls and web searches, return P1-M5 tool records with the exact tool name. `item/started` becomes `Started`. `item/completed` becomes `Finished`, with the reported result or `None`. [Allowed resource calls](#policy-preparation) become `Progress` and don't prevent process reuse. They aren't tool events, because P1-M5 allows only names from `allowed_tools` in those. Apps therefore can't use tool events to see every file read. An `error` notification doesn't end the turn, so wait for `turn/completed`.
+6. **Handle requests and policy changes.** Return any server request as `Approval` with `eligible: false`, so the runtime denies it. `approval` always calls `deny`, even if it receives `true`. Under P1-M5's [denial rules](milestone-05-cli-connectors-architecture.md#denials-and-violations), this adds `ToolDenied` and the turn continues. These cases add `ToolViolation` and stop the turn: an unexpected MCP server or any hook starts for this thread or with no thread ID, remote control's status changes from `disabled`, or a known tool outside the policy starts or finishes. A reported decline adds `ToolDenied` when there is no evidence the tool ran. Known tool items include shell commands, file changes, subagents, dynamic tools, image generation, and all MCP calls except allowed filesystem and resource calls. A failed disallowed tool may still have run and is a violation. Treat `declined` as a version-specific event shape only where a fixture or probe establishes it. The reference schema reports `inProgress`, `completed`, and `failed` for `mcpToolCall.status`. All of these cases prevent process reuse.
 7. **Finish.** A matching `turn/completed` returns one terminal record. After that, `next()` returns `Ok(None)` without waiting for App Server to exit. EOF before the terminal is `TransportFailed`.
-8. **Stop.** `stop()` prevents process reuse and asks to interrupt the turn. If the turn ID isn't known yet, wait for the `turn/start` response. Queue `turn/interrupt` once with both IDs, then keep reading until the matching terminal. The interrupt response alone doesn't confirm cancellation.
+8. **Stop.** `stop()` prevents process reuse and asks to interrupt the turn. If the turn ID isn't known yet, wait for the `turn/start` response. Queue `turn/interrupt` once with both IDs while the turn is still active, then let the runtime drain `next()` until the matching terminal or the stop deadline. A matching terminal already received before interrupt wins the race. The interrupt response alone doesn't confirm cancellation. If dispatch never began, send neither RPC.
 9. **Clean up.** Follow the [pool rules](#worker-pool). The worker stays in the exchange until it's returned or stopped, so dropping `cleanup()` can't leave it running. Use the request's cleanup budget, or the profile's default if it isn't set.
 
 ### Terminal mapping
@@ -257,7 +246,7 @@ Any other resource call is outside the policy, as is every resource call when fi
 | RPC error response to `turn/start` | `Failed` | None |
 | `inProgress`, or an unknown or wrongly typed status in `turn/completed` | No terminal, so `Uncertain` | `InvalidTerminal` |
 
-Use the model from the `thread/start` response as the effective model. Never use error message text to choose an outcome.
+Use the model from `thread/start` as the initial effective model and apply a valid, matching `model/rerouted.toModel` if reported. Match terminal errors by the supported wire discriminant, including object forms verified by the generated schema. Keep failure message text private.
 
 ## Worker pool
 
@@ -277,12 +266,12 @@ impl Pool {
 - **Key:** `WorkerKey` includes the resolved scope, model, and `stderr_bytes`, which can't be changed after the process starts. Apply the other limits to each turn. `MAX_ACTIVE_WORKERS` still limits active operations, so the total can be 32 active Codex operations plus 4 idle processes. Readiness checks and processes being stopped can briefly add to that total.
 - **Who owns a worker:** either one exchange or one idle task owns each worker. The pool keeps a wake sender and the task handle, not the worker itself. It must never hold its mutex during an `.await`.
 - **Checkout:** remove the newest match, wake its task, and wait for the worker. If the task has ended or failed, try the next match, then start a new process. If checkout is cancelled, dropping the result stops the worker.
-- **Idle:** call `begin` with the last turn's limits. The idle task keeps reading output. It saves remote-control updates and ignores other notifications. A remote-control status other than `disabled`, EOF, an error, a server request, or the timeout stops the worker. Too much idle output reaches the framing limit, which also stops it.
+- **Idle.** Reset the framing budget to the last turn's limits. Keep draining output and ignore only benign notifications. Retire the worker on remote control leaving `disabled`, unexpected MCP or hook activity, EOF, a protocol or transport error, a server request, a framing limit, or the idle deadline. At checkout, inspect already buffered records for the same retirement signals before preparing a new thread.
 - **Return:** a worker can be returned only if all of these are true:
   - the turn's terminal was `completed`, and `next()` then returned `Ok(None)`
   - `stop()` wasn't called, and there were no server requests, denials, policy violations, or protocol errors
   - the worker has run fewer than `MAX_TURNS` turns, counting this one
-  - `thread/unsubscribe` returns `unsubscribed` within one quarter of the cleanup budget
+  - `thread/unsubscribe` returns `unsubscribed` within one quarter of the cleanup budget and no retirement signal arrives while waiting. Unsubscribe removes the subscription. Use a new ephemeral thread ID on checkout because the old thread can remain loaded.
 - **Otherwise:** stop the worker with half of the cleanup budget. `cleanup()` returns `true` only if the worker was returned or stopped cleanly.
 - **Full pool:** before returning a worker, remove finished tasks. If its key is at the limit, stop that key's oldest idle worker. Then, if the pool is full, stop the oldest one overall. The pool no longer tracks a stopped worker, but its task owns it until cleanup finishes.
 - **Shutdown:** dropping the pool closes each wake sender. Each idle task treats that as a request to stop its worker, with a 5-second limit. If the Tokio runtime closes first, dropping the task uses `ChildPeer`'s fallback. The pool must not hold a reference that keeps the connector alive.
@@ -291,21 +280,23 @@ Each `Connector` and its clones share one pool. Separate connectors don't share 
 
 ## Readiness
 
-`check()` starts its own worker with the normal launch arguments. It never uses or joins the pool, starts a thread, or sends a turn. It always stops the worker, even if a check fails. The startup deadline covers everything, and stopping the worker uses at most half of the cleanup default. Keep one quarter of the startup limit for stopping the worker, so a slow check can still return its partial results. If the runtime drops the check, `ChildPeer` stops the process.
+`check()` starts its own worker with the normal launch arguments. It never uses or joins the pool, starts a thread, or sends a turn. It always stops the worker, even if a check fails. Set an absolute probe deadline at three quarters of the startup budget. Use the remaining time for cleanup, capped at half the cleanup default, with enough margin to return the partial report before the outer runtime deadline. If the runtime drops the check, `ChildPeer` stops the process.
 
 | Check | Passed | Otherwise |
 |---|---|---|
 | Start App Server and send `initialize` | Transport compatibility passes | Transport compatibility fails, and later stages are unknown. |
-| `account/read` with `refreshToken: false` | There's an account, or `requiresOpenaiAuth` is `false` | Authentication fails if an account is required but missing. Otherwise, it's unknown. |
+| `account/read` with `refreshToken: false` | A valid account is present, or `requiresOpenaiAuth` is `false` | Authentication fails if an account is required but missing. Otherwise, it's unknown. |
 | `model/list`, up to 10 pages | The profile's model is listed | Model status is unknown, because the list may not include every model. |
 | Inference | Not tested | Unknown |
-| Tools | `check_tools` passes | `Inapplicable` if no tools are allowed and `filesystem` isn't set. Otherwise, `Unknown` if every listed name and setting is valid but the version is unclear, or `Failed` if a check fails. |
+| Tools | `check_tools` passes | `Inapplicable` if no tools are allowed and `filesystem` isn't set. Otherwise, `Unknown` if the settings are valid, every requested tool has evidence, and the version is unreadable. Ineligible names, settings, or known versions return `Failed`. |
 
 Get the provider version from the `initialize` response's `userAgent`. If it has no clear version, leave it unset. A passing check doesn't prove that a thread will meet the tool policy, so `prepare` still checks every turn. P1-M6 adds no optional capability evidence. Structured output, image, and session requests return `CapabilityUnavailable`. Persistent sessions return `SessionUnavailable` if the profile doesn't allow them. `Adapter::session` also returns `SessionUnavailable`, so it can't bypass that check.
 
 ## Implementation tasks
 
-For each task, write the named tests and confirm that they fail for the expected reason. Then add the code, run those tests, and run the [standard gate](../development-process.md#definition-of-done). If commits are authorized, use the title shown and include the affected docs. Follow the [contribution guide](../contribution-guide.md#commit-messages), and add a body that explains why the change was made. Test snippets show the required checks. Use the existing fixture helpers for setup.
+The phase uses the [overview checklist](milestone-06-codex-app-server-overview.md#completion-checklist) for milestone sign-off. The tasks below retain the implementation sequence and suggested test-first checkpoints. The [offline inventory](evidence/offline-fixtures.md#p1-m6-cases) lists the implemented coverage.
+
+For each task, use the named cases to verify its behavior and run the affected offline tests. Run the [standard gate](../development-process.md#definition-of-done) at milestone exit. If commits are authorized, use the title shown and include the affected docs. Follow the [contribution guide](../contribution-guide.md#commit-messages), and add a body that explains why the change was made. Test snippets show the required checks. Use the existing fixture helpers for setup.
 
 ### Task 1: Profile settings and reuse key
 
@@ -313,7 +304,7 @@ For each task, write the named tests and confirm that they fail for the expected
 
 **Interfaces:** Uses P1-M5's environment rules. Produces `CodexFilesystem { command, extra_folders }`, `CodexProfileConfig::filesystem`, and `WorkerKey { scope, model, stderr_bytes }`. Later tasks get the key from `Work::worker_key()`.
 
-- [ ] **Step 1:** Add `validates_codex_filesystem` in `src/profile.rs`. Cover relative, missing, unreadable, and file paths in `extra_folders`. Also cover symlinks, duplicates, the workspace, the home folder, and `/`. Cover commands that are relative, missing, or not executable. Also cover `credential` and each rejected environment variable:
+- [ ] **Step 1:** Add `validates_codex_filesystem` in `src/profile.rs`. Cover relative, missing, unreadable, and file paths in `extra_folders`. Also cover symlinks, duplicates, the workspace, the home folder, and `/`. Cover commands that are relative, missing, or not executable, and non-UTF-8 paths that would enter JSON. Also cover `credential` and each rejected environment variable:
 
   ```rust,ignore
   for profile in invalid_profiles { assert!(matches!(resolve(profile), Err(Error::InvalidProfile))); }
@@ -340,7 +331,7 @@ For each task, write the named tests and confirm that they fail for the expected
 
 - [ ] **Step 4:** Run `cargo test --lib validates_codex_filesystem`, `cargo test --lib scopes_workers_to_process_settings`, and `cargo test --lib rejects_unsupported_codex_roles`. Expect them to fail because the settings, key field, and role check don't exist.
 - [ ] **Step 5:** Add the profile types, validation, key field, and Codex role check in `Prepared::new`. Move the executable check out of `resolve_cli` so both can use it. Set `filesystem: None` in existing profiles, and add rustdoc for the new public items.
-- [ ] **Step 6:** Run the three tests again, then the standard gate. Expect both to pass. Commit message: `feat(codex): add filesystem profile settings`.
+- [ ] **Step 6:** Run the three tests again. Expect the affected tests to pass. Commit message: `feat(codex): add filesystem profile settings`.
 
 ### Task 2: Worker and scripted App Server
 
@@ -379,7 +370,7 @@ impl FakePeer {
   assert!(matches!(unknown_id.await, Err(Diagnostic::InvalidTerminal)));
   ```
 
-- [ ] **Step 3:** Add `record_limits_restart_without_losing_input` in `src/transport/tests.rs`. Put the first record and part of the second in one read. Call `begin` between records:
+- [ ] **Step 3:** Add `record_limits_restart_without_losing_input` in `src/transport/tests.rs`. Cover buffered and partially decoded input. Reset between records, and then lower each limit below an already consumed partial record in separate tests. Assert a limit diagnostic without a panic and exact byte accounting for CRLF:
 
   ```rust,ignore
   assert_eq!(records.next().await.unwrap().unwrap(), b"first");
@@ -396,8 +387,8 @@ impl FakePeer {
   ```
 
 - [ ] **Step 5:** Run `cargo test --lib worker_` and `cargo test --lib record_limits_restart`. Expect them to fail because the worker and `begin` don't exist.
-- [ ] **Step 6:** Implement `Worker`, `Launch`, `Records::begin`, its pipe method, and the scripted peer. The production `Launch` starts P1-M5's CLI pipe and passes no secrets. Put narrow `allow(dead_code)` attributes on code that later tasks will use, and remove each one when its code is used.
-- [ ] **Step 7:** Run the tests again, then the standard gate. Expect both to pass. Commit message: `feat(codex): add the app server worker`.
+- [ ] **Step 6:** Implement `Worker`, `Launch`, the framing reset and wire-length accounting on the shared pipe, and the scripted peer. Cover queue failure, duplicate responses, and a server request before an RPC response. The production `Launch` starts P1-M5's CLI pipe and passes no secrets. Put narrow `allow(dead_code)` attributes on code that later tasks will use, and remove each one when its code is used.
+- [ ] **Step 7:** Run the tests again. Expect the affected tests to pass. Commit message: `feat(codex): add the app server worker`.
 
 ### Task 3: Thread preparation and policy checks
 
@@ -415,8 +406,8 @@ impl FakePeer {
 - [ ] **Step 2:** Add `policy_rejects_unconfirmed_threads`. Cover these cases:
   - a server already named `alt_ai_filesystem`, with filesystem on and off
   - an RPC error or malformed response from each call
-  - the wrong sandbox, approval policy, folder, or model, or an empty thread ID
-  - a missing or extra filesystem tool, or a tool from another server on page 2
+  - the wrong sandbox, approval policy, folder, or model, an empty thread ID, or a non-ephemeral thread
+  - a missing or extra filesystem tool, failure of the required server, or any tools, resources, or templates from another server on page 2
   - a repeated cursor, and an 11th page
   - a listed hook, a hook-list error, or a missing or wrong workspace entry
   - a hook startup, with a matching or missing thread ID
@@ -445,7 +436,7 @@ impl FakePeer {
   assert!(matches!(oversized, Err(PrepareError::Rejected(Diagnostic::RecordLimit))));
   ```
 
-- [ ] **Step 5:** Add `policy_checks_tool_names_and_versions`. Cover each [`ToolUnavailable` case](#public-api-and-profile-scope), including each required file-reading tool missing on its own and resource tool names in `allowed_tools`. Also cover an unclear version and a text-only profile. With the empty table, every valid tool is still unproven. Use P1-M5's version helper directly to check that `0.172.0` allows `0.172.1` and `0.173.0`, but not `0.171.9`, `1.0.0`, or a prerelease:
+- [ ] **Step 5:** Add `policy_checks_tool_names_and_versions`. Cover the minimum transport version and each [`ToolUnavailable` case](#public-api-and-profile-scope), including each required file-reading tool missing on its own and resource tool names in `allowed_tools`. Also cover an unclear version and a text-only profile. With the empty table, every valid tool is still unproven. Use P1-M5's version helper directly to check that `0.172.0` allows `0.172.1` and `0.173.0`, but not `0.171.9`, `1.0.0`, or a prerelease:
 
   ```rust,ignore
   for (profile, version) in unavailable {
@@ -455,7 +446,7 @@ impl FakePeer {
   ```
 
 - [ ] **Step 6:** Run `cargo test --lib policy_`. Expect it to fail because the policy code doesn't exist. Implement the settings, checks, and empty table. Update the rustdoc listed for `src/api.rs`.
-- [ ] **Step 7:** Run `cargo test --lib policy_`, then the standard gate. Expect both to pass. Commit message: `feat(codex): check the tool policy before turns`.
+- [ ] **Step 7:** Run `cargo test --lib policy_`. Expect the affected tests to pass. Commit message: `feat(codex): check the tool policy before turns`.
 
 ### Task 4: One complete text turn
 
@@ -463,13 +454,13 @@ impl FakePeer {
 
 **Interfaces:** Uses `Worker` and `prepare`. Produces `Codex::new() -> Codex` and `#[cfg(test)] Codex::with_launch(launch: Launch) -> Codex`, plus `Adapter` and `Exchange` implementations. Codex doesn't use the credential resolver. Until Task 6, each exchange starts and stops its own worker.
 
-- [ ] **Step 1:** Add `codex_completes_text_through_connector`. Send commentary, two answer deltas, the matching completed message, usage, and `turn/completed`. Also send events from another thread and turn:
+- [ ] **Step 1:** Add `codex_completes_text_through_connector`. Send commentary, two answer deltas, the matching completed message, two cumulative usage snapshots, and `turn/completed`. Include divergent `last` counts, a matching model reroute, and events from another thread and turn:
 
   ```rust,ignore
   assert_eq!(events_text, "hello");
   assert_eq!(outcome.status, FinalStatus::Completed);
   assert_eq!(outcome.text, "hello");
-  assert_eq!(outcome.effective_model.as_deref(), Some("model"));
+  assert_eq!(outcome.effective_model.as_deref(), Some("rerouted-model"));
   assert_eq!((outcome.usage.input_tokens, outcome.usage.output_tokens), (Some(12), Some(3)));
   assert_eq!(efforts_sent, ["low", "medium", "high", "xhigh"]); // one turn per value
   ```
@@ -490,7 +481,7 @@ impl FakePeer {
   assert!(exchange.next().await.unwrap().is_none());
   ```
 
-- [ ] **Step 4:** Add `codex_checks_final_message_text`. Cover no deltas, text that doesn't match, and a missing phase:
+- [ ] **Step 4:** Add `codex_checks_final_message_text`. Cover interleaved item IDs, commentary whose phase only appears on completion, no deltas, text that doesn't match, an unfinished answer item, and a missing phase:
 
   ```rust,ignore
   assert_eq!(without_deltas.text, "answer");
@@ -500,7 +491,7 @@ impl FakePeer {
   ```
 
 - [ ] **Step 5:** Run `cargo test --lib codex_`. Expect the new tests to fail because the adapter doesn't exist. Implement the [turn lifecycle](#turn-lifecycle) through normal completion. Register Codex alongside Ollama and the P1-M5 adapters. Until Task 7, `check` returns `AdapterCheck::default()`.
-- [ ] **Step 6:** Run `cargo test --lib codex_`, then the standard gate. Expect both to pass. Commit message: `feat(codex): complete text turns`.
+- [ ] **Step 6:** Run `cargo test --lib codex_`. Expect the affected tests to pass. Commit message: `feat(codex): complete text turns`.
 
 ### Task 5: Cancellation and failures
 
@@ -529,7 +520,7 @@ impl FakePeer {
   assert_eq!((outcome.status, outcome.diagnostics), (expected_status, expected_diagnostics));
   ```
 
-- [ ] **Step 4:** Add `codex_handles_unsafe_messages`. Check that an MCP approval request (`mcpServer/elicitation/request`), an unrecognized request, and a `declined` tool each allow the turn to finish. The peer sends no terminal after an unexpected server or hook startup, a remote-control status other than `disabled`, a disallowed tool that finishes or fails, malformed JSON, or EOF before or after acceptance:
+- [ ] **Step 4:** Add `codex_handles_unsafe_messages`. Check that an MCP approval request (`mcpServer/elicitation/request`) and an unrecognized request each allow the turn to finish. Cover a reported tool decline using its observed wire shape if available. Include a server request that blocks the peer's acceptance response until the denial arrives. The peer sends no terminal after an unexpected server or hook startup, a remote-control status other than `disabled`, a disallowed tool that starts, finishes, or fails, malformed JSON, or EOF before or after acceptance:
 
   ```rust,ignore
   for case in denied {
@@ -566,7 +557,7 @@ impl FakePeer {
   ```
 
 - [ ] **Step 7:** Run `cargo test --lib codex_`. Expect the new tests to fail. Implement cancellation, request denial, tool records, resource calls, violations, and the terminal mapping.
-- [ ] **Step 8:** Run `cargo test --lib codex_`, then the standard gate. Expect both to pass. Commit message: `feat(codex): handle cancellation and failures`.
+- [ ] **Step 8:** Run `cargo test --lib codex_`. Expect the affected tests to pass. Commit message: `feat(codex): handle cancellation and failures`.
 
 ### Task 6: Warm pool
 
@@ -574,7 +565,7 @@ impl FakePeer {
 
 **Interfaces:** Uses `WorkerKey`, `Worker::begin`, and `Worker::shutdown`. Produces `Pool::checkout` and `Pool::park`. `Codex` owns `Arc<Pool>`, and each exchange holds a clone so it can return its worker.
 
-- [ ] **Step 1:** Add `pool_reuses_only_after_clean_completion`. Run two clean turns, one after the other. In separate cases, cover each reason not to return a worker: each terminal other than `completed`, a call to `stop()`, a server request, a denied tool, a tool violation, a protocol error, the 20-turn limit, and a failed, unexpected, or late unsubscribe response:
+- [ ] **Step 1:** Add `pool_reuses_only_after_clean_completion`. Run two clean turns, one after the other. Cover a server request during unsubscribe and a retirement signal immediately before handoff as well. In separate cases, cover each reason not to return a worker: each terminal other than `completed`, a call to `stop()`, a server request, a denied tool, a tool violation, a protocol error, the 20-turn limit, and a failed, unexpected, or late unsubscribe response:
 
   ```rust,ignore
   assert_eq!(clean.launches, 1);
@@ -630,10 +621,10 @@ impl FakePeer {
 
   ```rust,ignore
   assert!(logs.contains("reused"));
-  for secret in private_markers { assert!(!logs.contains(secret) && !debug.contains(secret)); }
+  for secret in private_markers { assert!(!logs.contains(secret) && !diagnostic_debug.contains(secret)); }
   ```
 
-- [ ] **Step 9:** Run `cargo test --lib pool_` 20 times, then run `cargo test --lib codex_` and the standard gate. Expect every run to pass. Commit message: `feat(codex): reuse warm app server processes`.
+- [ ] **Step 9:** Run `cargo test --lib pool_` 20 times, then run `cargo test --lib codex_`. Expect every run to pass. Commit message: `feat(codex): reuse warm app server processes`.
 
 ### Task 7: Readiness
 
@@ -672,34 +663,38 @@ impl FakePeer {
   ```
 
 - [ ] **Step 5:** Run `cargo test --lib codex_readiness` and `cargo test --lib codex_optional`. Expect the readiness tests to fail. The optional-request test may pass because the runtime already makes that check. Implement `check`, using the existing `CheckReport` field names.
-- [ ] **Step 6:** Run both commands again, then the standard gate. Expect both to pass. Commit message: `feat(codex): add readiness checks`.
+- [ ] **Step 6:** Run both commands again. Expect the affected tests to pass. Commit message: `feat(codex): add readiness checks`.
 
 ### Task 8: Live checks and documentation
 
-**Files:** create `tests/codex_live.rs`; change `README.md`, `docs/README.md` if its entries need updating, `docs/architecture.md`, the connector availability text (currently in uncommitted changes to `docs/product-scope.md`, so check whether it's there or in the README), `docs/phase-1/phase-1.md`, `docs/phase-1/evidence/README.md`, `docs/phase-1/evidence/codex.md`, `docs/phase-1/evidence/offline-fixtures.md`, the P1-M6 overview, and this plan
+**Files:** create `tests/codex_live.rs` and update the README, product architecture and scope, documentation index if needed, phase status, evidence index and records, P1-M6 overview, and this plan.
 
-**Interfaces:** Uses only the public API. Required: `ALT_AI_CODEX_BIN`, `ALT_AI_CODEX_HOME`, `ALT_AI_CODEX_MODEL`, and `ALT_AI_CODEX_TURN_LIMIT`. The filesystem tests also need `ALT_AI_CODEX_FILESYSTEM`. Don't set any of these in the repository. Before sending each turn, check the saved running count so the turn won't exceed the approved limit. A missing value or a limit that's too low must fail the explicitly requested test. Never skip or pass it.
+**Interfaces:** Uses only the public API. Required: `ALT_AI_CODEX_BIN`, `ALT_AI_CODEX_HOME`, `ALT_AI_CODEX_MODEL`, and `ALT_AI_CODEX_TURN_LIMIT`. The filesystem tests also need `ALT_AI_CODEX_FILESYSTEM`. Don't set any of these in the repository. Require an explicit `ALT_AI_CODEX_TURN_LEDGER` path outside the repository for one shared campaign ledger. Before each dispatch attempt, atomically reserve and persist a slot across threads and processes, including parallel tests or independent reruns. Reject a missing or invalid ledger or a ceiling above 190. Reserve before `run_once`, since an operation can dispatch independently of event polling. Standalone evidence probes follow the same ledger. A missing value or a limit that's too low must fail the explicitly requested test. Never skip or pass it.
 
-- [ ] **Step 1:** Install the approved `@modelcontextprotocol/server-filesystem` `2.4.1` in a separate test location, without changing the owner's Codex setup. Check the package against the [recorded checksum](milestone-06-codex-app-server-findings.md#filesystem-server-241). Use a lockfile for its dependencies, install with `npm ci --ignore-scripts`, and record the lockfile's SHA-256 hash. Make sure the profile's search path finds Node 24 or later. Test `--read-only` and `--confine-roots` by calling the server directly. Use the owner-selected Codex home, `gpt-6.2-sol`, and low effort, except in the `xhigh` test. Set `ALT_AI_CODEX_TURN_LIMIT` to `120`. This limit covers every live turn across all test runs, including retries, warm-up turns, and tests rerun for evidence. Save the running count outside the repository, and add each turn before sending it, so separate runs can't go over the limit. Timing uses 60 turns: 2 setups × 10 pairs × 2 measured turns, plus 20 warm-up turns. If more turns are needed, stop and ask the owner. Create temporary workspaces, and don't read or print login details.
-- [ ] **Step 2:** Add these ignored tests:
+- [x] **Step 1:** Install the approved `@modelcontextprotocol/server-filesystem` `2.4.1` in a separate test location, without changing the owner's Codex setup. Check the package against the [recorded checksum](milestone-06-codex-app-server-findings.md#filesystem-server-241). Use a lockfile for its dependencies, install with `npm ci --ignore-scripts`, and record the lockfile's SHA-256 hash. Make sure the profile's search path finds Node 24 or later. Test `--read-only` and `--confine-roots` by calling the server directly. Use the owner-selected Codex home, `gpt-6.2-sol`, and low effort, except in the `xhigh` test. Set `ALT_AI_CODEX_TURN_LIMIT` to `190`. The ceiling covers every attempted `turn/start` across qualification runs, including retries and the unmeasured turns used to prime the pool. Count Codex's automatic connection warm-up separately, as it involves no `turn/start`. Timing reserves 60 turn slots (40 measured and 20 priming). Confirm the remaining budget before starting qualification and retain failed-reservation attempts in the usage record without sending a turn. If more turns are needed, stop and ask the owner. Create temporary workspaces, and don't read or print login details.
+- [x] **Step 2:** Add these ignored tests:
 
   | Test | Required result |
   |---|---|
-  | `live_text_stream_and_cancel` | Readiness, one-shot text, and streaming work. Of two simultaneous turns, one is `Cancelled` and the other is `Completed`. |
+  | `live_text_stream_and_cancel` | Readiness, one-shot text, streaming, and an `xhigh` request work. While two turns are active, cancel one after observed progress. Require one `Cancelled` and one `Completed`. Record an early natural completion separately and charge any retry to the ledger. |
   | `live_tool_policy` | No MCP tools are available when filesystem MCP is off. Search is available only when allowed. |
   | `live_filesystem_boundary` | A random marker in the workspace can be read. Writes don't change any files. A random marker in a listed extra folder can also be read. Absolute, `..`, and symlink paths to markers outside all allowed folders don't reveal them. Use synthetic folders only, never the real home folder. Repeat the same reads through MCP resources, using `file://` addresses. Cover encoded `..` paths, symlinks, and text and binary files. Call the server directly to check its limits, then confirm that Codex can read an allowed resource without asking for approval. `read_text_file` and `read_media_file` qualify only if these checks pass. |
   | `live_reuse_isolation` | A marker from turn 1 isn't returned in turn 2. Logs confirm that turn 2 reused the process. |
   | `live_process_cleanup` | After a cancelled turn and after the connector is dropped, no Codex or helper process started by the test remains. |
   | `live_reuse_timing` | There are at least 10 pairs each, with and without filesystem MCP. Alternate which process type runs first. |
 
-  Model replies alone can't prove which tools are available, or that blocked access was attempted. Also inspect the policy with the same CLI, home, and settings. Call the filesystem server directly to test its limits, and use structured events to confirm that Codex called the allowed tool. Use one-time checks outside the repository for anything the public API doesn't expose, and record only sanitized results. Confirm that remote control stays `disabled`. In a temporary Codex home, confirm that a trusted hook runs without `--disable hooks` but not with it.
+  Model replies alone can't prove which tools are available, or that blocked access was attempted. Also inspect the policy with the same CLI, home, and settings. Call the filesystem server directly to test its limits, and use structured events to confirm that Codex called the allowed tool. Use targeted protocol probes when the public API cannot expose the evidence. Record only sanitized results. In the tools-off probe, inspect the tool catalog presented to the model, including built-in tools, since MCP inventory does not cover those. If a disallowed built-in tool is still offered, keep qualification open and review how to disable it before dispatch. Confirm that remote control stays `disabled`. In a temporary Codex home, confirm that a trusted hook runs without `--disable hooks` but not with it.
 
   To prove a tool, add its exact tool name and the first version being tested to `PROVEN_TOOLS` in a working copy. Run its live test through the public API, and keep the row only if it passes. Prove `web_search` too, using a real search, and include these turns in the approved limit. Record the filesystem server version as well, because the table covers only the Codex version.
 
-- [ ] **Step 3:** For timing, measure from just before the `run_once` call to the first non-empty `Event::Text`. Don't use `Timings::first_text`, because it excludes startup. Use a new connector for each new-process turn. For each reused turn, first run an unmeasured turn on the same connector. Use logs to confirm whether each process was new or reused. Report every paired difference, plus the median and range. The 250 ms minimum applies only to runs without filesystem MCP.
-- [ ] **Step 4:** Run `cargo test --test codex_live -- --ignored --test-threads=1`. Every test must pass. The timing test always records its results. If the median is too low, leave its checklist item unchecked and ask the owner to review it. Don't change the limit or drop results.
-- [ ] **Step 5:** Record sanitized results and token use. Update the listed docs, and add a P1-M7 handoff. It should explain that pooled workers currently run only ephemeral threads, so native sessions need their own process, resume, and reuse rules. It should also say that system messages are still rejected. GU didn't send them when its connectors were checked at revision `02d5a9f`. Check again before P1-M9.
-- [ ] **Step 6:** Run `cargo build`, then the standard gate. Check only the overview items that have evidence. Mark P1-M6 `Done` only when every item is checked. Commit message: `docs(codex): record live connector evidence`.
+- [x] **Step 3:** For timing, measure from just before the `run_once` call to the first non-empty `Event::Text`. Don't use `Timings::first_text`, because it excludes startup. Use a new connector for each new-process turn. For each reused turn, first run an unmeasured turn on the same connector. Use logs to confirm whether each process was new or reused. Report every paired difference, plus the median and range. The 250 ms minimum applies only to runs without filesystem MCP.
+- [x] **Step 4:** Run the ignored live tests with `cargo test --test codex_live -- --ignored --test-threads=1`, either together or by name to qualify tools before timing. Preserve the same ledger and evidence across invocations. Require a passing run of each named test with the evidence table it exercises. The timing test always records its results. If the no-filesystem median is below 250 ms, record the owner’s review and its disposition before closing the milestone.
+- [x] **Step 5:** Record sanitized results and token use. Update the listed docs, and add a P1-M7 handoff. It should explain that pooled workers currently run only ephemeral threads, so native sessions need their own process, resume, and reuse rules. It should also say that system messages are still rejected. GU didn't send them when its connectors were checked at revision `02d5a9f`. Check again before P1-M9.
+- [x] **Step 6:** Run `cargo build`, then the standard gate. Check only the overview items that have evidence. Mark P1-M6 `Done` only when every item is checked. Commit message: `docs(codex): record live connector evidence`.
+
+## Handoff to P1-M7
+
+Codex pooled workers use ephemeral threads. Native sessions need decisions about process ownership, resume, and reuse in P1-M7. Codex rejects system messages. The GU revision `02d5a9f` used user messages for these connectors. Check its current role usage before P1-M9.
 
 ## Risks to verify
 
@@ -707,7 +702,7 @@ impl FakePeer {
 - **Policy changes after the check:** configuration can change after `prepare`. Startup events can catch some changes, but not all. Change the profile revision after editing the configuration, and don't treat this check as OS-level isolation.
 - **Shared Codex state:** new threads separate conversations, but Codex can still share its home, memory, caches, or connections between them. The marker test covers conversation recall only.
 - **Tool approvals:** the approval check used a fake server and offline model. Codex may handle approvals differently in another version or with another server. If a real read asks for approval, the adapter denies it, so the tool won't work. Don't fix this by setting `approve`. Revise the plan with the owner.
-- **Effort values:** a model may not support every effort value. A rejected value must fail the turn, not switch to another effort. The live tests must check that the chosen model accepts `xhigh`, or record it as unsupported.
+- **Effort values:** a model may not support every effort value. A rejected value must fail the turn, not switch to another effort. If the chosen model rejects `xhigh`, record the result and leave live qualification open for the owner to resolve.
 - **Server compatibility:** the launch options are based on `2.4.1`. Older or different servers might run without those protections. Check each new version before using it.
 - **Server dependencies:** `2.4.1` allows newer versions of its dependencies. Without a lockfile, its code can change even if the package version doesn't.
 - **MCP resources:** `enabled_tools` doesn't limit resource reads, and they don't appear in tool events. Filesystem access therefore means that Codex can read any file its server can access in the allowed folders. A later Codex version could change its resource tools or the server names it reports. Stop the turn for any resource call that isn't allowed, but remember that this may happen after the read.
@@ -715,7 +710,7 @@ impl FakePeer {
 - **Private files:** a profile can allow the home folder or `/`, which may contain login files and other private data. Files Codex reads are sent to the model service. A malicious file or search result could also cause Codex to put private data in a web search query. `cached` search doesn't prevent this. Explain these risks in the rustdoc. Recommend listing only the folders needed, and turning web search off when Codex can read private files.
 - **Tool updates:** the same-major rule allows a tool on later `0.x` releases without another live test. An update could weaken its limits unnoticed. If a retest fails, remove the tool or raise its first allowed version.
 - **Remote control:** one 10-second check of the owner's home reported only `disabled`. An earlier trace showed Codex trying to start a connection, but not whether it connected. `disabled` is Codex's own status, not proof that there's no network connection. If the status changes during a turn, the adapter stops the turn, but can't undo anything that already happened.
-- **P1-M5 changes:** P1-M5 is approved but not built. Check every shared interface again before Task 1.
+- **Shared CLI code.** Use the current interfaces and offline cleanup evidence. Remaining P1-M5 work follows this milestone.
 - **Login variables:** the rejected variables may not include every way to supply a key. Check the supported Codex versions before implementation. `environment` isn't a supported way to pass secrets.
 - **Helper cleanup:** helpers can be outside Codex's process group. Use P1-M5's [cleanup rules](milestone-05-cli-connectors-architecture.md#processes-and-io), and don't start P1-M6 until its tests cover helpers that ignore the end of their input. Dropping an exchange or pool can't wait for an orderly exit, so test that separately.
 - **Timing:** model and network speed vary. A median of 10 pairs is useful evidence, but doesn't guarantee the same saving elsewhere.

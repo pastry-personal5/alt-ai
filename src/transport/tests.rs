@@ -71,6 +71,7 @@ fn codex_profile(dirs: &FixtureDirs, home: Option<PathBuf>) -> Profile {
                 policy: CliPolicy::default(),
             },
             home,
+            filesystem: None,
         }),
         limits: Limits::default(),
     }
@@ -275,18 +276,30 @@ async fn drains_stderr_with_a_bounded_tail() {
 }
 
 /// Waits until the child has exited, without reaping it.
-fn await_unreaped_exit(pid: i32) {
-    let mut info = std::mem::MaybeUninit::<libc::siginfo_t>::zeroed();
-    // SAFETY: `info` is valid for writes, and `WNOWAIT` leaves the child waitable.
-    let result = unsafe {
-        libc::waitid(
-            libc::P_PID,
-            pid as libc::id_t,
-            info.as_mut_ptr(),
-            libc::WEXITED | libc::WNOWAIT,
-        )
-    };
-    assert_eq!(result, 0, "{}", io::Error::last_os_error());
+async fn await_unreaped_exit(pid: i32) {
+    timeout(Duration::from_secs(5), async {
+        loop {
+            // SAFETY: Zeroed siginfo is valid. WNOWAIT leaves the child waitable.
+            let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+            // SAFETY: info is live, aligned, and writable for the duration of waitid.
+            let result = unsafe {
+                libc::waitid(
+                    libc::P_PID,
+                    pid as libc::id_t,
+                    &mut info,
+                    libc::WEXITED | libc::WNOWAIT | libc::WNOHANG,
+                )
+            };
+            assert_eq!(result, 0, "{}", io::Error::last_os_error());
+            // SAFETY: waitid initialized the child status, or left si_pid zero.
+            if unsafe { info.si_pid() } == pid {
+                return;
+            }
+            sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("fixture CLI did not exit");
 }
 
 #[tokio::test]
@@ -304,7 +317,14 @@ async fn shutdown_reaps_an_exited_child() {
         .await
         .unwrap();
     assert_eq!(output, "done");
-    await_unreaped_exit(child.group);
+    await_unreaped_exit(child.group).await;
+    #[cfg(target_os = "macos")]
+    assert_eq!(
+        signal_group(child.group, libc::SIGTERM)
+            .unwrap_err()
+            .raw_os_error(),
+        Some(libc::EPERM)
+    );
     let report = child.shutdown(Duration::from_millis(400)).await.unwrap();
     assert!(report.exit.success() && report.clean && !report.escalated);
 }
@@ -411,19 +431,25 @@ const HELPERS: &str = r#"
     esac
 "#;
 
-async fn spawn_helpers(profile: &ResolvedProfile, mode: &str) -> (ChildPeer, Vec<(i32, Process)>) {
-    let mut child =
-        ChildPeer::spawn(profile, &args(&["-c", HELPERS, "fixture", mode]), &[]).unwrap();
-    let mut stdout = BufReader::new(child.take_stdout().unwrap());
+async fn spawn_helpers(profile: &ResolvedProfile, mode: &str) -> (CliPipe, Vec<(i32, Process)>) {
+    let mut pipe = CliPipe::spawn(profile, &args(&["-c", HELPERS, "fixture", mode]), &[]).unwrap();
     let mut helpers = Vec::new();
     for _ in 0..2 {
-        let pid = line(&mut stdout).await.parse().unwrap();
+        let record = timeout(Duration::from_secs(5), pipe.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        let pid = std::str::from_utf8(&record).unwrap().parse().unwrap();
         helpers.push((pid, SystemInspector.inspect(pid).unwrap().unwrap()));
     }
+    let Peer::Child(child) = &mut pipe.peer else {
+        unreachable!()
+    };
     let in_group = |(_, process): &&(i32, Process)| process.group == child.group;
     assert_eq!(helpers.iter().filter(in_group).count(), 1);
     child.observe();
-    (child, helpers)
+    (pipe, helpers)
 }
 
 /// Also checks the rest of a group led by the process, such as a helper's children.
@@ -459,19 +485,26 @@ async fn cleanup_stops_helpers() {
     let dirs = FixtureDirs::new();
     let profile = ResolvedProfile::resolve(&codex_profile(&dirs, None)).unwrap();
     for mode in ["exit", "crash", "forced"] {
-        let (mut child, helpers) = spawn_helpers(&profile, mode).await;
+        let (mut pipe, helpers) = spawn_helpers(&profile, mode).await;
         let guard = KillOnDrop(helpers);
+        let Peer::Child(child) = &pipe.peer else {
+            unreachable!()
+        };
         if mode != "forced" {
-            let mut stdin = child.take_stdin().unwrap();
-            stdin.write_all(b"go\n").await.unwrap();
-            let exit = timeout(Duration::from_secs(5), child.wait())
-                .await
+            pipe.input
+                .as_mut()
                 .unwrap()
+                .write_all(b"go\n")
+                .await
                 .unwrap();
-            assert_eq!(exit.success(), mode == "exit");
+            await_unreaped_exit(child.group).await;
         }
-        let report = child.shutdown(Duration::from_secs(2)).await.unwrap();
-        assert!(report.clean && report.escalated, "{mode}");
+        assert!(pipe.shutdown(Duration::from_secs(2)).await, "{mode}");
+        assert_eq!(
+            pipe.wait().await.unwrap().success(),
+            mode == "exit",
+            "{mode}"
+        );
         assert!(guard.0.iter().all(exited), "{mode}");
     }
 }
@@ -544,11 +577,14 @@ async fn reports_unstoppable_helpers() {
 async fn drop_stops_known_helpers() {
     let dirs = FixtureDirs::new();
     let profile = ResolvedProfile::resolve(&codex_profile(&dirs, None)).unwrap();
-    let (child, mut processes) = spawn_helpers(&profile, "forced").await;
+    let (pipe, mut processes) = spawn_helpers(&profile, "forced").await;
+    let Peer::Child(child) = &pipe.peer else {
+        unreachable!()
+    };
     let leader = SystemInspector.inspect(child.group).unwrap().unwrap();
     processes.push((child.group, leader));
     let guard = KillOnDrop(processes);
-    drop(child);
+    drop(pipe);
     timeout(Duration::from_secs(2), async {
         while !guard.0.iter().all(exited) {
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -890,4 +926,22 @@ async fn probe_is_bounded_and_cleaned_up() {
     })
     .await
     .unwrap();
+}
+
+#[test]
+fn record_limits_restart_without_losing_input() {
+    let mut decoder = RecordDecoder::new(12, 15);
+    assert_eq!(
+        decoder.feed(b"one\r\nrest").unwrap(),
+        (5, Some(b"one".to_vec()))
+    );
+    assert_eq!(decoder.last_record_bytes, 5);
+    decoder.reset_limits(6, 8).unwrap();
+    assert_eq!(decoder.feed(b"prefix").unwrap(), (6, None));
+    assert_eq!(decoder.reset_limits(5, 8), Err(Diagnostic::RecordLimit));
+    assert_eq!(decoder.reset_limits(8, 5), Err(Diagnostic::WireLimit));
+    decoder.reset_limits(6, 7).unwrap();
+    assert_eq!(decoder.feed(b"\n").unwrap(), (1, Some(b"prefix".to_vec())));
+    assert_eq!(decoder.last_record_bytes, 7);
+    assert_eq!(decoder.feed(b"x"), Err(Diagnostic::WireLimit));
 }

@@ -22,7 +22,7 @@ This index lists the design and process docs, one line each. Read only the doc y
 | [P1-M6 Codex overview](phase-1/milestone-06-codex-app-server-overview.md) | Scope, prerequisites, sequence, and completion checklist for the Codex connector. |
 | [P1-M6 Codex architecture plan](phase-1/milestone-06-codex-app-server-architecture.md) | Codex adapter, warm pool, tool policy, and implementation tasks. |
 | [P1-M6 Codex findings](phase-1/milestone-06-codex-app-server-findings.md) | Startup, MCP, filesystem, web search, and process reuse results for Codex App Server. |
-| [P1-M6 Codex design notes](phase-1/milestone-06-codex-app-server-design-notes.md) | Owner decisions, the reasons for them, and open questions for P1-M6. |
+| [P1-M6 Codex design notes](phase-1/milestone-06-codex-app-server-design-notes.md) | Owner decisions, rationale, and the P1-M5 handoff requirements. |
 | [Connector evidence index](phase-1/evidence/README.md) | Sanitized live probe records and offline fixture inventory for connector verification. |
 | [Ollama evidence](phase-1/evidence/ollama.md) | Native chat probes and relevant patterns from the existing local Ollama adapter. |
 | [Ollama dependency evidence](phase-1/evidence/ollama-dependencies.md) | Exact lockfile versions, target features, and license expressions verified for P1-M4. |

@@ -263,6 +263,10 @@ pub struct CheckReport {
     pub model: StageStatus,
     /// Inference readiness.
     pub inference: StageStatus,
+    /// Whether each allowed tool is proven for the observed CLI version.
+    ///
+    /// CLI adapters separately check the effective policy when opening work.
+    pub tools: StageStatus,
     /// Provider version observed during the route check.
     pub provider_version: Option<String>,
     /// Optional capability statuses evaluated in the selected profile scope.
@@ -325,6 +329,29 @@ pub enum Event {
     Text(String),
     /// Protocol progress without a text delta.
     Progress,
+    /// Activity for a tool that the profile allows.
+    ///
+    /// Events have no call ID, so parallel calls to one tool can't be matched.
+    Tool {
+        /// Exact name from the profile's allowed tools.
+        name: String,
+        /// What the CLI or the runtime reported for the call.
+        status: ToolStatus,
+    },
+}
+
+/// Reported state of one tool call.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ToolStatus {
+    /// The CLI reported the call. This alone doesn't prove that the tool ran.
+    Started,
+    /// The CLI reported the end of the call.
+    Finished {
+        /// Whether the call succeeded, or `None` if the CLI didn't report it.
+        succeeded: Option<bool>,
+    },
+    /// The call was denied, so it never reports `Finished`.
+    Denied,
 }
 
 /// Caller-visible classification of an operation.
@@ -377,10 +404,15 @@ pub enum Diagnostic {
     ModelUnavailable,
     /// The final value did not satisfy the requested schema.
     SchemaInvalid,
-    /// The runtime denied a tool approval outside the profile policy.
+    /// The CLI or the runtime denied a tool call. The operation continues and
+    /// can still complete, but its result might be missing information.
     ToolDenied,
+    /// A tool or MCP server appeared or ran against the profile policy, or a
+    /// Codex hook or remote-control change violated the execution policy.
+    /// The operation stops and any effects that already occurred may persist.
+    ToolViolation,
     /// The route couldn't confirm the profile's tool policy, so it sent no
-    /// prompt. This can also happen on a text-only Qwen profile.
+    /// prompt. This can also happen on text-only Qwen or Codex profiles.
     ToolUnavailable,
     /// Local shutdown did not finish safely within its budget.
     CleanupFailed,
@@ -439,7 +471,7 @@ pub struct Outcome {
     pub status: FinalStatus,
     /// Correlated provider status, independently of local validation.
     pub provider_status: Option<FinalStatus>,
-    /// Final or partial text, as observed.
+    /// Visible assistant text in provider order, including text between tool calls.
     pub text: String,
     /// Locally validated structured result.
     pub structured: Option<serde_json::Value>,
@@ -497,10 +529,15 @@ impl fmt::Debug for OutputMode {
 
 impl fmt::Debug for Event {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::Text(_) => "Text([redacted])",
-            Self::Progress => "Progress",
-        })
+        match self {
+            Self::Text(_) => f.write_str("Text([redacted])"),
+            Self::Progress => f.write_str("Progress"),
+            Self::Tool { name, status } => f
+                .debug_struct("Tool")
+                .field("name", name)
+                .field("status", status)
+                .finish(),
+        }
     }
 }
 

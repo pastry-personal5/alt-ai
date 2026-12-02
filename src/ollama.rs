@@ -150,6 +150,7 @@ impl Adapter for Ollama {
                 unreachable!("runtime selected the Ollama adapter");
             };
             let mut report = CheckReport {
+                tools: StageStatus::Inapplicable,
                 authentication: if config.credential.is_some() {
                     StageStatus::Unknown
                 } else {
