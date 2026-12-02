@@ -4,6 +4,8 @@ Status: Active
 
 The request and session APIs use evidence for the exact execution mode. The [qualification record](evidence/optional-capabilities.md) lists final dispositions and the tested connector scopes.
 
+Implementation steps record the source layout and API at the time of this milestone. For the current modules and public contract, see [Software architecture](../architecture.md). For renamed APIs and selector changes, see [P1-M13](milestone-13-refactoring-architecture.md).
+
 ## Route candidates
 
 | Route and baseline | Native session | Confirmed compaction | Structured output | Image input |
@@ -30,10 +32,10 @@ The owner approved the following session contract for 1.0.0. See the [Phase 1 ch
 
 | Area | Existing behavior and planned change |
 |---|---|
-| [Public API](../../src/api.rs) and [profile identity](../../src/profile.rs) | Reuse `Request`, `Part::Image`, `OutputMode::JsonSchema`, `SessionOptions`, and the opaque `SessionHandle`. Preserve binding to provider route, resolved profile, and model. Keep native references private. |
-| [Capability matching](../../src/runtime.rs) | The current matcher selects a capability by scope, model, observed version, and expiry. Extend it to match operation mode, effective policy and the full requested feature combination. Resolve ambiguous evidence to `Unknown`. |
-| [Admission](../../src/runtime.rs) | Share the matcher between readiness and submission. Revalidate on the actual execution path after queuing, before the route can deliver user input. Bound state-changing session opens with startup and admission limits, and own their cleanup on cancellation or drop. |
-| [Adapter records](../../src/runtime.rs) and [transport](../../src/transport.rs) | Extend `SessionWork`, `Work`, and `RecordKind` as needed for session ownership, authoritative structured values, and compaction evidence. Keep protocol correlation in adapters and reuse bounded I/O, stop, and cleanup. |
+| [Public API](../../src/api) and [profile identity](../../src/profile.rs) | Reuse `Request`, `Part::Image`, `OutputMode::JsonSchema`, `SessionOptions`, and the opaque `SessionHandle`. Preserve binding to provider route, resolved profile, and model. Keep native references private. |
+| [Capability matching](../../src/runtime/capability.rs) | The current matcher selects a capability by scope, model, observed version, and expiry. Extend it to match operation mode, effective policy and the full requested feature combination. Resolve ambiguous evidence to `Unknown`. |
+| [Admission](../../src/runtime/admission.rs) | Share the matcher between readiness and submission. Revalidate on the actual execution path after queuing, before the route can deliver user input. Bound state-changing session opens with startup and admission limits, and own their cleanup on cancellation or drop. |
+| [Connector events](../../src/connector.rs) and [transport](../../src/transport) | Extend `SessionSetup`, `Turn`, and `ConnectorEventKind` as needed for session ownership, authoritative structured values, and compaction evidence. Keep protocol correlation in connectors and reuse bounded I/O, stop, and cleanup. |
 
 The built-in entries qualify the exact observed release, model and policy listed in the live matrix. Each readiness check binds matching entries to the resolved profile scope and expires that observation after 60 seconds. The qualified release rows remain applicable while their version, model, transport, and policy checks still match. Recheck after admission and validate the actual provider process or endpoint before dispatch. Bump the profile revision when its executable or configuration changes at the same path. Keep the existing same-major rule for tool proofs.
 

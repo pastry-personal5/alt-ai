@@ -34,6 +34,7 @@ See the [contribution guide](docs/contribution-guide.md#setup-and-development) f
 
 - Use `cargo fmt --all` to format Rust code.
 - Document public APIs with rustdoc comments.
+- Use the [project glossary](docs/glossary.md) in code, rustdoc, and documentation.
 - Use `Result` for recoverable errors.
 
 ## Dependencies

@@ -1,12 +1,12 @@
 use super::*;
 use crate::{
-    Connector, Event, FinalStatus, Message, Part, Request, Role,
-    cli::tests::{executable, profile},
-    transport::tests::FixtureDirs,
+    Client, Event, FinalStatus, Message, Part, Request, Role,
+    testing::FixtureDirs,
+    testing::{cli_profile as profile, executable},
 };
 use std::fs;
 
-const STARTUP: &str = include_str!("../../tests/fixtures/cli/qwen/startup.ndjson");
+const STARTUP: &str = include_str!("../../../tests/fixtures/cli/qwen/startup.ndjson");
 const SESSION: &str = r#"{"jsonrpc":"2.0","id":2,"result":{"sessionId":"session","modes":{"currentModeId":"default"},"models":{"currentModelId":"fixture-model"}}}"#;
 
 #[tokio::test]
@@ -27,8 +27,8 @@ async fn ready_transport_does_not_open_a_session_or_send_a_prompt() {
         cat >> requests
     "#
     );
-    let profile = profile(&dirs, ProfileConfig::Qwen, &executable(&dirs, &script));
-    let connector = Connector::new();
+    let profile = profile(&dirs, ConnectorConfig::Qwen, &executable(&dirs, &script));
+    let connector = Client::new();
     let report = connector.check(&profile).await;
     assert_eq!(report.transport, StageStatus::Passed);
     assert_eq!(report.authentication, StageStatus::Unknown);
@@ -79,22 +79,22 @@ async fn rejects_nonempty_tool_allowlist_before_starting_qwen() {
     let dirs = FixtureDirs::new();
     let mut profile = profile(
         &dirs,
-        ProfileConfig::Qwen,
+        ConnectorConfig::Qwen,
         &executable(&dirs, "touch started"),
     );
-    let ProfileConfig::Qwen(cli) = &mut profile.config else {
+    let ConnectorConfig::Qwen(cli) = &mut profile.config else {
         unreachable!();
     };
     cli.policy.allowed_tools.insert("read_file".into());
 
-    let connector = Connector::test_adapter(Qwen);
+    let connector = Client::test_connector(Qwen);
     assert_eq!(
         connector.check(&profile).await.configuration,
         StageStatus::Failed
     );
     assert!(matches!(
         connector
-            .run_once(profile, Request::text("PRIVATE_PROMPT"))
+            .run(profile, Request::text("PRIVATE_PROMPT"))
             .await,
         Err(Error::InvalidProfile)
     ));
@@ -106,15 +106,13 @@ async fn rejects_leading_slash_commands_before_starting_qwen() {
     let dirs = FixtureDirs::new();
     let profile = profile(
         &dirs,
-        ProfileConfig::Qwen,
+        ConnectorConfig::Qwen,
         &executable(&dirs, "touch started"),
     );
-    let connector = Connector::new();
+    let connector = Client::new();
     for text in ["/compact", " \u{feff}\n/compact"] {
         assert!(matches!(
-            connector
-                .run_once(profile.clone(), Request::text(text))
-                .await,
+            connector.run(profile.clone(), Request::text(text)).await,
             Err(Error::InvalidRequest)
         ));
     }
@@ -147,10 +145,10 @@ async fn rejects_invalid_initialize_without_opening_a_session() {
             cat >> requests
             "#
         );
-        let profile = profile(&dirs, ProfileConfig::Qwen, &executable(&dirs, &script));
-        let connector = Connector::test_adapter(Qwen);
+        let profile = profile(&dirs, ConnectorConfig::Qwen, &executable(&dirs, &script));
+        let connector = Client::test_connector(Qwen);
         let outcome = connector
-            .run_once(profile.clone(), Request::text("PRIVATE_PROMPT"))
+            .run(profile.clone(), Request::text("PRIVATE_PROMPT"))
             .await
             .unwrap()
             .result()
@@ -184,9 +182,9 @@ async fn rejects_missing_version_when_the_fallback_fails() {
         printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}'
         cat >> requests
     "#;
-    let profile = profile(&dirs, ProfileConfig::Qwen, &executable(&dirs, script));
-    let outcome = Connector::test_adapter(Qwen)
-        .run_once(profile, Request::text("PRIVATE_PROMPT"))
+    let profile = profile(&dirs, ConnectorConfig::Qwen, &executable(&dirs, script));
+    let outcome = Client::test_connector(Qwen)
+        .run(profile, Request::text("PRIVATE_PROMPT"))
         .await
         .unwrap()
         .result()
@@ -202,10 +200,10 @@ async fn rejects_missing_version_when_the_fallback_fails() {
 #[test]
 fn respects_the_resolved_configuration_override() {
     let dirs = FixtureDirs::new();
-    let mut profile = profile(&dirs, ProfileConfig::Qwen, Path::new("/bin/sh"));
+    let mut profile = profile(&dirs, ConnectorConfig::Qwen, Path::new("/bin/sh"));
     let config = dirs.root.join("custom Qwen configuration");
     fs::create_dir(&config).unwrap();
-    let ProfileConfig::Qwen(cli) = &mut profile.config else {
+    let ConnectorConfig::Qwen(cli) = &mut profile.config else {
         unreachable!();
     };
     cli.environment
@@ -261,9 +259,9 @@ async fn rejects_invalid_session_without_dispatching() {
             cat >> requests
         "#
         );
-        let profile = profile(&dirs, ProfileConfig::Qwen, &executable(&dirs, &script));
-        let operation = Connector::test_adapter(Qwen)
-            .run_once(profile, Request::text("PRIVATE_PROMPT"))
+        let profile = profile(&dirs, ConnectorConfig::Qwen, &executable(&dirs, &script));
+        let operation = Client::test_connector(Qwen)
+            .run(profile, Request::text("PRIVATE_PROMPT"))
             .await
             .unwrap();
         let outcome = operation.result().await;
@@ -310,9 +308,9 @@ async fn rejects_session_result_read_during_initialize() {
         cat > requests
         "#
     );
-    let profile = profile(&dirs, ProfileConfig::Qwen, &executable(&dirs, &script));
-    let outcome = Connector::new()
-        .run_once(profile, Request::text("fixture"))
+    let profile = profile(&dirs, ConnectorConfig::Qwen, &executable(&dirs, &script));
+    let outcome = Client::new()
+        .run(profile, Request::text("fixture"))
         .await
         .unwrap()
         .result()
@@ -343,9 +341,9 @@ async fn ignores_turn_records_read_ahead_during_session_creation() {
         printf '%s\n%s\n' '{suffix}' '{result}'
         "#
     );
-    let profile = profile(&dirs, ProfileConfig::Qwen, &executable(&dirs, &script));
-    let outcome = Connector::new()
-        .run_once(profile, Request::text("fixture"))
+    let profile = profile(&dirs, ConnectorConfig::Qwen, &executable(&dirs, &script));
+    let outcome = Client::new()
+        .run(profile, Request::text("fixture"))
         .await
         .unwrap()
         .result()
@@ -417,7 +415,7 @@ async fn sends_once_after_first_poll_even_if_a_partial_write_is_dropped() {
     let (terminal, ()) = tokio::time::timeout(Duration::from_secs(1), async {
         let read = async {
             let text = exchange.next().await.unwrap().unwrap();
-            assert!(matches!(text.kind, RecordKind::Text(text) if text == "héllo"));
+            assert!(matches!(text.kind, ConnectorEventKind::Text(text) if text == "héllo"));
             exchange.next().await.unwrap().unwrap()
         };
         tokio::join!(read, peer)
@@ -426,7 +424,7 @@ async fn sends_once_after_first_poll_even_if_a_partial_write_is_dropped() {
     .unwrap();
     assert!(matches!(
         terminal.kind,
-        RecordKind::Terminal {
+        ConnectorEventKind::Terminal {
             status: FinalStatus::Completed,
             ..
         }
@@ -462,15 +460,15 @@ async fn stock_tools_and_client_permission_requests_do_not_interrupt_text() {
         cat >/dev/null
     "#,
     );
-    let profile = profile(&dirs, ProfileConfig::Qwen, &executable(&dirs, &script));
+    let profile = profile(&dirs, ConnectorConfig::Qwen, &executable(&dirs, &script));
     let mut request = Request::text("  ab");
     request.messages.push(Message {
         role: Role::User,
         parts: vec![Part::Text("cd @fixture /literal ".into())],
     });
-    let connector = Connector::new();
+    let connector = Client::new();
     let outcome = connector
-        .run_once(profile, request)
+        .run(profile, request)
         .await
         .unwrap()
         .result()
@@ -537,12 +535,15 @@ async fn queued_cancel_cannot_confirm_a_buffered_cancellation_result() {
         ).as_bytes()).await.unwrap();
     };
     let (first, ()) = tokio::join!(exchange.next(), peer);
-    assert!(matches!(first.unwrap().unwrap().kind, RecordKind::Progress));
+    assert!(matches!(
+        first.unwrap().unwrap().kind,
+        ConnectorEventKind::Progress
+    ));
     exchange.stop().await;
     let terminal = exchange.next().await.unwrap().unwrap();
     assert!(matches!(
         terminal.kind,
-        RecordKind::Terminal {
+        ConnectorEventKind::Terminal {
             status: FinalStatus::Failed,
             ..
         }
@@ -586,10 +587,10 @@ async fn correlates_cancellation_with_the_original_prompt() {
         cat >/dev/null
     "#
         ));
-        let mut profile = profile(&dirs, ProfileConfig::Qwen, &executable(&dirs, &script));
+        let mut profile = profile(&dirs, ConnectorConfig::Qwen, &executable(&dirs, &script));
         profile.limits.stop_wait.default = Duration::from_millis(200);
-        let operation = Connector::test_adapter(Qwen)
-            .run_once(profile, Request::text("fixture"))
+        let operation = Client::test_connector(Qwen)
+            .run(profile, Request::text("fixture"))
             .await
             .unwrap();
         let mut events = operation.events().unwrap();
@@ -643,9 +644,9 @@ async fn qwen_terminal_outcomes() {
         frame["jsonrpc"] = json!("2.0");
         frame["id"] = json!(3);
         let script = turn_peer(&format!("printf '%s\\n' '{frame}'"));
-        let profile = profile(&dirs, ProfileConfig::Qwen, &executable(&dirs, &script));
-        let outcome = Connector::test_adapter(Qwen)
-            .run_once(profile, Request::text("fixture"))
+        let profile = profile(&dirs, ConnectorConfig::Qwen, &executable(&dirs, &script));
+        let outcome = Client::test_connector(Qwen)
+            .run(profile, Request::text("fixture"))
             .await
             .unwrap()
             .result()
@@ -673,9 +674,9 @@ async fn rejects_a_buffered_duplicate_prompt_response() {
         cat >/dev/null
     "#,
     );
-    let profile = profile(&dirs, ProfileConfig::Qwen, &executable(&dirs, &script));
-    let outcome = Connector::test_adapter(Qwen)
-        .run_once(profile, Request::text("fixture"))
+    let profile = profile(&dirs, ConnectorConfig::Qwen, &executable(&dirs, &script));
+    let outcome = Client::test_connector(Qwen)
+        .run(profile, Request::text("fixture"))
         .await
         .unwrap()
         .result()
@@ -699,8 +700,8 @@ async fn unqualified_capabilities_never_open_an_acp_session() {
         fi
     "#
     );
-    let profile = profile(&dirs, ProfileConfig::Qwen, &executable(&dirs, &script));
-    let connector = Connector::test_adapter(Qwen);
+    let profile = profile(&dirs, ConnectorConfig::Qwen, &executable(&dirs, &script));
+    let connector = Client::test_connector(Qwen);
     let report = connector.check(&profile).await;
     assert!(
         report
@@ -720,7 +721,7 @@ async fn unqualified_capabilities_never_open_an_acp_session() {
         (structured, Capability::StructuredOutput),
     ] {
         assert!(
-            matches!(connector.run_once(profile.clone(), request).await, Err(Error::CapabilityUnavailable(actual)) if actual == expected)
+            matches!(connector.run(profile.clone(), request).await, Err(Error::CapabilityUnavailable(actual)) if actual == expected)
         );
     }
     assert!(matches!(
@@ -741,11 +742,11 @@ async fn timed_out_or_dropped_readiness_cleans_up_the_process_group() {
             printf '%s\n' "$$" >> process-ids
             sleep 10
         "#;
-        let mut profile = profile(&dirs, ProfileConfig::Qwen, &executable(&dirs, script));
+        let mut profile = profile(&dirs, ConnectorConfig::Qwen, &executable(&dirs, script));
         if !dropped {
             profile.limits.startup = Duration::from_millis(250);
         }
-        let connector = Connector::test_adapter(Qwen);
+        let connector = Client::test_connector(Qwen);
         if dropped {
             let operation = tokio::spawn(async move { connector.check(&profile).await });
             tokio::time::timeout(Duration::from_secs(2), async {
@@ -784,8 +785,8 @@ async fn timed_out_or_dropped_readiness_cleans_up_the_process_group() {
 }
 
 fn live_profile(dirs: &FixtureDirs) -> crate::Profile {
-    let mut profile = crate::cli::tests::live_profile("QWEN", ProfileConfig::Qwen, dirs);
-    let ProfileConfig::Qwen(cli) = &mut profile.config else {
+    let mut profile = crate::testing::live_profile("QWEN", ConnectorConfig::Qwen, dirs);
+    let ConnectorConfig::Qwen(cli) = &mut profile.config else {
         unreachable!();
     };
     cli.environment.insert(
@@ -823,7 +824,7 @@ fn assert_process_groups_cleaned(dirs: &FixtureDirs) {
 async fn qwen_text_live() {
     let dirs = FixtureDirs::new();
     let profile = live_profile(&dirs);
-    crate::cli::tests::live_text(&Connector::new(), &profile).await;
+    crate::testing::live_text(&Client::new(), &profile).await;
     assert_process_groups_cleaned(&dirs);
 }
 
@@ -832,9 +833,9 @@ async fn qwen_text_live() {
 async fn qwen_text_live_cancellation() {
     let dirs = FixtureDirs::new();
     let profile = live_profile(&dirs);
-    let connector = Connector::new();
+    let connector = Client::new();
     let operation = connector
-        .run_once(
+        .run(
             profile,
             Request::text(
                 "Print a numbered list counting from 1 to 500, one number per line. Use text only.",

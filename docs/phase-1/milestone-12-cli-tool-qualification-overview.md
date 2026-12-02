@@ -11,11 +11,11 @@ Core candidates `Read`, `Grep`, `WebSearch`, `WebFetch`, `Edit`, `Write`, and `B
 ## Completion checklist
 
 - [x] Record the installed CLI version, managed-policy blocker, and disposition of all eight candidates. [Investigation and closure](evidence/claude-code.md#p1-m12-pre-dispatch-investigation).
-- [x] Verify prompt-free readiness, the tools-off launch, and rejection of every candidate before prompt dispatch through the built-in connector. Keep scripted coverage for tool record correlation and redaction, denials, cancellation, and bounded violation handling. [Fixture inventory](evidence/offline-fixtures.md) · [Scripted tests](../../src/claude/tests.rs).
+- [x] Verify prompt-free readiness, the tools-off launch, and rejection of every candidate before prompt dispatch through the built-in connector. Keep scripted coverage for tool record correlation and redaction, denials, cancellation, and bounded violation handling. [Fixture inventory](evidence/offline-fixtures.md) · [Scripted tests](../../src/connector/claude/tests.rs).
 - [x] Carry forward the P1-M5 live tools-off proof for Claude Code `2.1.333` with `claude-sonnet-5-5`. It covers readiness, one-shot text, streaming, cancellation, and tools-off side-effect checks. The `2.1.334` investigation supplied tools-off loopback evidence. [Live qualification](evidence/claude-code.md#p1-m5-public-connector-qualification).
 - [x] Pass the [standard Cargo gate](../contribution-guide.md#required-validation) and record the results. [Validation record](evidence/claude-code.md#p1-m12-offline-validation).
 - [x] Update the phase status, product scope, support matrix, and user guide. Carry forward the text-only profile and regression commands to P1-M13 and P1-M8. [Release handoff](#release-handoff).
 
 ## Release handoff
 
-P1-M13 uses `cargo test --lib claude::tests` and the standard Cargo gate for offline regression coverage. P1-M8 reruns the [public Claude text suite](evidence/claude-code.md#p1-m5-public-connector-qualification) against its release candidate with the installed CLI, existing login, an empty tool allowlist, and an approved live budget. Record the CLI version and effective model in the release evidence. [Release qualification](milestone-08-release-qualification-overview.md).
+Run Claude’s offline regressions with `cargo test --lib connector::claude::tests` and the standard Cargo gate. P1-M8 reruns the [public Claude text suite](evidence/claude-code.md#p1-m5-public-connector-qualification) against its release candidate with the installed CLI, existing login, an empty `allowed_tools` set, and an approved live budget. Record the CLI version and effective model in the release evidence. [Release qualification](milestone-08-release-qualification-overview.md).

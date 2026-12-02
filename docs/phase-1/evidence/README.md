@@ -6,7 +6,7 @@ This index records the current support of built-in connectors and links to the v
 
 ## Built-in connector support
 
-| Connector | Route | Public connector qualification | Cancellation |
+| Provider | Connector protocol | Public client qualification | Cancellation |
 |---|---|---|---|
 | [Ollama](ollama.md#p1-m4-connector-verification) | Native HTTP chat | Readiness, one-shot text, and streaming | Local abort. Provider outcome remains uncertain without a terminal. |
 | [Codex](codex.md#p1-m6-connector-qualification) | App Server over stdio | Readiness, one-shot text, streaming, cached web search, and opt-in read-only filesystem MCP | Provider-confirmed in the live checks. |
@@ -15,7 +15,7 @@ This index records the current support of built-in connectors and links to the v
 
 Qwen Code owns permissions for its built-in tools. Qwen profiles with any alt-ai allowed tool fail configuration validation. A successful `Connector::check` verifies ACP initialization and leaves authentication, model, inference, tools, and optional capabilities unknown. See the [user guide warning](../../user-guide.md#security-warnings).
 
-Claude Code profiles require an empty tool allowlist. The project owner
+Claude Code profiles require an empty `allowed_tools` set. The project owner
 deferred all Claude tools for 1.0.0 after the P1-M12 managed-hook investigation.
 [P1-M12 disposition](../milestone-12-cli-tool-qualification-overview.md).
 

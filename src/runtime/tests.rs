@@ -1,15 +1,30 @@
 mod optional_live;
 
-use super::*;
-use crate::{CliConfig, CliPolicy, CodexProfileConfig, Limits, OllamaProfileConfig, ProfileConfig};
+use super::{
+    admission::{MAX_ACTIVE_PER_ENDPOINT, MAX_ACTIVE_WORKERS},
+    *,
+};
+use crate::testing::{capture_logs, run_isolated_test};
+use crate::{CliConfig, CliPolicy, CodexConfig, ConnectorConfig, Limits, OllamaConfig};
+use crate::{
+    CompactOptions, Profile, SessionOptions,
+    connector::{
+        Connector, ConnectorCheck, ConnectorEvent, ConnectorEventKind, Exchange, SessionSetup,
+        Task, WorkerKey,
+    },
+    profile::Scope,
+};
+use serde_json::Value;
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, HashMap, VecDeque},
     sync::atomic::AtomicUsize,
 };
+use std::{sync::Mutex, time::Duration};
+use tokio::{sync::Notify, time::timeout};
 
 #[derive(Clone)]
 enum Frame {
-    Record(usize, Event),
+    ConnectorEvent(usize, Event),
     Structured(Value),
     Terminal(FinalStatus),
     WrongTerminal,
@@ -51,17 +66,17 @@ struct Peer {
     next_session_result: Mutex<Option<Result<String, Error>>>,
     scope: Mutex<Option<Scope>>,
     checks: AtomicUsize,
-    route: Option<Transport>,
+    route: Option<ConnectorId>,
     workers: Mutex<HashMap<WorkerKey, usize>>,
     approvals: Arc<Mutex<Vec<bool>>>,
 }
 
-impl Adapter for Peer {
-    fn transport(&self) -> Transport {
-        self.route.unwrap_or(Transport::OllamaChat)
+impl Connector for Peer {
+    fn id(&self) -> ConnectorId {
+        self.route.unwrap_or(ConnectorId::OllamaChat)
     }
 
-    fn check<'a>(&'a self, profile: &'a ResolvedProfile) -> Task<'a, AdapterCheck> {
+    fn check<'a>(&'a self, profile: &'a ResolvedProfile) -> Task<'a, ConnectorCheck> {
         let scope = self
             .scope
             .lock()
@@ -71,7 +86,7 @@ impl Adapter for Peer {
         let model = profile.profile.model.clone();
         Box::pin(async move {
             self.checks.fetch_add(1, Ordering::Relaxed);
-            AdapterCheck {
+            ConnectorCheck {
                 report: CheckReport {
                     transport: StageStatus::Passed,
                     provider_version: Some("fixture-1".into()),
@@ -87,7 +102,7 @@ impl Adapter for Peer {
                     ),
                 ]
                 .into_iter()
-                .map(|(mode, capabilities)| Evidence {
+                .map(|(mode, capabilities)| CapabilityEvidence {
                     mode,
                     capabilities,
                     status: CapabilityStatus::Verified,
@@ -101,9 +116,9 @@ impl Adapter for Peer {
         })
     }
 
-    fn open(&self, work: Work) -> Task<'_, Result<Box<dyn Exchange>, Diagnostic>> {
+    fn open(&self, work: Turn) -> Task<'_, Result<Box<dyn Exchange>, Diagnostic>> {
         Box::pin(async move {
-            assert_eq!(work.profile.profile.config.transport(), self.transport());
+            assert_eq!(work.profile.profile.config.connector(), self.id());
             assert!(work.compact || !work.request.messages.is_empty());
             if let Some(id) = &work.native_session {
                 assert!(id.provider_id().is_some_and(|id| !id.is_empty()));
@@ -137,7 +152,7 @@ impl Adapter for Peer {
         })
     }
 
-    fn session(&self, work: SessionWork) -> Task<'_, Result<String, Error>> {
+    fn session(&self, work: SessionSetup) -> Task<'_, Result<String, Error>> {
         Box::pin(async move {
             if work.persistent {
                 assert!(work.profile.policy().unwrap().allow_persistence);
@@ -164,14 +179,14 @@ struct Scripted {
 }
 
 impl Exchange for Scripted {
-    fn next(&mut self) -> Task<'_, Result<Option<Record>, Diagnostic>> {
+    fn next(&mut self) -> Task<'_, Result<Option<ConnectorEvent>, Diagnostic>> {
         Box::pin(async move {
             if !self.accepted {
                 self.dispatches.fetch_add(1, Ordering::Relaxed);
                 self.accepted = true;
-                return Ok(Some(Record {
+                return Ok(Some(ConnectorEvent {
                     bytes: 1,
-                    kind: RecordKind::Accepted,
+                    kind: ConnectorEventKind::Accepted,
                 }));
             }
             loop {
@@ -203,38 +218,38 @@ impl Exchange for Scripted {
                     Frame::RateLimit => {
                         terminal(self.id, FinalStatus::Failed, Some(Diagnostic::RateLimited))
                     }
-                    Frame::Usage(usage) => RecordKind::Usage(*usage),
-                    Frame::Structured(value) => RecordKind::Structured(value.clone()),
-                    Frame::Approval(eligible, tool) => RecordKind::Approval {
+                    Frame::Usage(usage) => ConnectorEventKind::Usage(*usage),
+                    Frame::Structured(value) => ConnectorEventKind::Structured(value.clone()),
+                    Frame::Approval(eligible, tool) => ConnectorEventKind::Approval {
                         eligible: *eligible,
                         tool: (*tool).to_owned(),
                     },
-                    Frame::Denied(tool) => RecordKind::Denied {
+                    Frame::Denied(tool) => ConnectorEventKind::Denied {
                         tool: tool.map(str::to_owned),
                     },
-                    Frame::Violation => RecordKind::Violation,
+                    Frame::Violation => ConnectorEventKind::Violation,
                     Frame::ReadError(error) => {
                         let error = *error;
                         self.frames.pop_front();
                         return Err(error);
                     }
-                    Frame::Ignored => RecordKind::Other,
-                    Frame::Record(bytes, event) => {
+                    Frame::Ignored => ConnectorEventKind::Other,
+                    Frame::ConnectorEvent(bytes, event) => {
                         let bytes = *bytes;
                         let kind = match event {
-                            Event::Text(text) => RecordKind::Text(text.clone()),
-                            Event::Progress => RecordKind::Progress,
-                            Event::Tool { name, status } => RecordKind::Tool {
+                            Event::Text(text) => ConnectorEventKind::Text(text.clone()),
+                            Event::Progress => ConnectorEventKind::Progress,
+                            Event::Tool { name, status } => ConnectorEventKind::Tool {
                                 name: name.clone(),
                                 status: *status,
                             },
                         };
                         self.frames.pop_front();
-                        return Ok(Some(Record { bytes, kind }));
+                        return Ok(Some(ConnectorEvent { bytes, kind }));
                     }
                 };
                 self.frames.pop_front();
-                return Ok(Some(Record { bytes: 1, kind }));
+                return Ok(Some(ConnectorEvent { bytes: 1, kind }));
             }
         })
     }
@@ -262,8 +277,12 @@ impl Exchange for Scripted {
     }
 }
 
-fn terminal(operation_id: u64, status: FinalStatus, diagnostic: Option<Diagnostic>) -> RecordKind {
-    RecordKind::Terminal {
+fn terminal(
+    operation_id: u64,
+    status: FinalStatus,
+    diagnostic: Option<Diagnostic>,
+) -> ConnectorEventKind {
+    ConnectorEventKind::Terminal {
         operation_id,
         status,
         effective_model: Some("fixture-model-effective".into()),
@@ -271,14 +290,14 @@ fn terminal(operation_id: u64, status: FinalStatus, diagnostic: Option<Diagnosti
     }
 }
 
-fn connector(scripts: Vec<Script>, route: Option<Transport>) -> (Connector, Arc<Peer>) {
+fn connector(scripts: Vec<Script>, route: Option<ConnectorId>) -> (Client, Arc<Peer>) {
     let peer = Arc::new(Peer {
         scripts: Mutex::new(scripts.into()),
         route,
         ..Peer::default()
     });
     (
-        Connector {
+        Client {
             inner: Arc::new(Runtime::new(vec![peer.clone()])),
         },
         peer,
@@ -290,7 +309,7 @@ fn profile() -> Profile {
         id: "fixture".into(),
         revision: 7,
         model: "fixture-model".into(),
-        config: ProfileConfig::Ollama(OllamaProfileConfig {
+        config: ConnectorConfig::Ollama(OllamaConfig {
             endpoint: "http://fixture.invalid:8186".into(),
             credential: None,
         }),
@@ -300,7 +319,7 @@ fn profile() -> Profile {
 
 fn cli_profile() -> Profile {
     Profile {
-        config: ProfileConfig::Codex(CodexProfileConfig {
+        config: ConnectorConfig::Codex(CodexConfig {
             cli: CliConfig {
                 executable: "/bin/sh".into(),
                 search_path: vec!["/bin".into()],
@@ -320,17 +339,107 @@ fn cli_profile() -> Profile {
     }
 }
 
+#[tokio::test]
+async fn validates_profile_and_request_before_connector_lookup() {
+    let (connector, _) = connector(vec![], Some(ConnectorId::OllamaChat));
+    let profile = cli_profile();
+    assert!(matches!(
+        connector.run(profile.clone(), Request::text("ok")).await,
+        Err(Error::ConnectorUnavailable)
+    ));
+    assert!(matches!(
+        connector.run(profile.clone(), Request::default()).await,
+        Err(Error::InvalidRequest)
+    ));
+    let mut invalid = profile;
+    let ConnectorConfig::Codex(config) = &mut invalid.config else {
+        unreachable!()
+    };
+    config.cli.workspace = "relative".into();
+    assert!(matches!(
+        connector.run(invalid.clone(), Request::default()).await,
+        Err(Error::InvalidProfile)
+    ));
+    assert_eq!(
+        connector.check(&invalid).await,
+        CheckReport {
+            configuration: StageStatus::Failed,
+            ..CheckReport::default()
+        }
+    );
+}
+
+#[test]
+fn request_byte_boundaries_include_cli_separators_and_schema() {
+    let codex = cli_profile();
+    let ConnectorConfig::Codex(config) = &codex.config else {
+        unreachable!()
+    };
+    let mut two_messages = Request::text("ab");
+    two_messages.messages.extend(Request::text("cd").messages);
+    for (mut profile, exact) in [
+        (profile(), 4),
+        (codex.clone(), 4),
+        (
+            Profile {
+                config: ConnectorConfig::Qwen(config.cli.clone()),
+                ..codex.clone()
+            },
+            6,
+        ),
+        (
+            Profile {
+                config: ConnectorConfig::Claude(config.cli.clone()),
+                ..codex.clone()
+            },
+            6,
+        ),
+    ] {
+        profile.limits.request_bytes = exact;
+        let resolved = ResolvedProfile::resolve(&profile).unwrap();
+        assert!(Prepared::new(&resolved, &two_messages, false).is_ok());
+        profile.limits.request_bytes = exact - 1;
+        let resolved = ResolvedProfile::resolve(&profile).unwrap();
+        assert!(matches!(
+            Prepared::new(&resolved, &two_messages, false),
+            Err(Error::InvalidRequest)
+        ));
+    }
+
+    let mut codex = codex;
+    let mut structured = two_messages;
+    structured.output = OutputMode::JsonSchema(serde_json::json!({}));
+    codex.limits.request_bytes = 6;
+    assert!(
+        Prepared::new(
+            &ResolvedProfile::resolve(&codex).unwrap(),
+            &structured,
+            false
+        )
+        .is_ok()
+    );
+    codex.limits.request_bytes -= 1;
+    assert!(matches!(
+        Prepared::new(
+            &ResolvedProfile::resolve(&codex).unwrap(),
+            &structured,
+            false
+        ),
+        Err(Error::InvalidRequest)
+    ));
+}
+
 fn text(value: &str) -> Frame {
-    Frame::Record(value.len(), Event::Text(value.into()))
+    Frame::ConnectorEvent(value.len(), Event::Text(value.into()))
 }
 
 fn completed() -> Frame {
     Frame::Terminal(FinalStatus::Completed)
 }
 
-async fn run(connector: &Connector, profile: Profile) -> Operation {
+async fn run(connector: &Client, profile: Profile) -> Operation {
     connector
-        .run_once(profile, Request::text("fixture input"))
+        .run(profile, Request::text("fixture input"))
         .await
         .unwrap()
 }
@@ -341,7 +450,7 @@ async fn completes_one_shot_through_public_api() {
         vec![
             Script::new(vec![
                 text("a"),
-                Frame::Record(1, Event::Progress),
+                Frame::ConnectorEvent(1, Event::Progress),
                 text("b"),
                 completed(),
             ]),
@@ -360,7 +469,7 @@ async fn completes_one_shot_through_public_api() {
     assert_eq!(outcome.text, "ab");
     assert_eq!(outcome.profile_revision, 7);
     assert_eq!(outcome.provider, Provider::Ollama);
-    assert_eq!(outcome.transport, Transport::OllamaChat);
+    assert_eq!(outcome.connector, ConnectorId::OllamaChat);
     assert_eq!(outcome.requested_model, "fixture-model");
     assert_eq!(
         outcome.effective_model.as_deref(),
@@ -374,17 +483,17 @@ async fn completes_one_shot_through_public_api() {
 
 #[tokio::test]
 async fn rejects_before_returning_operation() {
-    let connector = Connector::new();
+    let connector = Client::new();
     assert!(matches!(
-        connector.run_once(profile(), Request::default()).await,
+        connector.run(profile(), Request::default()).await,
         Err(Error::InvalidRequest)
     ));
-    let empty = Connector {
+    let empty = Client {
         inner: Arc::new(Runtime::new(Vec::new())),
     };
     assert!(matches!(
-        empty.run_once(cli_profile(), Request::text("input")).await,
-        Err(Error::AdapterUnavailable)
+        empty.run(cli_profile(), Request::text("input")).await,
+        Err(Error::ConnectorUnavailable)
     ));
     assert_eq!(
         empty.check(&cli_profile()).await.inference,
@@ -411,7 +520,7 @@ async fn keeps_readiness_and_capability_evidence_scoped() {
         ..Request::text("fixture")
     };
     assert!(matches!(
-        connector.run_once(profile(), request).await,
+        connector.run(profile(), request).await,
         Err(Error::CapabilityUnavailable(Capability::StructuredOutput))
     ));
     assert_eq!(peer.dispatches.load(Ordering::Relaxed), 0);
@@ -557,7 +666,7 @@ async fn preserves_failure_after_partial_output() {
     );
     let (headers, body) = response.split_once("\r\n\r\n").unwrap();
     assert!(headers.starts_with("HTTP/1.1 200 "));
-    let mut body = crate::transport::Records::new(body.as_bytes(), 256, 1024);
+    let mut body = crate::transport::WireRecords::new(body.as_bytes(), 256, 1024);
     let delta: serde_json::Value =
         serde_json::from_slice(&body.next().await.unwrap().unwrap()).unwrap();
     let failure: serde_json::Value =
@@ -619,7 +728,7 @@ async fn validates_structured_results_locally() {
     };
     for _ in 0..3 {
         let rejected = connector
-            .run_once(profile(), request.clone())
+            .run(profile(), request.clone())
             .await
             .unwrap()
             .result()
@@ -629,7 +738,7 @@ async fn validates_structured_results_locally() {
         assert_eq!(rejected.diagnostics, [Diagnostic::SchemaInvalid]);
     }
     let accepted = connector
-        .run_once(profile(), request)
+        .run(profile(), request)
         .await
         .unwrap()
         .result()
@@ -642,14 +751,19 @@ async fn optional_evidence_requires_an_exact_unambiguous_mode_and_feature_set() 
     let profile = ResolvedProfile::resolve(&cli_profile()).unwrap();
     let model = &profile.profile.model;
     let version = "fixture-1";
-    let mut check = AdapterCheck {
+    let mut check = ConnectorCheck {
         report: CheckReport {
             provider_version: Some(version.into()),
             ..CheckReport::default()
         },
         evidence: vec![
-            Evidence::verified(&profile, version, Mode::OneShot, &[Capability::ImageInput]),
-            Evidence::verified(
+            CapabilityEvidence::verified(
+                &profile,
+                version,
+                Mode::OneShot,
+                &[Capability::ImageInput],
+            ),
+            CapabilityEvidence::verified(
                 &profile,
                 version,
                 Mode::OneShot,
@@ -698,7 +812,7 @@ async fn optional_evidence_requires_an_exact_unambiguous_mode_and_feature_set() 
         .is_err()
     );
     let contradictory =
-        Evidence::verified(&profile, version, Mode::OneShot, &[Capability::ImageInput]);
+        CapabilityEvidence::verified(&profile, version, Mode::OneShot, &[Capability::ImageInput]);
     check.evidence.push(contradictory);
     assert_eq!(
         status(&check, &profile.scope, model, Capability::ImageInput),
@@ -746,12 +860,12 @@ async fn optional_preflight_respects_admission_capacity() {
         ..Request::text("fixture")
     };
     let active = connector
-        .run_once(profile.clone(), request.clone())
+        .run(profile.clone(), request.clone())
         .await
         .unwrap();
     active.events().unwrap().recv().await.unwrap();
     assert!(matches!(
-        connector.run_once(profile, request).await,
+        connector.run(profile, request).await,
         Err(Error::QueueFull)
     ));
     assert_eq!(peer.checks.load(Ordering::Relaxed), 1);
@@ -776,7 +890,7 @@ async fn rechecks_optional_evidence_after_waiting_in_queue() {
         output: OutputMode::JsonSchema(serde_json::json!({"type":"string"})),
         ..Request::text("fixture")
     };
-    let queued = connector.run_once(profile.clone(), request).await.unwrap();
+    let queued = connector.run(profile.clone(), request).await.unwrap();
     profile.revision += 1;
     *peer.scope.lock().unwrap() = Some(ResolvedProfile::resolve(&profile).unwrap().scope);
     running.cancel().await;
@@ -794,7 +908,7 @@ async fn refuses_external_schema_retrieval_before_dispatch() {
         ..Request::text("fixture")
     };
     assert!(matches!(
-        connector.run_once(profile(), request).await,
+        connector.run(profile(), request).await,
         Err(Error::InvalidRequest)
     ));
     assert_eq!(peer.dispatches.load(Ordering::Relaxed), 0);
@@ -802,8 +916,8 @@ async fn refuses_external_schema_retrieval_before_dispatch() {
 
 #[tokio::test(start_paused = true)]
 async fn session_handle_accepts_a_clone_and_rejects_an_independent_connector() {
-    let (original, _) = connector(Vec::new(), Some(Transport::CodexAppServer));
-    let (independent, peer) = connector(Vec::new(), Some(Transport::CodexAppServer));
+    let (original, _) = connector(Vec::new(), Some(ConnectorId::CodexAppServer));
+    let (independent, peer) = connector(Vec::new(), Some(ConnectorId::CodexAppServer));
     let profile = cli_profile();
     let session = original
         .start_session(profile.clone(), SessionOptions { persistent: true })
@@ -829,7 +943,7 @@ async fn session_handle_accepts_a_clone_and_rejects_an_independent_connector() {
 #[tokio::test(start_paused = true)]
 async fn preserves_final_result_after_overflow() {
     for (count, bytes, overflow) in [
-        (1, 16, Frame::Record(1, Event::Progress)),
+        (1, 16, Frame::ConnectorEvent(1, Event::Progress)),
         (4, 2, text("c")),
     ] {
         let (connector, _) = connector(
@@ -843,7 +957,7 @@ async fn preserves_final_result_after_overflow() {
                 ]),
                 Script::new(vec![text("independent"), completed()]),
             ],
-            Some(Transport::CodexAppServer),
+            Some(ConnectorId::CodexAppServer),
         );
         let mut profile = cli_profile();
         profile.limits.event_count = count;
@@ -856,10 +970,10 @@ async fn preserves_final_result_after_overflow() {
             .start_session(profile, SessionOptions::default())
             .await
             .unwrap();
-        let operation = first.send(Request::text("first")).await.unwrap();
+        let operation = first.run(Request::text("first")).await.unwrap();
         tokio::task::yield_now().await;
         let independent = second
-            .send(Request::text("second"))
+            .run(Request::text("second"))
             .await
             .unwrap()
             .result()
@@ -979,7 +1093,7 @@ async fn surfaces_rate_limit_without_retry() {
 
 #[tokio::test(start_paused = true)]
 async fn rejects_cross_scope_resume_before_dispatch() {
-    let (connector, peer) = connector(Vec::new(), Some(Transport::CodexAppServer));
+    let (connector, peer) = connector(Vec::new(), Some(ConnectorId::CodexAppServer));
     let original = cli_profile();
     let session = connector
         .start_session(original.clone(), SessionOptions { persistent: true })
@@ -988,7 +1102,7 @@ async fn rejects_cross_scope_resume_before_dispatch() {
     let mut revised = original.clone();
     revised.revision += 1;
     let mut workspace = original.clone();
-    if let ProfileConfig::Codex(codex) = &mut workspace.config {
+    if let ConnectorConfig::Codex(codex) = &mut workspace.config {
         codex.cli.workspace = "/".into();
     }
     for mismatched in [revised, workspace, profile()] {
@@ -1009,7 +1123,7 @@ async fn rejects_wrong_native_identity_and_preserves_session_after_failed_clear(
             text("original conversation"),
             completed(),
         ])],
-        Some(Transport::CodexAppServer),
+        Some(ConnectorId::CodexAppServer),
     );
     let profile = cli_profile();
     let session = connector
@@ -1030,7 +1144,7 @@ async fn rejects_wrong_native_identity_and_preserves_session_after_failed_clear(
     ));
     assert_eq!(
         session
-            .send(Request::text("fixture"))
+            .run(Request::text("fixture"))
             .await
             .unwrap()
             .result()
@@ -1049,7 +1163,7 @@ async fn serializes_mutations_across_local_handles() {
             Script::new(vec![text("second"), completed()]),
             Script::new(vec![completed()]),
         ],
-        Some(Transport::CodexAppServer),
+        Some(ConnectorId::CodexAppServer),
     );
     let mut profile = cli_profile();
     profile.limits.active = 2;
@@ -1066,18 +1180,18 @@ async fn serializes_mutations_across_local_handles() {
         .start_session(profile, SessionOptions::default())
         .await
         .unwrap();
-    let running = first.send(Request::text("first")).await.unwrap();
+    let running = first.run(Request::text("first")).await.unwrap();
     running.events().unwrap().recv().await.unwrap();
-    let queued = alias.send(Request::text("second")).await.unwrap();
+    let queued = alias.run(Request::text("second")).await.unwrap();
     assert!(matches!(
-        alias.send(Request::text("third")).await,
+        alias.run(Request::text("third")).await,
         Err(Error::QueueFull)
     ));
     tokio::task::yield_now().await;
     assert_eq!(peer.dispatches.load(Ordering::Relaxed), 1);
     assert_eq!(
         independent
-            .send(Request::text("independent"))
+            .run(Request::text("independent"))
             .await
             .unwrap()
             .result()
@@ -1109,7 +1223,7 @@ fn tool(name: &str, status: ToolStatus) -> Event {
 /// A CLI profile that allows only `Read`.
 fn read_profile() -> Profile {
     let mut profile = cli_profile();
-    let ProfileConfig::Codex(codex) = &mut profile.config else {
+    let ConnectorConfig::Codex(codex) = &mut profile.config else {
         unreachable!()
     };
     codex.cli.policy.allowed_tools.insert("Read".into());
@@ -1159,7 +1273,7 @@ async fn denies_tools_and_continues() {
     ] {
         let frames = frames.into_iter().chain([completed()]).collect();
         let (connector, peer) =
-            connector(vec![Script::new(frames)], Some(Transport::CodexAppServer));
+            connector(vec![Script::new(frames)], Some(ConnectorId::CodexAppServer));
         let operation = run(&connector, read_profile()).await;
         let (outcome, events) = outcome_and_events(operation).await;
         assert_eq!(outcome.status, FinalStatus::Completed);
@@ -1179,7 +1293,7 @@ async fn denies_tools_and_continues() {
             Frame::Approval(true, "Read"),
             Frame::Terminal(FinalStatus::Cancelled),
         ])],
-        Some(Transport::CodexAppServer),
+        Some(ConnectorId::CodexAppServer),
     );
     let operation = run(&connector, read_profile()).await;
     let mut events = operation.events().unwrap();
@@ -1268,7 +1382,7 @@ async fn violations_prevent_completion() {
             cleanup,
             ..Script::new(frames)
         };
-        let (connector, _) = connector(vec![script], Some(Transport::CodexAppServer));
+        let (connector, _) = connector(vec![script], Some(ConnectorId::CodexAppServer));
         let outcome = run(&connector, read_profile()).await.result().await;
         assert_eq!(outcome.status, status, "{case}");
         assert_eq!(outcome.provider_status, provider_status, "{case}");
@@ -1287,12 +1401,13 @@ async fn tool_records_after_a_terminal_are_invalid() {
     for frames in [
         vec![
             completed(),
-            Frame::Record(1, tool("Read", ToolStatus::Started)),
+            Frame::ConnectorEvent(1, tool("Read", ToolStatus::Started)),
         ],
         vec![completed(), Frame::Denied(Some("Read"))],
         vec![completed(), Frame::Approval(true, "Read")],
     ] {
-        let (connector, _) = connector(vec![Script::new(frames)], Some(Transport::CodexAppServer));
+        let (connector, _) =
+            connector(vec![Script::new(frames)], Some(ConnectorId::CodexAppServer));
         let outcome = run(&connector, read_profile()).await.result().await;
         assert_eq!(outcome.status, FinalStatus::Uncertain);
         assert!(outcome.diagnostics.contains(&Diagnostic::InvalidTerminal));
@@ -1306,12 +1421,12 @@ async fn reports_only_listed_tool_activity() {
     };
     let (connector, _) = connector(
         vec![Script::new(vec![
-            Frame::Record(1, tool("PRIVATE_TOOL", ToolStatus::Started)),
-            Frame::Record(1, tool("Read", ToolStatus::Started)),
-            Frame::Record(1, tool("Read", finished)),
+            Frame::ConnectorEvent(1, tool("PRIVATE_TOOL", ToolStatus::Started)),
+            Frame::ConnectorEvent(1, tool("Read", ToolStatus::Started)),
+            Frame::ConnectorEvent(1, tool("Read", finished)),
             completed(),
         ])],
-        Some(Transport::CodexAppServer),
+        Some(ConnectorId::CodexAppServer),
     );
     let operation = run(&connector, read_profile()).await;
     let (outcome, events) = outcome_and_events(operation).await;
@@ -1330,13 +1445,13 @@ async fn tool_records_reset_no_progress() {
     let (connector, _) = connector(
         vec![Script::new(vec![
             almost(),
-            Frame::Record(1, tool("Read", ToolStatus::Started)),
+            Frame::ConnectorEvent(1, tool("Read", ToolStatus::Started)),
             almost(),
             Frame::Denied(None),
             almost(),
             completed(),
         ])],
-        Some(Transport::CodexAppServer),
+        Some(ConnectorId::CodexAppServer),
     );
     let started = Instant::now();
     let outcome = run(&connector, profile).await.result().await;
@@ -1346,11 +1461,11 @@ async fn tool_records_reset_no_progress() {
 
 #[tokio::test]
 async fn limits_cli_messages_before_admission() {
-    // No CLI adapter is registered, so a valid request gets `AdapterUnavailable`.
+    // No CLI connector is registered, so a valid request gets `ConnectorUnavailable`.
     let (connector, _) = connector(Vec::new(), None);
-    let dirs = crate::transport::tests::FixtureDirs::new();
-    let profiles = [ProfileConfig::Claude, ProfileConfig::Qwen].map(|config| {
-        let ProfileConfig::Codex(codex) = cli_profile().config else {
+    let dirs = crate::testing::FixtureDirs::new();
+    let profiles = [ConnectorConfig::Claude, ConnectorConfig::Qwen].map(|config| {
+        let ConnectorConfig::Codex(codex) = cli_profile().config else {
             unreachable!()
         };
         Profile {
@@ -1377,11 +1492,11 @@ async fn limits_cli_messages_before_admission() {
             ..Request::default()
         };
         let expected = if valid {
-            Error::AdapterUnavailable
+            Error::ConnectorUnavailable
         } else {
             Error::InvalidRequest
         };
-        let result = connector.run_once(profile.clone(), request).await;
+        let result = connector.run(profile.clone(), request).await;
         assert_eq!(result.err(), Some(expected), "{case}");
     };
     for profile in &profiles {
@@ -1500,20 +1615,20 @@ async fn admits_bounded_work_per_profile_and_origin() {
     }
     assert!(matches!(
         connector
-            .run_once(original.clone(), Request::text("extra"))
+            .run(original.clone(), Request::text("extra"))
             .await,
         Err(Error::QueueFull)
     ));
 
     let mut same_origin = original.clone();
     same_origin.id = "other caller".into();
-    let ProfileConfig::Ollama(config) = &mut same_origin.config else {
+    let ConnectorConfig::Ollama(config) = &mut same_origin.config else {
         unreachable!()
     };
     config.endpoint = "http://FIXTURE.invalid:8186/alternate".into();
     assert!(matches!(
         connector
-            .run_once(same_origin.clone(), Request::text("no queue"))
+            .run(same_origin.clone(), Request::text("no queue"))
             .await,
         Err(Error::QueueFull)
     ));
@@ -1521,7 +1636,7 @@ async fn admits_bounded_work_per_profile_and_origin() {
     let queued = run(&connector, same_origin.clone()).await;
     assert!(matches!(
         connector
-            .run_once(same_origin.clone(), Request::text("queue full"))
+            .run(same_origin.clone(), Request::text("queue full"))
             .await,
         Err(Error::QueueFull)
     ));
@@ -1531,7 +1646,7 @@ async fn admits_bounded_work_per_profile_and_origin() {
         MAX_ACTIVE_PER_ENDPOINT
     );
 
-    let ProfileConfig::Ollama(config) = &mut original.config else {
+    let ConnectorConfig::Ollama(config) = &mut original.config else {
         unreachable!()
     };
     config.endpoint = "http://other.invalid:8186/".into();
@@ -1559,7 +1674,7 @@ async fn admits_waiting_work_when_a_shared_worker_frees() {
     let mut active = Vec::new();
     for index in 0..MAX_ACTIVE_WORKERS {
         let mut profile = profile();
-        let ProfileConfig::Ollama(config) = &mut profile.config else {
+        let ConnectorConfig::Ollama(config) = &mut profile.config else {
             unreachable!()
         };
         config.endpoint = format!("http://origin-{index}.invalid");
@@ -1571,9 +1686,7 @@ async fn admits_waiting_work_when_a_shared_worker_frees() {
     waiting_profile.limits.queued = 1;
     let waiting = run(&connector, waiting_profile.clone()).await;
     assert!(matches!(
-        connector
-            .run_once(waiting_profile, Request::text("extra"))
-            .await,
+        connector.run(waiting_profile, Request::text("extra")).await,
         Err(Error::QueueFull)
     ));
     tokio::task::yield_now().await;
@@ -1620,11 +1733,11 @@ fn publishes_uncertainty_if_the_runtime_stops() {
 async fn scopes_codex_reuse_to_resolved_home() {
     let (connector, peer) = connector(
         (0..4).map(|_| Script::new(vec![completed()])).collect(),
-        Some(Transport::CodexAppServer),
+        Some(ConnectorId::CodexAppServer),
     );
-    let directories = crate::transport::tests::FixtureDirs::new();
+    let directories = crate::testing::FixtureDirs::new();
     let mut original = cli_profile();
-    let ProfileConfig::Codex(codex) = &mut original.config else {
+    let ConnectorConfig::Codex(codex) = &mut original.config else {
         unreachable!()
     };
     codex.home = Some(directories.first.clone());
@@ -1646,7 +1759,7 @@ async fn scopes_codex_reuse_to_resolved_home() {
     }
     assert_eq!(peer.workers.lock().unwrap().len(), 1);
     let mut moved = original.clone();
-    let ProfileConfig::Codex(codex) = &mut moved.config else {
+    let ConnectorConfig::Codex(codex) = &mut moved.config else {
         unreachable!()
     };
     codex.home = Some(directories.second.clone());
@@ -1679,64 +1792,6 @@ fn redacts_private_diagnostic_fields() {
     run_isolated_test("runtime::tests::capture_private_diagnostic_fields", &[]);
 }
 
-pub(crate) fn run_isolated_test(name: &str, env: &[(&str, &str)]) {
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([name, "--exact", "--ignored"])
-        .envs(env.iter().copied())
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
-        "{}
-{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr),
-    );
-}
-
-pub(crate) fn capture_logs() -> Arc<Mutex<String>> {
-    use tracing::{Event as TraceEvent, Metadata, Subscriber, span};
-
-    #[derive(Default)]
-    struct Capture(Arc<Mutex<String>>);
-    impl Subscriber for Capture {
-        fn max_level_hint(&self) -> Option<tracing::metadata::LevelFilter> {
-            Some(tracing::metadata::LevelFilter::TRACE)
-        }
-        fn enabled(&self, _: &Metadata<'_>) -> bool {
-            true
-        }
-        fn new_span(&self, _: &span::Attributes<'_>) -> span::Id {
-            span::Id::from_u64(1)
-        }
-        fn record(&self, _: &span::Id, _: &span::Record<'_>) {}
-        fn record_follows_from(&self, _: &span::Id, _: &span::Id) {}
-        fn event(&self, event: &TraceEvent<'_>) {
-            use std::fmt::Write;
-            struct Values(String);
-            impl tracing::field::Visit for Values {
-                fn record_debug(
-                    &mut self,
-                    field: &tracing::field::Field,
-                    value: &dyn std::fmt::Debug,
-                ) {
-                    writeln!(self.0, "{}={value:?}", field.name()).unwrap();
-                }
-            }
-            let mut fields = Values(String::new());
-            event.record(&mut fields);
-            self.0.lock().unwrap().push_str(&fields.0);
-        }
-        fn enter(&self, _: &span::Id) {}
-        fn exit(&self, _: &span::Id) {}
-    }
-
-    let capture = Capture::default();
-    let output = Arc::clone(&capture.0);
-    tracing::subscriber::set_global_default(capture).unwrap();
-    output
-}
-
 #[tokio::test]
 #[ignore = "run in isolation by redacts_private_diagnostic_fields"]
 async fn capture_private_diagnostic_fields() {
@@ -1747,14 +1802,14 @@ async fn capture_private_diagnostic_fields() {
             Script::new(vec![
                 text("PRIVATE_OUTPUT"),
                 Frame::Approval(false, "PRIVATE_TOOL"),
-                Frame::Record(1, tool("PRIVATE_TOOL", ToolStatus::Started)),
+                Frame::ConnectorEvent(1, tool("PRIVATE_TOOL", ToolStatus::Started)),
                 Frame::Denied(Some("PRIVATE_TOOL")),
             ]),
         ],
-        Some(Transport::CodexAppServer),
+        Some(ConnectorId::CodexAppServer),
     );
     let mut profile = cli_profile();
-    let ProfileConfig::Codex(codex) = &mut profile.config else {
+    let ConnectorConfig::Codex(codex) = &mut profile.config else {
         unreachable!()
     };
     codex
@@ -1764,7 +1819,7 @@ async fn capture_private_diagnostic_fields() {
     profile.model = "PRIVATE_ACCOUNT".into();
     for expected in [FinalStatus::Completed, FinalStatus::Uncertain] {
         let operation = connector
-            .run_once(profile.clone(), Request::text("PRIVATE_PROMPT"))
+            .run(profile.clone(), Request::text("PRIVATE_PROMPT"))
             .await
             .unwrap();
         let (outcome, events) = outcome_and_events(operation).await;
@@ -1795,12 +1850,12 @@ async fn skips_the_first_poll_when_cancelled_or_expired_at_open() {
             startup_delay: if cancel { Duration::ZERO } else { wall },
             ..Peer::default()
         });
-        let connector = Connector {
+        let connector = Client {
             inner: Arc::new(Runtime::new(vec![peer.clone()])),
         };
         let mut request = Request::text("fixture");
         request.limits.wall_time = Some(wall);
-        let operation = connector.run_once(profile(), request).await.unwrap();
+        let operation = connector.run(profile(), request).await.unwrap();
         if cancel {
             *peer.stop_on_open.lock().unwrap() = Some(operation.stop.clone());
         }

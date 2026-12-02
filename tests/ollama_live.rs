@@ -1,6 +1,6 @@
 use alt_ai::{
-    Capability, CapabilityStatus, Connector, Diagnostic, Event, FinalStatus, Limits,
-    OllamaProfileConfig, Profile, ProfileConfig, ProviderOptions, Request, StageStatus, TimeBudget,
+    Capability, CapabilityStatus, Client, ConnectorConfig, Diagnostic, Event, FinalStatus, Limits,
+    OllamaConfig, Profile, ProviderOptions, Request, StageStatus, TimeBudget,
 };
 use serde_json::{Value, json};
 use std::{
@@ -18,7 +18,7 @@ fn profile() -> Profile {
         id: "ollama-loopback-r1".into(),
         revision: 1,
         model: MODEL.into(),
-        config: ProfileConfig::Ollama(OllamaProfileConfig {
+        config: ConnectorConfig::Ollama(OllamaConfig {
             endpoint: ENDPOINT.into(),
             credential: None,
         }),
@@ -95,7 +95,7 @@ async fn probe() {
 #[ignore = "requires the reference Ollama endpoint and model"]
 async fn reference_ollama_connector() {
     probe().await;
-    let connector = Connector::new();
+    let connector = Client::new();
     let profile = profile();
     let report = connector.check(&profile).await;
     assert_eq!(report.configuration, StageStatus::Passed);
@@ -115,7 +115,7 @@ async fn reference_ollama_connector() {
     );
 
     let operation = connector
-        .run_once(
+        .run(
             profile.clone(),
             request("Reply with exactly the word READY.", Some(false), 32),
         )
@@ -136,7 +136,7 @@ async fn reference_ollama_connector() {
             "Reply with exactly the word READY."
         };
         let operation = connector
-            .run_once(profile.clone(), request(prompt, think, 512))
+            .run(profile.clone(), request(prompt, think, 512))
             .await
             .unwrap();
         let mut events = operation.events().unwrap();
@@ -157,6 +157,7 @@ async fn reference_ollama_connector() {
                     }
                     Event::Progress => thinking_progress = true,
                     Event::Tool { .. } => panic!("unexpected tool event"),
+                    _ => {}
                 }
             }
             (text, thinking_progress)
@@ -175,7 +176,7 @@ async fn reference_ollama_connector() {
     }
 
     let long = connector
-        .run_once(
+        .run(
             profile.clone(),
             request(
                 "List the integers from 1 to 5000 in order, each on a separate line.",
@@ -186,7 +187,7 @@ async fn reference_ollama_connector() {
         .await
         .unwrap();
     let short = connector
-        .run_once(
+        .run(
             profile.clone(),
             request("Reply with exactly the word READY.", Some(false), 32),
         )
@@ -215,7 +216,7 @@ async fn reference_ollama_connector() {
     );
 
     let limited = connector
-        .run_once(
+        .run(
             profile.clone(),
             request(
                 "List the integers from 1 to 5000 in order, each on a separate line.",
@@ -233,7 +234,7 @@ async fn reference_ollama_connector() {
     let mut missing = profile;
     missing.model = "alt-ai-synthetic-missing-model:fixture".into();
     let missing = connector
-        .run_once(missing, request("Reply with one word.", Some(false), 4))
+        .run(missing, request("Reply with one word.", Some(false), 4))
         .await
         .unwrap()
         .result()

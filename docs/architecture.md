@@ -2,7 +2,7 @@
 
 Status: Active
 
-This document specifies the `alt-ai` 1.0.0 library contract and the boundaries between callers, the runtime, and provider adapters. See the [connector support matrix](phase-1/evidence/README.md) for current availability and the [Phase 1 plan](phase-1/phase-1.md) for remaining work.
+This document specifies the `alt-ai` 1.0.0 library contract and the boundaries between callers, the runtime, and built-in connectors. See the [connector support matrix](phase-1/evidence/README.md) for current availability and the [Phase 1 plan](phase-1/phase-1.md) for remaining work.
 
 ## Architectural goals
 
@@ -19,43 +19,40 @@ This document specifies the `alt-ai` 1.0.0 library contract and the boundaries b
 ## System shape
 
 ```text
-Caller
-  └─ Public API
+Application
+  └─ Client
+      ├─ Profile resolution → connector configuration rules
       └─ Runtime
-          ├─ Profile resolution, validation, readiness and capability checks
+          ├─ Request preparation, readiness and capability checks
           ├─ Admission, session serialization, deadlines and cleanup
           ├─ Provisional events, final outcome and sanitized diagnostics
-          └─ Adapter
-              ├─ Qwen Code   → ACP over stdio
-              ├─ Claude Code → Print-mode stream JSON
-              ├─ Codex       → App Server over stdio
-              └─ Ollama      → Native HTTP chat
+          └─ Built-in connector → connector exchange → transport I/O
 ```
 
-The runtime supervises operations and enforces the common lifecycle. Each adapter builds provider requests, interprets frames, correlates native IDs, and translates provider evidence into the public contract. Transport code supplies bounded process, stdio, and HTTP I/O. The public API exposes typed content, options, provenance, usage, and sanitized diagnostics.
+The runtime supervises operations. The connector owns profile, request, launch, and protocol rules. It builds provider requests, interprets wire records, correlates native IDs, and sends connector events to the runtime. The transport supplies bounded process, stdio, and HTTP I/O. The public API exposes typed content, options, outcomes, and diagnostics. See the [glossary](glossary.md).
 
 ## Module responsibilities
 
 | Module | Responsibility |
 |---|---|
-| `api` | Public request, event, result, capability, usage, and error types. |
-| `profile` | Typed configuration, resolved launch settings, permissions, budgets, and scope identity. |
-| `runtime` | Readiness, admission, optional-capability checks, session serialization, operation supervision, and finalization. |
-| `operation` | Bounded provisional events, cancellation, and final result delivery. |
-| `ollama`, `codex` | Built-in adapters and provider-specific protocol handling. |
-| `claude` | Built-in Claude Code print-mode adapter for tools-off text. |
-| `qwen` | Stock Qwen Code ACP over stdio for one-shot text, streaming, and cancellation. |
-| `cli`, `transport` | Shared CLI policy records, framing, and process supervision. |
+| [`src/client.rs`](../src/client.rs), [`src/session.rs`](../src/session.rs) | Public entry points, session handles, and session identity. |
+| [`src/api/`](../src/api) | Public profile, request, outcome, readiness, and error types. |
+| [`src/profile.rs`](../src/profile.rs) | Shared profile validation, resolved profiles, and scope identity. |
+| [`src/runtime/`](../src/runtime) | Request preparation, admission, capability matching, supervision, and final outcome publication. |
+| [`src/operation.rs`](../src/operation.rs) | Bounded provisional delivery, cancellation, and final outcome access. |
+| [`src/connector.rs`](../src/connector.rs), [`src/connector/`](../src/connector) | Crate-private connector and exchange contracts, built-in registration, configuration dispatch, connector modules, and shared CLI rules. |
+| [`src/transport/`](../src/transport) | Provider-neutral process launch and cleanup, pipes, wire record decoding, and bounded HTTP reads. |
 
 ## Public contract
 
-The public entry points below require a Tokio runtime with I/O and time enabled. The session methods require route-specific evidence. See [optional capability support](phase-1/evidence/README.md#optional-capability-evidence).
+The public entry points below require a Tokio runtime with I/O and time enabled. The session methods require connector-specific evidence. See [optional capability support](phase-1/evidence/README.md#optional-capability-evidence).
 
 ```rust,ignore
-impl Connector {
+impl Client {
     fn new() -> Self;
+    fn with_credentials(resolver: std::sync::Arc<dyn CredentialResolver>) -> Self;
     async fn check(&self, profile: &Profile) -> CheckReport;
-    async fn run_once(&self, profile: Profile, request: Request) -> Result<Operation, Error>;
+    async fn run(&self, profile: Profile, request: Request) -> Result<Operation, Error>;
     async fn start_session(&self, profile: Profile, options: SessionOptions)
         -> Result<Session, Error>;
     async fn resume_session(&self, profile: Profile, handle: SessionHandle)
@@ -70,11 +67,13 @@ impl Operation {
 
 impl Session {
     fn handle(&self) -> Option<SessionHandle>;
-    async fn send(&self, request: Request) -> Result<Operation, Error>;
+    async fn run(&self, request: Request) -> Result<Operation, Error>;
     async fn compact(&self, options: CompactOptions) -> Result<CompactOutcome, Error>;
     async fn clear(&self) -> Result<Self, Error>;
 }
 ```
+
+For renamed public symbols and external enum matching, see the [API migration table](user-guide.md#api-migration).
 
 After taking the event stream, call `EventStream::recv().await` until it returns `None`. Retrieve the final outcome with `Operation::result().await`. See the [public API in the Ollama integration test](../tests/ollama_live.rs).
 
@@ -83,18 +82,18 @@ After taking the event stream, call `EventStream::recv().await` until it returns
 - **Submission and result.** A submission failure before the caller receives an `Operation` returns `Error`. Once a handle exists, `result()` waits for the single final `Outcome`, including failures. Repeated calls return the same outcome independently of provisional delivery.
 - **Provisional events.** The operation handle is non-clonable. `events()` can be taken once and returns `EventStreamTaken` on subsequent calls, including after reader drop. Events are ordered and bounded by count and bytes. Only adjacent events of the same type can be coalesced. Text deltas keep their content and order. `Progress` events carry no data, so only their count is lost.
 - **Overflow and reader drop.** If the next event would exceed either queue limit after any allowed coalescing, end provisional delivery for that operation and record overflow in the final diagnostics. Dropping the reader also detaches delivery. In either case, supervision continues under the existing wire and time limits and the final outcome remains available.
-- **Cancellation.** `cancel()` requests a stop and waits for reconciliation. Removing work from the queue before dispatch confirms cancellation. After dispatch, a correlated terminal determines the outcome when available, including a completion that wins the race. A cancellation acknowledgement confirms receipt of the stop request. Local abort leaves the outcome `uncertain` when provider state remains unresolved.
+- **Cancellation.** `cancel()` requests a stop and waits for reconciliation. Removing a request from the queue before dispatch confirms cancellation. After dispatch, a correlated terminal determines the outcome when available, including a completion that wins the race. A cancellation acknowledgement confirms receipt of the stop request. Local abort leaves the outcome `uncertain` when provider state remains unresolved.
 - **Stop and cleanup budgets.** A request may override the profile defaults for cancellation reconciliation and local cleanup up to the corresponding profile ceilings. Cleanup starts after reconciliation or expiry of the stop wait. These budgets are separate from the operation wall deadline and apply independently of event consumption.
 
 ### Request and capability types
 
-`Request` carries ordered messages with typed roles and text or image parts, a text or JSON Schema output mode, typed provider options, and per-turn limits. A native session turn carries new input. A one-shot request can include caller-managed history where the route supports the requested roles and content. Reject requests whose required input or output semantics the selected route cannot represent. In structured mode, pass the schema through the verified provider mechanism, then validate the final value locally. Report provider enforcement and local validation as separate observations.
+`Request` carries ordered messages with typed roles and text or image parts, a text or JSON Schema output mode, typed provider options, and per-request limits. A native session turn carries new input. A one-shot request can include caller-managed history where the connector supports the requested roles and content. Reject requests whose required input or output semantics the selected connector cannot represent. In structured mode, pass the schema through the verified provider mechanism, then validate the final value locally. Report provider enforcement and local validation as separate observations.
 
-`ProviderOptions` is an enum with one variant per provider and a default variant. A provider-specific variant may hold typed model or generation overrides supported by that route. For example, Ollama options can carry its thinking flag and prediction limit, while Codex options can carry reasoning effort. A provider mismatch or an unsupported option fails before dispatch. Executable, endpoint, workspace, credentials, and tools remain profile settings.
+`ProviderOptions` is an enum with one variant per provider and a default variant. A provider-specific variant may hold typed model or generation overrides supported by that connector. For example, Ollama options can carry its thinking flag and prediction limit, while Codex options can carry reasoning effort. A provider mismatch or an unsupported option fails before dispatch. Executable, endpoint, workspace, credentials, and tools remain profile settings.
 
 `CheckReport` records readiness by stage and capability evidence by scope. Readiness stages are local configuration, transport compatibility, authentication, model, inference, and tools. Each stage can pass, fail, be unknown, or be inapplicable. A handshake can establish compatibility while inference remains unknown. Live inference checks use explicit probes. See the [readiness research](research/connector-operational-research.md#readiness-checks).
 
-Capability evidence binds the observed provider version, resolved profile scope, model, operation mode, and exact feature combination. The runtime rechecks it after admission and adapters verify the effective policy before dispatch. `verified` means a qualifying live probe passed in that scope. `unsupported` means the route lacks the operation or the tested combination rejected its support. `unknown` covers absent, stale, or out-of-scope evidence. Reject requests that require optional capabilities before dispatch unless the evidence verifies them in the applicable scope. Apply the capability gate to model overrides as well as to profile defaults.
+Capability evidence binds the observed provider version, resolved profile scope, model, operation mode, and exact feature combination. The runtime rechecks it after admission and connectors verify the effective policy before dispatch. `verified` means a qualifying live probe passed in that scope. `unsupported` means the connector lacks the operation or the tested combination rejected its support. `unknown` covers absent, stale, or out-of-scope evidence. Reject requests that require optional capabilities before dispatch unless the evidence verifies them in the applicable scope. Apply the capability gate to model overrides as well as to profile defaults.
 
 ### Outcomes and provenance
 
@@ -103,23 +102,23 @@ An operation's final status describes the caller-visible result. Record the prov
 | Final status | Evidence |
 |---|---|
 | `completed` | The correlated provider terminal, final output, and required transport checks satisfy the request. |
-| `rejected` | Local or provider evidence establishes that the work was rejected before execution. |
+| `rejected` | Local or provider evidence establishes that the request was rejected before execution. |
 | `refused` | The provider explicitly refused the input or requested response. |
 | `incomplete` | The provider ended generation at a known limit or reported a partial result that falls short of the output contract. |
-| `cancelled` | The runtime removed the work before dispatch, or the provider confirmed interruption of the matching work. |
+| `cancelled` | The runtime removed the request before dispatch, or the provider confirmed interruption of the matching turn. |
 | `failed` | A known failure prevented the contract from completing, such as an explicit provider error or a schema-invalid value after confirmed completion. |
-| `uncertain` | The work may have executed, and the available evidence leaves its provider outcome unresolved. |
+| `uncertain` | The request may have executed, and the available evidence leaves its provider outcome unresolved. |
 
-A malformed or missing terminal always prevents success. For example, EOF after Codex accepts a turn leaves its outcome uncertain, with the transport failure and turn ID recorded. An Ollama error frame after HTTP success and partial text establishes a provider failure. A cleanup error is reported alongside the primary result and prevents success if it compromises isolation or output integrity. Cancellation and failure can leave provider state or external effects in place. See the [failure research](research/connector-error-handling-research.md#terminal-handling-and-cancellation).
+A malformed or missing terminal always prevents success. For example, EOF after Codex accepts a turn leaves its outcome uncertain, with the transport failure and turn ID recorded. An Ollama error wire record after HTTP success and partial text establishes a provider failure. A cleanup error is reported alongside the primary result and prevents success if it compromises isolation or output integrity. Cancellation and failure can leave provider state or external effects in place. See the [failure research](research/connector-error-handling-research.md#terminal-handling-and-cancellation).
 
-Every outcome carries an operation ID, provider, transport, profile revision, requested model, final status, and sanitized diagnostics. Include the effective model when observed. Adapters use native IDs for correlation. Preserve partial usage and provider status where available, including on failures.
+Every outcome carries an operation ID, provider, connector identity, profile revision, requested model, final status, and sanitized diagnostics. Include the effective model when observed. Connectors use native IDs for correlation. Preserve partial usage and provider status where available, including on failures.
 
 ## Request lifecycle
 
-1. **Prepare.** Resolve the caller's revisioned profile into an immutable launch snapshot. Validate content, output mode, provider options, limits, and locally knowable capability requirements before admitting work.
-2. **Admit.** Reserve active capacity across the worker, endpoint, profile, and session limits together. Work waiting on any active limit counts against the profile's queue. A cancellation that removes queued work prevents dispatch.
-3. **Check and dispatch.** Run the bounded route-specific preflight or handshake when required and resolve remaining capability checks before sending the turn. Adapters may prepare an exchange, but must not send the turn until the runtime [first polls it](phase-1/milestone-04-ollama-architecture.md#exchange-lifecycle). Record dispatch and any stronger acceptance or progress evidence separately.
-4. **Stream.** Decode bounded records and route them by validated IDs. Ignore additive fields and unrelated events while preserving correlation. Queue overflow affects provisional delivery only. An exceeded wire, record, final-output, or operation limit can trigger a stop.
+1. **Prepare.** Resolve the caller's revisioned profile into an immutable launch snapshot. Validate content, output mode, provider options, limits, and locally knowable capability requirements before admission.
+2. **Admit.** Reserve active capacity across the worker, endpoint, profile, and session limits together. A request waiting on any active limit counts against the profile's queue. A cancellation that removes a queued request prevents dispatch.
+3. **Check and dispatch.** Run the bounded connector-specific preflight or handshake when required and resolve remaining capability checks before sending the turn. Connectors may prepare an exchange, but must not send the turn until the runtime [first polls it](phase-1/milestone-04-ollama-architecture.md#exchange-lifecycle). Record dispatch and any stronger acceptance or progress evidence separately.
+4. **Stream.** Decode bounded wire records and correlate them by validated IDs. Ignore additive fields and unrelated events while preserving correlation. Queue overflow affects provisional delivery only. An exceeded wire, record, final-output, or operation limit can trigger a stop.
 5. **Reconcile.** Evaluate the matching terminal, applicable process exit or HTTP response checks, and final output. On cancellation, timeout, disconnect, or protocol failure, use the strongest available terminal evidence and preserve unresolved provider state.
 6. **Finalize.** Perform bounded local cleanup where required and publish one immutable outcome. Surface rate limits without waiting for provider retry delays. The caller schedules any new attempt.
 
@@ -133,43 +132,43 @@ A profile is a capability and security boundary. CLI profiles control executable
 
 ### Caller-supplied configuration
 
-Applications construct a `Profile` with a typed `ProfileConfig` and can load those settings from their own configuration sources. Per-turn model and generation overrides belong in `ProviderOptions`. Credentialed Ollama profiles require an application-supplied resolver via `Connector::with_credentials`. CLI profiles use the CLI's own login.
+Applications construct a `Profile` with a typed `ConnectorConfig` and can load those settings from their own configuration sources. Per-request model and generation overrides belong in `ProviderOptions`. Credentialed Ollama profiles require an application-supplied resolver via `Client::with_credentials`. CLI profiles use the CLI's own login.
 
-For Codex, set `CodexProfileConfig::home` to an absolute path to an existing configuration and state directory. Without an override, Codex uses `~/.codex` under the captured login home. Set the home through the typed field. When editing configuration in place, supply a new profile revision to avoid reusing an existing worker. See the [Codex profile settings](phase-1/milestone-06-codex-app-server-architecture.md#public-api-and-profile-scope) and the [public profile types](../src/profile.rs).
+For Codex, set `CodexConfig::home` to an absolute path to an existing configuration and state directory. Without an override, Codex uses `~/.codex` under the captured login home. Set the home through the typed field. When editing configuration in place, supply a new profile revision to avoid reusing an existing worker. See the [Codex profile settings](phase-1/milestone-06-codex-app-server-architecture.md#public-api-and-profile-scope) and the [public profile types](../src/api/profile.rs).
 
-The runtime resolves each profile into a scope for worker reuse and session or capability checks. The scope includes the profile ID and revision, provider route, executable or endpoint, applicable workspace and configuration directories, credential reference, and policy.
+The runtime resolves each profile into a scope for worker reuse and session or capability checks. The scope includes the profile ID and revision, connector ID, executable or endpoint, applicable workspace and configuration directories, credential reference, and policy.
 
 ### Session identity and history
 
-- **Start and send.** A one-shot call uses a fresh provider conversation when the route uses native sessions. A session turn sends new input to the bound conversation. Serialize mutations by session identity and resolved scope across the originating connector and its clones. Handle lifetimes follow [the P1-M7 contract](phase-1/milestone-07-native-sessions-architecture.md#decisions-before-session-implementation).
-- **Resume.** A retained session exposes an opaque in-memory handle for continuation. Before issuing a resume request, match the originating connector, resolved profile scope, and model. During resume, validate the returned native reference and effective policy before permitting a turn.
-- **Persistence and clear.** Provider retention requires profile and session opt-in. `clear` returns a replacement session with a fresh identity. Codex creates the replacement thread on its first send. The previous conversation remains subject to its provider retention policy.
-- **History and compaction.** The caller owns the transcript and prepares the history it sends to stateless routes. Native history belongs to the provider. `compact` is an idle-session mutation and succeeds only on correlated completion evidence. Report automatic compaction when its event is identifiable. See the [context policy research](research/token-and-context-research.md#context-policies-by-owner).
+- **Start and run.** A one-shot call uses a fresh provider conversation when the connector uses native sessions. A session turn sends new input to the bound conversation. Serialize mutations by session identity and resolved scope across the originating client and its clones. Handle lifetimes follow [the P1-M7 contract](phase-1/milestone-07-native-sessions-architecture.md#decisions-before-session-implementation).
+- **Resume.** A retained session exposes an opaque in-memory handle for continuation. Before issuing a resume request, match the originating client, resolved profile scope, and model. During resume, validate the returned native reference and effective policy before permitting a turn.
+- **Persistence and clear.** Provider retention requires profile and session opt-in. `clear` returns a replacement session with a fresh identity. Codex creates the replacement thread on the first request. The previous conversation remains subject to its provider retention policy.
+- **History and compaction.** The caller owns the transcript and prepares the history it sends to stateless connectors. Native history belongs to the provider. `compact` is an idle-session mutation and succeeds only on correlated completion evidence. Report automatic compaction when its event is identifiable. See the [context policy research](research/token-and-context-research.md#context-policies-by-owner).
 
 ### Execution and data boundaries
 
 - **CLI launch.** Launch the resolved binary with explicit arguments, working directory, and a child environment built from the profile allowlist and typed settings. Treat prompts and attachments as data. Enforce the profile's effective tool and approval policy, including on resume. Deny approval requests outside policy or whose method is unknown.
 - **CLI tools.** Qwen ACP uses the stock CLI’s built-in tool policy in default approval mode. The [P1-M11 plan](phase-1/milestone-11-qwen-acp-text-architecture.md#launch-and-tool-policy) defines its startup checks and client permission handling. Claude Code supports text with tools off in 1.0.0. [P1-M12 disposition](phase-1/milestone-12-cli-tool-qualification-overview.md). Runtime tool events expose names and stages. Denials allow the turn to continue with a `ToolDenied` diagnostic. Evidence of execution disallowed by an alt-ai-managed tool policy stops the turn with `ToolViolation`.
-- **Codex processes and MCP.** The adapter uses a small warm pool keyed by resolved profile scope and model, with one new ephemeral thread per one-shot turn. It checks policy before dispatch, including configured MCP servers, apps, plugins, hooks, and remote control. A thread can trigger Codex's warm-up before the first poll without sending user input. See the [Codex policy](phase-1/milestone-06-codex-app-server-architecture.md#policy-preparation) for cached web search and the scope of opt-in filesystem access.
+- **Codex processes and MCP.** The connector uses a small warm pool keyed by resolved profile scope and model, with one new ephemeral thread per one-shot turn. It checks policy before dispatch, including configured MCP servers, apps, plugins, hooks, and remote control. A thread can trigger Codex's warm-up before the first poll without sending user input. See the [Codex policy](phase-1/milestone-06-codex-app-server-architecture.md#policy-preparation) for cached web search and the scope of opt-in filesystem access.
 - **HTTP destination.** Version 1.0.0 limits Ollama to HTTP and sends credentials only to literal loopback IPs (see the [endpoint policy](phase-1/milestone-04-ollama-architecture.md#endpoint-and-http-policy)). Normalize the destination before admission and use it for all requests. The Ollama client disables redirects and environment proxies. Resolve a bearer credential once per admitted credentialed operation and once per credentialed readiness check. Backend routing and retention require separate evidence from the deployment.
 - **Provider data.** Treat frames, model output, and error text as untrusted. Validate correlation and size before routing records. Default diagnostics and metrics omit prompt text, model output, credentials, raw error bodies, account identifiers, and private paths. Use synthetic fixture content and replace sensitive IDs and paths with stable placeholders.
 
 See the [connector security research](research/connector-security-research.md).
 
-## Adapter and transport mapping
+## Connectors and transports
 
-| Provider | 1.0.0 route | Adapter obligations |
+| Provider | Connector protocol | Connector obligations |
 |---|---|---|
 | Qwen Code | ACP over stdio | Correlate session updates and the original `session/prompt` response. Cancellation is confirmed by that response's stop reason. |
 | Claude Code | Print-mode `stream-json` | Reconcile the matching terminal result with process exit. The built-in connector confirmed a live text interrupt through `aborted_streaming`. |
 | Codex | App Server over stdio | Record acceptance from `turn/start` and reconcile using `turn/completed` for the same thread and turn. |
 | Ollama | Native `/api/chat` over HTTP | Use NDJSON for every request, whether or not the caller takes the event stream. Check for a qualifying `done: true` record and errors after HTTP success. A local abort leaves provider state uncertain without server evidence. |
 
-The [product scope](product-scope.md) defines CLI version eligibility and the same-major exception for proven tool limits. Route and capability qualification use versioned evidence. See the [route-specific acceptance and terminal rules](phase-1/milestone-02-architecture-architecture.md#selected-transports).
+The [product scope](product-scope.md) defines CLI version eligibility and the same-major exception for proven tool limits. Connector and capability qualification use versioned evidence. See the [connector-specific acceptance and terminal rules](phase-1/milestone-02-architecture-architecture.md#selected-transports).
 
 ## Capabilities and context
 
-The 1.0.0 baseline requires one-shot text and streaming on all four routes. Structured output, image input, native continuation, and compaction are optional and gated by live evidence. The reference Ollama endpoint qualifies single-PNG input and rejects schema requests in the tested profile. See the [capability matrix](phase-1/evidence/README.md) and [Ollama record](phase-1/evidence/ollama.md).
+The 1.0.0 baseline requires one-shot text and streaming on all four connectors. Structured output, image input, native continuation, and compaction are optional and gated by live evidence. The reference Ollama endpoint qualifies single-PNG input and rejects schema requests in the tested profile. See the [capability matrix](phase-1/evidence/README.md) and [Ollama record](phase-1/evidence/ollama.md).
 
 `Outcome::usage` carries provider-reported input and output token counts when observed. The [context research](research/token-and-context-research.md) describes richer context accounting and candidate controls.
 

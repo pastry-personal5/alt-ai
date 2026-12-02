@@ -1,0 +1,94 @@
+use super::{Capability, CredentialRef};
+use std::{fmt, future::Future, pin::Pin};
+
+/// Resolves a caller-owned credential reference to its current secret.
+///
+/// The client calls once per credentialed check or admitted operation.
+/// The returned future must be safe to drop on cancellation or timeout.
+pub trait CredentialResolver: Send + Sync {
+    /// Looks up the secret associated with the configured reference.
+    fn resolve<'a>(
+        &'a self,
+        credential: &'a CredentialRef,
+    ) -> Pin<Box<dyn Future<Output = Result<Secret, CredentialError>> + Send + 'a>>;
+}
+
+/// Opaque secret whose debug representation is redacted.
+///
+/// Dropping the secret does not wipe its memory.
+pub struct Secret(pub(crate) String);
+
+impl Secret {
+    /// Wraps the resolved credential value.
+    pub fn new(value: impl Into<String>) -> Self {
+        Self(value.into())
+    }
+}
+
+impl fmt::Debug for Secret {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Secret([redacted])")
+    }
+}
+
+/// Credential resolution failed. The error carries no private details.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CredentialError;
+
+impl fmt::Display for CredentialError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("credential resolution failed")
+    }
+}
+
+impl std::error::Error for CredentialError {}
+
+/// Rejection before an operation is returned, or failure opening a session.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum Error {
+    /// Profile configuration is invalid or inaccessible.
+    InvalidProfile,
+    /// The request is invalid or cannot be represented.
+    InvalidRequest,
+    /// This build has no implementation for the profile's connector.
+    ConnectorUnavailable,
+    /// A required capability lacks verification in scope.
+    CapabilityUnavailable(Capability),
+    /// Admission cannot accept more queued requests.
+    QueueFull,
+    /// Native handle belongs to a different client, profile scope, or model.
+    SessionScopeMismatch,
+    /// Session creation or resumption failed.
+    SessionUnavailable,
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidProfile => f.write_str("invalid connector profile"),
+            Self::InvalidRequest => f.write_str("invalid connector request"),
+            Self::ConnectorUnavailable => f.write_str("connector unavailable"),
+            Self::CapabilityUnavailable(capability) => {
+                write!(f, "unverified capability: {capability:?}")
+            }
+            Self::QueueFull => f.write_str("connector queue is full"),
+            Self::SessionScopeMismatch => f.write_str("native session scope mismatch"),
+            Self::SessionUnavailable => f.write_str("native session unavailable"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+/// The provisional stream was already claimed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct EventStreamTaken;
+
+impl fmt::Display for EventStreamTaken {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("provisional event stream was already taken")
+    }
+}
+
+impl std::error::Error for EventStreamTaken {}

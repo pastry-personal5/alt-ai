@@ -4,6 +4,8 @@ Status: Active
 
 Add a native Ollama adapter behind the existing `Adapter` and `Exchange` boundary. The runtime keeps control of admission, deadlines, limits, and final outcomes. The [overview](milestone-04-ollama-overview.md) has the scope and completion checklist.
 
+Implementation steps record the source layout and API at the time of this milestone. For the current modules and public contract, see [Software architecture](../architecture.md). For renamed APIs and selector changes, see [P1-M13](milestone-13-refactoring-architecture.md).
+
 ## Approaches
 
 The project owner chose the first option in each row.

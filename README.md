@@ -6,11 +6,13 @@ See the [product scope](docs/product-scope.md) for the target platform and techn
 
 The built-in Ollama, Codex, Claude Code, and Qwen Code connectors support one-shot text and streaming on a Tokio runtime with I/O and time enabled. Claude Code uses its existing login and runs with tools off. Codex also supports cached web search and opt-in read-only filesystem access. Qualified profiles also support Codex structured output, PNG input, retained sessions and compaction, and PNG input on the reference Ollama endpoint. See the [connector support matrix](docs/phase-1/evidence/README.md).
 
-Qwen Code profiles require an empty alt-ai tool allowlist. Qwen applies its own tool policy. See the [Qwen Code tool warning](docs/user-guide.md#security-warnings).
+Qwen Code profiles require an empty `allowed_tools` set. Qwen applies its own tool policy. See the [Qwen Code tool warning](docs/user-guide.md#security-warnings).
 
 Run `cargo test` for offline tests. The live suites are opt-in. See the [connector qualification records](docs/phase-1/evidence/README.md).
 
-Start with the [user guide](docs/user-guide.md) for setup, examples, and security warnings. See the [troubleshooting guide](docs/troubleshooting-guide.md) for readiness checks and request failures, or browse the [documentation index](docs/README.md).
+Create a `Client` and submit a `Request` with `Client::run`. The returned `Operation` exposes provisional events and the final `Outcome`.
+
+Start with the [user guide](docs/user-guide.md) for setup, examples, and security warnings. See the [troubleshooting guide](docs/troubleshooting-guide.md) for readiness checks and request failures, or browse the [documentation index](docs/README.md). See the [API migration table](docs/user-guide.md#api-migration) for renamed types and methods.
 
 ## License
 

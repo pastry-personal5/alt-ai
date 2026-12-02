@@ -146,6 +146,8 @@ claude --help
 cargo test --lib claude::tests
 ```
 
+The commands above record the P1-M12 run. In the current layout, use `cargo test --lib connector::claude::tests` for the same offline suite. The ignored live selector `claude_text_` still matches both built-in Claude text tests.
+
 ### P1-M12 offline validation
 
 The standard Cargo gate passed on the P1-M12 offline implementation.

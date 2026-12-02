@@ -15,6 +15,7 @@ Find current support, architecture, and implementation plans here. See [AGENTS.m
 
 | Doc | What it covers |
 |---|---|
+| [Glossary](glossary.md) | Terminology for alt-ai code and documentation. |
 | [Product scope](product-scope.md) | Owner decisions on the target platform, 1.0.0 scope, and tool policy. |
 | [architecture.md](architecture.md) | Consolidated 1.0.0 software architecture, public contract, adapter boundaries, lifecycle, security, and evidence strategy. |
 | [roadmap.md](roadmap.md) | Phase order and status. |
@@ -56,6 +57,8 @@ Find current support, architecture, and implementation plans here. See [AGENTS.m
 | [P1-M11 Qwen ACP text overview](phase-1/milestone-11-qwen-acp-text-overview.md) | Stock ACP text scope and independent qualification checklist. |
 | [P1-M11 Qwen ACP text architecture](phase-1/milestone-11-qwen-acp-text-architecture.md) | Launch policy, client permission handling, ACP exchange, and text verification. |
 | [P1-M12 Claude Code text-only disposition](phase-1/milestone-12-cli-tool-qualification-overview.md) | Tool deferral, completion checklist, and release handoff. |
+| [P1-M13 refactoring overview](phase-1/milestone-13-refactoring-overview.md) | Scope, compatibility checks, documentation deliverables, and completion evidence. |
+| [P1-M13 refactoring architecture](phase-1/milestone-13-refactoring-architecture.md) | Connector ownership, API migration, implementation tasks, and documentation handoffs. |
 | [P1-M14 Claude tools and hooks overview](phase-1/milestone-14-claude-managed-tools-overview.md) | Opt-in scope, qualification, and handoff. |
 | [P1-M14 Claude tools and hooks architecture](phase-1/milestone-14-claude-managed-tools-architecture.md) | Claude-managed policy, profile selection, and verification. |
 | [P1-M8 release qualification overview](phase-1/milestone-08-release-qualification-overview.md) | 1.0.0 scope, prerequisites, release gates, and completion checklist. |

@@ -1,5 +1,5 @@
 use super::{policy, worker::Worker};
-use crate::runtime::WorkerKey;
+use crate::connector::WorkerKey;
 use serde_json::json;
 use std::{
     collections::{BTreeSet, VecDeque},

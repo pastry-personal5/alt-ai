@@ -32,5 +32,5 @@ Qualify stock Qwen Code ACP for one-shot text, streaming, cancellation, and read
 
 - [x] Confirm protocol, version, session identity, effective model, approval modes, zero inference before dispatch, and literal input on a disposable loopback endpoint. [Requalification evidence](evidence/qwen-code.md#qwen-code-0284-requalification).
 - [x] Pass built-in readiness, one-shot text, streaming, cancellation, and process cleanup on the reference endpoint. [Requalification evidence](evidence/qwen-code.md#qwen-code-0284-requalification).
-- [x] Verify that the live Qwen smoke checks nonempty assistant text and stream/final parity independently of model wording. [Live test helper](../../src/cli.rs).
+- [x] Verify that the live Qwen smoke checks nonempty assistant text and stream/final parity independently of model wording. [Live test helper](../../src/testing.rs).
 - [x] Pass the standard Cargo gate.

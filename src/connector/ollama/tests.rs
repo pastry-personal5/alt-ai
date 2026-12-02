@@ -1,7 +1,6 @@
 use super::*;
 use crate::{
-    Connector, CredentialError, CredentialRef, Limits, Message, OllamaProfileConfig, Profile,
-    Request, Secret,
+    Client, CredentialError, CredentialRef, Limits, Message, OllamaConfig, Profile, Request, Secret,
 };
 use std::{
     future::{Future, poll_fn},
@@ -122,7 +121,7 @@ async fn peer() -> (TcpListener, Profile) {
         id: "offline-ollama".into(),
         revision: 1,
         model: "default".into(),
-        config: ProfileConfig::Ollama(OllamaProfileConfig {
+        config: ConnectorConfig::Ollama(OllamaConfig {
             endpoint: format!("http://{}/proxy///", listener.local_addr().unwrap()),
             credential: None,
         }),
@@ -205,7 +204,7 @@ async fn sends_history_options_and_streams_with_or_without_a_reader() {
                 },
                 ..Request::default()
             };
-            let operation = Connector::new().run_once(profile, request).await.unwrap();
+            let operation = Client::new().run(profile, request).await.unwrap();
             let outcome = operation.result().await;
             if read {
                 let mut events = operation.events().unwrap();
@@ -242,8 +241,8 @@ const TEXT: &str = "{\"message\":{\"content\":\"answer\"}}\n";
 
 async fn use_peer<T>(profile: Profile, server: impl Future<Output = T>) -> (T, crate::Outcome) {
     let caller = async {
-        Connector::new()
-            .run_once(profile, Request::text("PRIVATE_PROMPT"))
+        Client::new()
+            .run(profile, Request::text("PRIVATE_PROMPT"))
             .await
             .unwrap()
             .result()
@@ -347,8 +346,8 @@ async fn handles_all_ollama_frame_types_without_partial_malformed_records() {
     ] {
         let (listener, profile) = peer().await;
         let caller = async {
-            let operation = Connector::new()
-                .run_once(profile, Request::text("fixture"))
+            let operation = Client::new()
+                .run(profile, Request::text("fixture"))
                 .await
                 .unwrap();
             let mut events = operation.events().unwrap();
@@ -681,7 +680,7 @@ async fn bounds_http_json_even_when_data_arrives_in_chunks() {
         };
         let caller = async {
             let url = format!("http://{}", listener.local_addr().unwrap());
-            let mut response = Client::builder()
+            let mut response = reqwest::Client::builder()
                 .no_proxy()
                 .build()
                 .unwrap()
@@ -761,9 +760,9 @@ async fn cancels_before_headers_and_mid_body_and_keeps_other_stream_live() {
             second.end().await;
         };
         let caller = async {
-            let connector = Connector::new();
+            let connector = Client::new();
             let first = connector
-                .run_once(profile.clone(), Request::text("first"))
+                .run(profile.clone(), Request::text("first"))
                 .await
                 .unwrap();
             ready_rx.await.unwrap();
@@ -774,7 +773,7 @@ async fn cancels_before_headers_and_mid_body_and_keeps_other_stream_live() {
                 );
             }
             let second = connector
-                .run_once(profile, Request::text("second"))
+                .run(profile, Request::text("second"))
                 .await
                 .unwrap();
             // Wait until the second chat has been sent while the first is still open.
@@ -867,8 +866,8 @@ async fn unpolled_and_dropped_reads_resume_the_same_http_exchange() {
         assert!(pending(listener.accept()).await);
     };
     let caller = async {
-        let adapter = Ollama::new(None);
-        let work = Work {
+        let connector = Ollama::new(None);
+        let work = Turn {
             profile: ResolvedProfile::resolve(&profile).unwrap(),
             request: Request::text("fixture"),
             model: profile.model,
@@ -876,7 +875,7 @@ async fn unpolled_and_dropped_reads_resume_the_same_http_exchange() {
             native_session: None,
             compact: false,
         };
-        let mut exchange = adapter.open(work).await.unwrap();
+        let mut exchange = connector.open(work).await.unwrap();
         drop(exchange.next());
         ready.send(()).unwrap();
         headers_rx.await.unwrap();
@@ -887,15 +886,15 @@ async fn unpolled_and_dropped_reads_resume_the_same_http_exchange() {
         }
         body.send(()).unwrap();
         let accepted = exchange.next().await.unwrap().unwrap();
-        assert!(matches!(accepted.kind, RecordKind::Accepted));
+        assert!(matches!(accepted.kind, ConnectorEventKind::Accepted));
         assert!(pending(exchange.next()).await);
         terminal.send(()).unwrap();
         let text = exchange.next().await.unwrap().unwrap();
-        assert!(matches!(text.kind, RecordKind::Text(text) if text == "answer"));
+        assert!(matches!(text.kind, ConnectorEventKind::Text(text) if text == "answer"));
         let done = exchange.next().await.unwrap().unwrap();
         assert!(matches!(
             done.kind,
-            RecordKind::Terminal {
+            ConnectorEventKind::Terminal {
                 operation_id: 37,
                 status: FinalStatus::Completed,
                 ..
@@ -912,8 +911,8 @@ async fn unpolled_and_dropped_reads_resume_the_same_http_exchange() {
         .unwrap();
 }
 
-fn credential(profile: &mut Profile) -> &mut OllamaProfileConfig {
-    let ProfileConfig::Ollama(config) = &mut profile.config else {
+fn credential(profile: &mut Profile) -> &mut OllamaConfig {
+    let ConnectorConfig::Ollama(config) = &mut profile.config else {
         unreachable!()
     };
     config.credential = Some(CredentialRef("fixture-reference".into()));
@@ -979,10 +978,10 @@ async fn resolves_a_fresh_sensitive_credential_per_operation_or_check() {
         }
     };
     let caller = async {
-        let connector = Connector::with_credentials(secrets.clone());
+        let connector = Client::with_credentials(secrets.clone());
         for connector in [connector.clone(), connector.clone()] {
             let outcome = connector
-                .run_once(profile.clone(), Request::text("fixture"))
+                .run(profile.clone(), Request::text("fixture"))
                 .await
                 .unwrap()
                 .result()
@@ -1000,9 +999,9 @@ async fn resolves_a_fresh_sensitive_credential_per_operation_or_check() {
         .unwrap();
 
     let secrets = Secrets::new([Ok(Secret::new("sensitive"))]);
-    let adapter = Ollama::new(Some(secrets));
+    let connector = Ollama::new(Some(secrets));
     let profile = ResolvedProfile::resolve(&profile).unwrap();
-    let endpoint = adapter.endpoint(&profile).await.unwrap();
+    let endpoint = connector.endpoint(&profile).await.unwrap();
     let request = endpoint.post("chat", "{}".into()).build().unwrap();
     assert!(request.headers()[AUTHORIZATION].is_sensitive());
 }
@@ -1024,12 +1023,12 @@ async fn fails_missing_or_invalid_credentials_before_using_the_network() {
                 Ok(secret) => Ok(Secret::new(&secret.0)),
                 Err(error) => Err(*error),
             };
-            Connector::with_credentials(Secrets::new([result, again]))
+            Client::with_credentials(Secrets::new([result, again]))
         } else {
-            Connector::new()
+            Client::new()
         };
         let outcome = connector
-            .run_once(profile.clone(), Request::text("fixture"))
+            .run(profile.clone(), Request::text("fixture"))
             .await
             .unwrap()
             .result()
@@ -1048,13 +1047,13 @@ async fn fails_missing_or_invalid_credentials_before_using_the_network() {
 #[tokio::test]
 async fn checks_loopback_before_resolution_and_skips_lookup_without_a_reference() {
     let secrets = Secrets::new([]);
-    let connector = Connector::with_credentials(secrets.clone());
+    let connector = Client::with_credentials(secrets.clone());
     for host in ["localhost", "local.test", "192.0.2.1", "[::ffff:127.0.0.1]"] {
         let (_, mut profile) = peer().await;
         credential(&mut profile).endpoint = format!("http://{host}");
         assert!(matches!(
             connector
-                .run_once(profile.clone(), Request::text("fixture"))
+                .run(profile.clone(), Request::text("fixture"))
                 .await,
             Err(Error::InvalidProfile)
         ));
@@ -1071,7 +1070,7 @@ async fn checks_loopback_before_resolution_and_skips_lookup_without_a_reference(
     };
     let caller = async {
         let outcome = connector
-            .run_once(profile, Request::text("fixture"))
+            .run(profile, Request::text("fixture"))
             .await
             .unwrap()
             .result()
@@ -1095,7 +1094,7 @@ async fn reports_401_and_403_with_a_resolved_credential() {
         let (listener, mut profile) = peer().await;
         credential(&mut profile);
         let secrets = Secrets::new((0..2).map(|_| Ok(Secret::new("fixture-token"))));
-        let connector = Connector::with_credentials(secrets.clone());
+        let connector = Client::with_credentials(secrets.clone());
         let server = async {
             let mut socket = accept(&listener).await;
             for route in ["chat", "show"] {
@@ -1117,7 +1116,7 @@ async fn reports_401_and_403_with_a_resolved_credential() {
         };
         let caller = async {
             let outcome = connector
-                .run_once(profile.clone(), Request::text("fixture"))
+                .run(profile.clone(), Request::text("fixture"))
                 .await
                 .unwrap()
                 .result()
@@ -1161,9 +1160,9 @@ async fn drops_inflight_credential_lookups_on_cancel_and_timeout() {
         started: tokio::sync::Notify::new(),
         dropped: AtomicUsize::new(0),
     });
-    let connector = Connector::with_credentials(resolver.clone());
+    let connector = Client::with_credentials(resolver.clone());
     let operation = connector
-        .run_once(profile.clone(), Request::text("fixture"))
+        .run(profile.clone(), Request::text("fixture"))
         .await
         .unwrap();
     timeout(TEST_TIMEOUT, resolver.started.notified())
@@ -1175,7 +1174,7 @@ async fn drops_inflight_credential_lookups_on_cancel_and_timeout() {
 
     profile.limits.startup = Duration::from_millis(50);
     let outcome = connector
-        .run_once(profile.clone(), Request::text("fixture"))
+        .run(profile.clone(), Request::text("fixture"))
         .await
         .unwrap()
         .result()
@@ -1199,8 +1198,8 @@ async fn drops_inflight_credential_lookups_on_cancel_and_timeout() {
 fn ignores_environment_proxies() {
     let trap = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let proxy = format!("http://{}", trap.local_addr().unwrap());
-    crate::runtime::tests::run_isolated_test(
-        "ollama::tests::uses_peer_with_proxy_environment",
+    crate::testing::run_isolated_test(
+        "connector::ollama::tests::uses_peer_with_proxy_environment",
         &[
             ("HTTP_PROXY", &proxy),
             ("http_proxy", &proxy),
@@ -1223,7 +1222,7 @@ async fn uses_peer_with_proxy_environment() {
 
 #[test]
 fn redacts_ollama_secrets_inputs_and_outputs() {
-    crate::runtime::tests::run_isolated_test("ollama::tests::capture_ollama_logs", &[]);
+    crate::testing::run_isolated_test("connector::ollama::tests::capture_ollama_logs", &[]);
 }
 
 #[tokio::test]
@@ -1234,7 +1233,7 @@ async fn capture_ollama_logs() {
     const TOKEN: &str = "PRIVATE_OLLAMA_TOKEN";
     const ERROR: &str = "PRIVATE_OLLAMA_SERVER_ERROR";
     const THINKING: &str = "PRIVATE_OLLAMA_THINKING";
-    let logs = crate::runtime::tests::capture_logs();
+    let logs = crate::testing::capture_logs();
     let (listener, mut profile) = peer().await;
     credential(&mut profile);
     let server = async {
@@ -1269,11 +1268,11 @@ async fn capture_ollama_logs() {
         let secret = Secret::new(TOKEN);
         check_formatted(format!("{secret:?} {CredentialError:?} {CredentialError}"));
         let connector =
-            Connector::with_credentials(Secrets::new([Ok(secret), Ok(Secret::new(TOKEN))]));
+            Client::with_credentials(Secrets::new([Ok(secret), Ok(Secret::new(TOKEN))]));
         for missing in [false, true] {
             let request = Request::text(PROMPT);
             check_formatted(format!("{request:?}"));
-            let operation = connector.run_once(profile.clone(), request).await.unwrap();
+            let operation = connector.run(profile.clone(), request).await.unwrap();
             let mut events = operation.events().unwrap();
             if !missing {
                 assert_eq!(events.recv().await, Some(crate::Event::Progress));
@@ -1391,7 +1390,7 @@ async fn version_failure_short_circuits_chat_and_readiness() {
             }
         };
         let caller = async {
-            let report = Connector::new().check(&profile).await;
+            let report = Client::new().check(&profile).await;
             assert_eq!(report.configuration, StageStatus::Passed);
             assert_eq!(report.transport, transport, "{code} {body}");
             assert_eq!(report.authentication, authentication);
@@ -1405,8 +1404,8 @@ async fn version_failure_short_circuits_chat_and_readiness() {
                     .iter()
                     .all(|(_, status)| *status == CapabilityStatus::Unknown)
             );
-            let outcome = Connector::new()
-                .run_once(profile, Request::text("fixture"))
+            let outcome = Client::new()
+                .run(profile, Request::text("fixture"))
                 .await
                 .unwrap()
                 .result()
@@ -1421,7 +1420,7 @@ async fn version_failure_short_circuits_chat_and_readiness() {
     }
     let (listener, profile) = peer().await;
     drop(listener);
-    let report = Connector::new().check(&profile).await;
+    let report = Client::new().check(&profile).await;
     assert_eq!(report.configuration, StageStatus::Passed);
     assert_eq!(report.transport, StageStatus::Failed);
     assert_eq!(report.authentication, StageStatus::Inapplicable);
@@ -1491,7 +1490,7 @@ async fn reports_model_readiness_without_chat_with_bounded_metadata() {
             assert!(pending(listener.accept()).await);
         };
         let caller = async {
-            let report = Connector::new().check(&profile).await;
+            let report = Client::new().check(&profile).await;
             assert_eq!(report.configuration, StageStatus::Passed);
             assert_eq!(report.transport, StageStatus::Passed);
             assert_eq!(report.authentication, auth);
@@ -1537,7 +1536,7 @@ async fn rejects_optional_capabilities_and_native_sessions_without_chat() {
     };
     let caller = async {
         let secrets = Secrets::new((0..3).map(|_| Ok(Secret::new("test"))));
-        let connector = Connector::with_credentials(secrets.clone());
+        let connector = Client::with_credentials(secrets.clone());
         let requests = [
             (
                 Request {
@@ -1561,7 +1560,7 @@ async fn rejects_optional_capabilities_and_native_sessions_without_chat() {
             ),
         ];
         for (request, capability) in requests {
-            assert!(matches!(connector.run_once(profile.clone(), request).await,
+            assert!(matches!(connector.run(profile.clone(), request).await,
                 Err(Error::CapabilityUnavailable(actual)) if actual == capability));
         }
         assert!(matches!(
@@ -1580,7 +1579,7 @@ async fn rejects_optional_capabilities_and_native_sessions_without_chat() {
             owner: connector.test_handle_owner(),
             scope: ResolvedProfile::resolve(&profile).unwrap().scope,
             model: profile.model.clone(),
-            identity: crate::profile::SessionIdentity::Loaded("fixture".into()),
+            identity: crate::session::SessionIdentity::Loaded("fixture".into()),
         };
         let mut changed = profile.clone();
         changed.revision += 1;
@@ -1603,14 +1602,14 @@ async fn rejects_optional_capabilities_and_native_sessions_without_chat() {
 async fn handles_client_construction_failure_without_dispatch() {
     let (listener, profile) = peer().await;
     let profile = ResolvedProfile::resolve(&profile).unwrap();
-    let adapter = Ollama {
+    let connector = Ollama {
         client: None,
         resolver: None,
     };
-    let report = adapter.check(&profile).await.report;
+    let report = connector.check(&profile).await.report;
     assert_eq!(report.transport, StageStatus::Failed);
     assert_eq!(report.authentication, StageStatus::Inapplicable);
-    let work = Work {
+    let work = Turn {
         model: profile.profile.model.clone(),
         profile,
         request: Request::text("fixture"),
@@ -1619,7 +1618,7 @@ async fn handles_client_construction_failure_without_dispatch() {
         compact: false,
     };
     assert!(matches!(
-        adapter.open(work).await,
+        connector.open(work).await,
         Err(Diagnostic::TransportFailed)
     ));
     assert!(pending(listener.accept()).await);
@@ -1631,7 +1630,7 @@ fn validates_ollama_image_layout_and_encoded_body() {
         id: "image-fixture".into(),
         revision: 1,
         model: "qwen3.6:35b-a3b".into(),
-        config: ProfileConfig::Ollama(OllamaProfileConfig {
+        config: ConnectorConfig::Ollama(OllamaConfig {
             endpoint: "http://127.0.0.1:8186".into(),
             credential: None,
         }),
@@ -1642,7 +1641,7 @@ fn validates_ollama_image_layout_and_encoded_body() {
         media_type: "image/png".into(),
         bytes: crate::media::RED_PNG.to_vec(),
     });
-    let mut work = Work {
+    let mut work = Turn {
         profile: ResolvedProfile::resolve(&profile).unwrap(),
         request,
         model: profile.model,
@@ -1676,13 +1675,13 @@ fn validates_ollama_image_layout_and_encoded_body() {
 
 #[test]
 fn ollama_image_output_requires_a_consistent_reported_model() {
-    let mut chat = Chat {
+    let mut chat = OllamaExchange {
         state: ChatState::Closed,
         required_model: Some("qualified".into()),
         model_unverified: false,
         operation_id: 1,
         error_body_limit: 1024,
-        decoder: RecordDecoder::new(1024, 1024),
+        decoder: WireRecordDecoder::new(1024, 1024),
         pending_bytes: Vec::new(),
         offset: 0,
         records: VecDeque::new(),
@@ -1696,7 +1695,7 @@ fn ollama_image_output_requires_a_consistent_reported_model() {
     let terminal = chat.records.pop_back().unwrap().unwrap();
     assert!(matches!(
         terminal.kind,
-        RecordKind::Terminal {
+        ConnectorEventKind::Terminal {
             status: FinalStatus::Completed,
             diagnostic: Some(Diagnostic::ModelUnavailable),
             ..

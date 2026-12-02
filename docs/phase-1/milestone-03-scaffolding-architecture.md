@@ -4,6 +4,8 @@ Status: Active
 
 Translate the [shared connector architecture](../architecture.md) into a Cargo library with a testable runtime. Scripted peers and sanitized wire fixtures exercise the same runtime that later adapters will use.
 
+Implementation steps record the source layout and API at the time of this milestone. For the current modules and public contract, see [Software architecture](../architecture.md). For renamed APIs and selector changes, see [P1-M13](milestone-13-refactoring-architecture.md).
+
 ## Implementation sequence
 
 1. **Crate and public surface.** Start with a single library crate. Define the [public contract](../architecture.md#public-contract) with typed provider options and opaque native handles. Keep wire types, adapter injection, and scripted responses private. Use typed errors for work the scaffold cannot dispatch and keep readiness reports scoped to observed stages. Inject optional-capability evidence in tests only. Follow repository approval and license rules for the [dependency candidates](milestone-02-architecture-architecture.md#dependency-candidates) and record resolved versions, features, and license evidence when adopting them.
@@ -13,9 +15,9 @@ Translate the [shared connector architecture](../architecture.md) into a Cargo l
 
 ## Handoff to P1-M4
 
-Register native chat through the private `Adapter` and `Exchange` interfaces in [runtime.rs](../../src/runtime.rs). `Adapter::check` supplies readiness and scoped evidence, and `Adapter::open` prepares an exchange for the resolved profile and request. The runtime supervises dispatch, provisional events, terminal classification, and cleanup. Admission reserves active capacity across all applicable limits together and counts any work waiting for capacity against its profile queue. Active limits include one mutation per native session and per-connector ceilings of 32 workers overall and eight exchanges per HTTP origin. P1-M4 introduces the production HTTP client and maps native chat NDJSON onto this boundary for all requests (see the [P1-M4 plan](milestone-04-ollama-architecture.md)).
+Register native chat through the private `Connector` and `Exchange` interfaces in [connector contract](../../src/connector.rs). `Connector::check` supplies readiness and scoped evidence, and `Connector::open` prepares an exchange for the resolved profile and request. The runtime supervises dispatch, provisional events, terminal classification, and cleanup. Admission reserves active capacity across all applicable limits together and counts any work waiting for capacity against its profile queue. Active limits include one mutation per native session and per-client ceilings of 32 workers overall and eight exchanges per HTTP origin. P1-M4 introduces the production HTTP client and maps native chat NDJSON onto this boundary for all requests (see the [P1-M4 plan](milestone-04-ollama-architecture.md)).
 
-Reuse the bounded readers in [transport.rs](../../src/transport.rs) and the contract cases for split records, missing terminals, and errors after HTTP success in the [offline fixture inventory](evidence/offline-fixtures.md#p1-m3-cases). Return framing, I/O, and exit-check failures as diagnostics from `Exchange::next`. Reserve clean EOF for an exchange whose transport checks passed. Map provider-declared errors to correlated terminal records. Use the [Ollama evidence](evidence/ollama.md) and [capability matrix](evidence/README.md) to scope optional features.
+Reuse the bounded readers in [transport](../../src/transport) and the contract cases for split records, missing terminals, and errors after HTTP success in the [offline fixture inventory](evidence/offline-fixtures.md#p1-m3-cases). Return framing, I/O, and exit-check failures as diagnostics from `Exchange::next`. Reserve clean EOF for an exchange whose transport checks passed. Map provider-declared errors to correlated terminal records. Use the [Ollama evidence](evidence/ollama.md) and [capability matrix](evidence/README.md) to scope optional features.
 
 ## Scaffold dependencies
 

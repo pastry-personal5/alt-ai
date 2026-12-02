@@ -1,5 +1,5 @@
 use super::policy::{FILESYSTEM_SERVER, resource_allowed};
-use crate::{Diagnostic, FinalStatus, ToolStatus, runtime::RecordKind};
+use crate::{Diagnostic, FinalStatus, ToolStatus, connector::ConnectorEventKind};
 use serde_json::Value;
 use std::collections::{BTreeSet, HashMap, VecDeque};
 
@@ -45,7 +45,7 @@ impl Items {
     pub(super) fn delta(
         &mut self,
         params: &Value,
-        ready: &mut VecDeque<RecordKind>,
+        ready: &mut VecDeque<ConnectorEventKind>,
     ) -> Result<(), Diagnostic> {
         let id = identifier(&params["itemId"])?;
         let delta = params["delta"]
@@ -69,7 +69,7 @@ impl Items {
         params: &Value,
         completed: bool,
         structured: bool,
-        ready: &mut VecDeque<RecordKind>,
+        ready: &mut VecDeque<ConnectorEventKind>,
     ) -> Result<(), Diagnostic> {
         let id = identifier(&params["id"])?;
         let item = self.items.entry(id.to_owned()).or_default();
@@ -96,15 +96,15 @@ impl Items {
         Ok(())
     }
 
-    fn flush(&mut self, ready: &mut VecDeque<RecordKind>) {
+    fn flush(&mut self, ready: &mut VecDeque<ConnectorEventKind>) {
         while let Some((id, _)) = self.pending.front() {
             let Some(phase) = self.items[id].phase else {
                 break;
             };
             let (_, text) = self.pending.pop_front().expect("checked pending text");
             ready.push_back(match phase {
-                Phase::Answer => RecordKind::Text(text),
-                Phase::Commentary => RecordKind::Progress,
+                Phase::Answer => ConnectorEventKind::Text(text),
+                Phase::Commentary => ConnectorEventKind::Progress,
             });
         }
     }
@@ -148,18 +148,18 @@ pub(super) fn tool_record(
     completed: bool,
     allowed: &BTreeSet<String>,
     filesystem: bool,
-) -> Result<RecordKind, Diagnostic> {
+) -> Result<ConnectorEventKind, Diagnostic> {
     let (name, succeeded) = match item["type"].as_str() {
         Some("mcpToolCall") => {
             let Some(server) = item["server"].as_str().filter(|server| !server.is_empty()) else {
-                return Ok(RecordKind::Violation);
+                return Ok(ConnectorEventKind::Violation);
             };
             let name = identifier(&item["tool"])?;
             if filesystem && resource_allowed(server, name) {
-                return Ok(RecordKind::Progress);
+                return Ok(ConnectorEventKind::Progress);
             }
             if !filesystem || server != FILESYSTEM_SERVER {
-                return Ok(RecordKind::Violation);
+                return Ok(ConnectorEventKind::Violation);
             }
             (
                 name,
@@ -180,14 +180,14 @@ pub(super) fn tool_record(
             | "imageGeneration"
             | "imageView"
             | "sleep",
-        ) => return Ok(RecordKind::Violation),
-        Some(_) => return Ok(RecordKind::Progress),
+        ) => return Ok(ConnectorEventKind::Violation),
+        Some(_) => return Ok(ConnectorEventKind::Progress),
         None => return Err(Diagnostic::InvalidTerminal),
     };
     if !allowed.contains(name) {
-        return Ok(RecordKind::Violation);
+        return Ok(ConnectorEventKind::Violation);
     }
-    Ok(RecordKind::Tool {
+    Ok(ConnectorEventKind::Tool {
         name: name.to_owned(),
         status: if completed {
             ToolStatus::Finished { succeeded }

@@ -3,9 +3,10 @@ use super::{
     worker::{Message, Worker},
 };
 use crate::{
-    Diagnostic, ProfileConfig, StageStatus,
-    profile::{ProvenTools, ResolvedProfile, Version, tool_stage},
-    runtime::RecordKind,
+    ConnectorConfig, Diagnostic, StageStatus,
+    connector::ConnectorEventKind,
+    connector::cli::{ProvenTools, Version, tool_stage},
+    profile::ResolvedProfile,
 };
 use serde_json::{Map, Value, json};
 use std::{
@@ -64,9 +65,9 @@ pub(super) enum PrepareError {
     Rejected(Diagnostic),
 }
 
-pub(super) fn config(profile: &ResolvedProfile) -> &crate::CodexProfileConfig {
-    let ProfileConfig::Codex(config) = &profile.profile.config else {
-        unreachable!("Codex adapter profile")
+pub(super) fn config(profile: &ResolvedProfile) -> &crate::CodexConfig {
+    let ConnectorConfig::Codex(config) = &profile.profile.config else {
+        unreachable!("Codex connector profile")
     };
     config
 }
@@ -406,7 +407,7 @@ pub(super) fn unsafe_message(
             tools,
             filesystem
         ),
-        Ok(RecordKind::Violation | RecordKind::Denied { .. }) | Err(_)
+        Ok(ConnectorEventKind::Violation | ConnectorEventKind::Denied { .. }) | Err(_)
     )
 }
 

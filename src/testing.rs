@@ -1,0 +1,230 @@
+use crate::{CliConfig, CliPolicy, ConnectorConfig, Limits, Profile};
+use std::{fs, os::unix::fs::PermissionsExt, path::Path};
+use std::{
+    io,
+    path::PathBuf,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+};
+
+pub(crate) fn cli_profile(
+    dirs: &FixtureDirs,
+    route: fn(CliConfig) -> ConnectorConfig,
+    executable: &Path,
+) -> Profile {
+    Profile {
+        id: "cli-fixture".into(),
+        revision: 0,
+        model: "fixture-model".into(),
+        config: route(CliConfig {
+            executable: executable.into(),
+            search_path: vec!["/bin".into(), "/usr/bin".into()],
+            workspace: dirs.second.clone(),
+            login_home: dirs.first.clone(),
+            environment: [("FIXTURE_ENTRY".into(), "test".into())].into(),
+            credential: None,
+            policy: CliPolicy::default(),
+        }),
+        limits: Limits::default(),
+    }
+}
+
+pub(crate) fn executable(dirs: &FixtureDirs, script: &str) -> std::path::PathBuf {
+    let path = dirs.root.join("fixture peer");
+    fs::write(&path, format!("#!/bin/sh\nset -eu\n{script}")).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+    path
+}
+
+pub(crate) fn live_profile(
+    provider: &str,
+    route: fn(crate::CliConfig) -> crate::ConnectorConfig,
+    workspace: &FixtureDirs,
+) -> Profile {
+    use std::path::PathBuf;
+
+    let executable_key = format!("ALT_AI_LIVE_{provider}");
+    let model_key = format!("{executable_key}_MODEL");
+    let executable = std::env::var_os(&executable_key)
+        .map(PathBuf::from)
+        .unwrap_or_else(|| panic!("set {executable_key} to the CLI executable"));
+    let mut profile = cli_profile(workspace, route, &executable);
+    profile.model = std::env::var(&model_key).unwrap_or_else(|_| panic!("set {model_key}"));
+    let (crate::ConnectorConfig::Claude(cli) | crate::ConnectorConfig::Qwen(cli)) =
+        &mut profile.config
+    else {
+        unreachable!();
+    };
+    cli.login_home = std::env::var_os("HOME").expect("login home").into();
+    cli.search_path =
+        std::env::split_paths(&std::env::var_os("PATH").expect("search path")).collect();
+    cli.environment.clear();
+    if provider == "CLAUDE" {
+        let user = std::env::var_os("USER").expect("Claude login account name");
+        cli.environment.insert("USER".into(), user);
+    }
+    profile
+}
+
+pub(crate) async fn live_text(connector: &crate::Client, profile: &Profile) {
+    use crate::{CapabilityStatus, Event, FinalStatus, Provider, Request, StageStatus};
+
+    let report = connector.check(profile).await;
+    assert_eq!(report.transport, StageStatus::Passed, "{report:?}");
+    let claude = profile.config.provider() == Provider::Claude;
+    if claude {
+        assert_eq!(report.tools, StageStatus::Inapplicable);
+        assert_eq!(report.authentication, StageStatus::Passed, "{report:?}");
+    } else {
+        assert_eq!(report.tools, StageStatus::Unknown);
+    }
+    assert!(
+        report
+            .capabilities
+            .iter()
+            .all(|(_, stage)| *stage == CapabilityStatus::Unknown)
+    );
+
+    // Literal Qwen input is verified at the loopback endpoint. The live
+    // smoke checks that the reference model produces visible text.
+    let (prompt, marker) = if claude {
+        (
+            "Reply with just ALT_AI_SYNTHETIC.",
+            Some("ALT_AI_SYNTHETIC"),
+        )
+    } else {
+        (
+            "What is two plus two? Reply with a short text answer.",
+            None,
+        )
+    };
+    let request = Request::text(prompt);
+    let check_text = |text: &str| {
+        assert!(!text.trim().is_empty(), "expected visible assistant text");
+        if let Some(marker) = marker {
+            assert!(text.contains(marker));
+        }
+    };
+    let operation = connector
+        .run(profile.clone(), request.clone())
+        .await
+        .unwrap();
+    let mut events = operation.events().unwrap();
+    let mut text = String::new();
+    while let Some(event) = events.recv().await {
+        if let Event::Text(delta) = event {
+            text.push_str(&delta);
+        }
+    }
+    let outcome = operation.result().await;
+    assert_eq!(outcome.status, FinalStatus::Completed, "{outcome:?}");
+    check_text(&text);
+    assert_eq!(text, outcome.text);
+
+    let outcome = connector
+        .run(profile.clone(), request)
+        .await
+        .unwrap()
+        .result()
+        .await;
+    assert_eq!(outcome.status, FinalStatus::Completed, "{outcome:?}");
+    check_text(&outcome.text);
+    assert!(outcome.effective_model.is_some());
+}
+
+pub(crate) struct FixtureDirs {
+    pub(crate) root: PathBuf,
+    pub(crate) first: PathBuf,
+    pub(crate) second: PathBuf,
+}
+
+impl FixtureDirs {
+    pub(crate) fn new() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let root = loop {
+            let next = NEXT.fetch_add(1, Ordering::Relaxed);
+            let path =
+                std::env::temp_dir().join(format!("alt-ai-fixture-{}-{next}", std::process::id()));
+            match std::fs::create_dir(&path) {
+                Ok(()) => break path,
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(error) => panic!("fixture directory: {error}"),
+            }
+        };
+        let first = root.join("first home");
+        let second = root.join("second home");
+        std::fs::create_dir(&first).unwrap();
+        std::fs::create_dir(&second).unwrap();
+        Self {
+            root,
+            first,
+            second,
+        }
+    }
+}
+
+impl Drop for FixtureDirs {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+pub(crate) fn run_isolated_test(name: &str, env: &[(&str, &str)]) {
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([name, "--exact", "--ignored"])
+        .envs(env.iter().copied())
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+        "{}
+{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+}
+
+pub(crate) fn capture_logs() -> Arc<Mutex<String>> {
+    use tracing::{Event as TraceEvent, Metadata, Subscriber, span};
+
+    #[derive(Default)]
+    struct Capture(Arc<Mutex<String>>);
+    impl Subscriber for Capture {
+        fn max_level_hint(&self) -> Option<tracing::metadata::LevelFilter> {
+            Some(tracing::metadata::LevelFilter::TRACE)
+        }
+        fn enabled(&self, _: &Metadata<'_>) -> bool {
+            true
+        }
+        fn new_span(&self, _: &span::Attributes<'_>) -> span::Id {
+            span::Id::from_u64(1)
+        }
+        fn record(&self, _: &span::Id, _: &span::Record<'_>) {}
+        fn record_follows_from(&self, _: &span::Id, _: &span::Id) {}
+        fn event(&self, event: &TraceEvent<'_>) {
+            use std::fmt::Write;
+            struct Values(String);
+            impl tracing::field::Visit for Values {
+                fn record_debug(
+                    &mut self,
+                    field: &tracing::field::Field,
+                    value: &dyn std::fmt::Debug,
+                ) {
+                    writeln!(self.0, "{}={value:?}", field.name()).unwrap();
+                }
+            }
+            let mut fields = Values(String::new());
+            event.record(&mut fields);
+            self.0.lock().unwrap().push_str(&fields.0);
+        }
+        fn enter(&self, _: &span::Id) {}
+        fn exit(&self, _: &span::Id) {}
+    }
+
+    let capture = Capture::default();
+    let output = Arc::clone(&capture.0);
+    tracing::subscriber::set_global_default(capture).unwrap();
+    output
+}

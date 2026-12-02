@@ -1,0 +1,207 @@
+use crate::{
+    Profile,
+    api::*,
+    connector::{Connector, SessionSetup, built_ins},
+    operation::Operation,
+    profile::ResolvedProfile,
+    runtime::{Mode, Reservation, Runtime, check_connector, require, status},
+    session::{Session, SessionHandle, SessionIdentity, SessionOptions},
+};
+use std::sync::{Arc, atomic::Ordering};
+use tokio::time::timeout;
+
+/// Application entry point for readiness checks, one-shot requests, and sessions.
+///
+/// Async methods require a Tokio runtime with I/O and time drivers enabled.
+#[derive(Clone)]
+pub struct Client {
+    pub(crate) inner: Arc<Runtime>,
+}
+impl Default for Client {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Client {
+    /// Creates a client with this build's connectors.
+    pub fn new() -> Self {
+        Self::with_resolver(None)
+    }
+
+    /// Creates a client with a caller-supplied credential resolver.
+    ///
+    /// Each credentialed readiness check resolves once. Each credentialed
+    /// operation resolves again after admission, under the startup deadline.
+    /// Lookups are dropped on cancellation or timeout.
+    pub fn with_credentials(resolver: Arc<dyn CredentialResolver>) -> Self {
+        Self::with_resolver(Some(resolver))
+    }
+
+    fn with_resolver(resolver: Option<Arc<dyn CredentialResolver>>) -> Self {
+        Self {
+            inner: Arc::new(Runtime::new(built_ins(resolver))),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_connector(connector: impl Connector + 'static) -> Self {
+        Self {
+            inner: Arc::new(Runtime::new(vec![Arc::new(connector)])),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_handle_owner(&self) -> u64 {
+        self.inner.handle_owner
+    }
+
+    pub(crate) fn connector(&self, profile: &ResolvedProfile) -> Result<Arc<dyn Connector>, Error> {
+        self.inner
+            .connectors
+            .iter()
+            .find(|connector| connector.id() == profile.profile.config.connector())
+            .cloned()
+            .ok_or(Error::ConnectorUnavailable)
+    }
+
+    /// Checks only the readiness stages the selected connector can observe.
+    pub async fn check(&self, profile: &Profile) -> CheckReport {
+        let Ok(profile) = ResolvedProfile::resolve(profile) else {
+            return CheckReport {
+                configuration: StageStatus::Failed,
+                ..CheckReport::default()
+            };
+        };
+        let mut checked = check_connector(self.connector(&profile).ok(), &profile).await;
+        checked.report.capabilities = [
+            Capability::StructuredOutput,
+            Capability::ImageInput,
+            Capability::NativeSession,
+            Capability::Compaction,
+            Capability::Cancellation,
+        ]
+        .into_iter()
+        .map(|capability| {
+            (
+                capability,
+                status(&checked, &profile.scope, &profile.profile.model, capability),
+            )
+        })
+        .collect();
+        checked.report
+    }
+
+    /// Submits a one-shot request and returns its single operation handle.
+    pub async fn run(&self, profile: Profile, request: Request) -> Result<Operation, Error> {
+        self.submit(ResolvedProfile::resolve(&profile)?, request, None, false)
+            .await
+    }
+
+    /// Opens a fresh native session where the profile has qualifying evidence.
+    pub async fn start_session(
+        &self,
+        profile: Profile,
+        options: SessionOptions,
+    ) -> Result<Session, Error> {
+        self.open_session(ResolvedProfile::resolve(&profile)?, None, options)
+            .await
+    }
+
+    /// Reopens an opaque handle on the originating client or one of its clones.
+    pub async fn resume_session(
+        &self,
+        profile: Profile,
+        handle: SessionHandle,
+    ) -> Result<Session, Error> {
+        let profile = ResolvedProfile::resolve(&profile)?;
+        if self.inner.handle_owner != handle.owner
+            || profile.scope != handle.scope
+            || profile.profile.model != handle.model
+        {
+            return Err(Error::SessionScopeMismatch);
+        }
+        self.open_session(
+            profile,
+            Some(handle.identity),
+            SessionOptions { persistent: true },
+        )
+        .await
+    }
+
+    pub(crate) async fn open_session(
+        &self,
+        profile: ResolvedProfile,
+        reference: Option<SessionIdentity>,
+        options: SessionOptions,
+    ) -> Result<Session, Error> {
+        if options.persistent
+            && !profile
+                .policy()
+                .is_some_and(|policy| policy.allow_persistence)
+        {
+            return Err(Error::SessionUnavailable);
+        }
+        let connector = self.connector(&profile)?;
+        let gates = self.admission_gates(
+            &profile,
+            reference
+                .as_ref()
+                .map(|identity| self.session_gate(&profile.scope, identity)),
+        );
+        let _active = match gates.reserve()? {
+            Reservation::Active(active) => active,
+            Reservation::Queued(queued) => {
+                let active = timeout(profile.profile.limits.queue_wait, gates.enter())
+                    .await
+                    .map_err(|_| Error::SessionUnavailable)?;
+                drop(queued);
+                active
+            }
+        };
+        let identity = timeout(profile.profile.limits.startup, async {
+            let checked = connector.check(&profile).await;
+            require(
+                &checked,
+                &profile,
+                &profile.profile.model,
+                Mode::session(options),
+                &[Capability::NativeSession],
+            )?;
+            if let Some(identity) = &reference
+                && identity.provider_id().is_none()
+            {
+                return Ok(identity.clone());
+            }
+            if options.persistent && reference.is_none() && connector.binds_session_on_first_send()
+            {
+                return Ok(SessionIdentity::Deferred {
+                    key: self.inner.next_id.fetch_add(1, Ordering::Relaxed),
+                    provider_id: Arc::default(),
+                });
+            }
+            let provider_id = reference.as_ref().and_then(SessionIdentity::provider_id);
+            let native_id = connector
+                .session(SessionSetup {
+                    profile: profile.clone(),
+                    reference: provider_id.map(str::to_owned),
+                    persistent: options.persistent,
+                })
+                .await?;
+            if native_id.is_empty() || provider_id.is_some_and(|expected| expected != native_id) {
+                return Err(Error::SessionUnavailable);
+            }
+            Ok(reference.unwrap_or(SessionIdentity::Loaded(native_id)))
+        })
+        .await
+        .map_err(|_| Error::SessionUnavailable)??;
+        let gate = self.session_gate(&profile.scope, &identity);
+        Ok(Session {
+            client: self.clone(),
+            profile,
+            identity,
+            options,
+            gate,
+        })
+    }
+}

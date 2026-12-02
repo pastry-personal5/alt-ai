@@ -6,6 +6,8 @@ Qualify Claude Code print mode for text behind the existing `Adapter` and `Excha
 
 The Qwen tool-enabled design and exclusion-based launch below record the P1-M5 planning history. See the [P1-M11 stock ACP launch policy](milestone-11-qwen-acp-text-architecture.md#launch-and-tool-policy) for the current design.
 
+Implementation steps record the source layout and API at the time of this milestone. For the current modules and public contract, see [Software architecture](../architecture.md). For renamed APIs and selector changes, see [P1-M13](milestone-13-refactoring-architecture.md).
+
 ## Approaches
 
 The table records owner decisions and planning history for P1-M5 and its follow-ups. The [current product scope](../product-scope.md) supersedes the Qwen tool-enabled decisions.

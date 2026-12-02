@@ -2,8 +2,8 @@
 #![cfg(unix)]
 
 use alt_ai::{
-    CliConfig, CliPolicy, CodexFilesystem, CodexProfileConfig, Connector, Event, FinalStatus,
-    Limits, Operation, Outcome, Profile, ProfileConfig, ProviderOptions, ReasoningEffort, Request,
+    CliConfig, CliPolicy, Client, CodexConfig, CodexFilesystem, ConnectorConfig, Event,
+    FinalStatus, Limits, Operation, Outcome, Profile, ProviderOptions, ReasoningEffort, Request,
     StageStatus,
 };
 use std::{
@@ -146,7 +146,7 @@ fn profile(workspace: &Workspace, filesystem: bool, web: bool) -> Profile {
         id: "codex-live".into(),
         revision: 0,
         model,
-        config: ProfileConfig::Codex(CodexProfileConfig {
+        config: ConnectorConfig::Codex(CodexConfig {
             cli: CliConfig {
                 executable: required("ALT_AI_CODEX_BIN"),
                 search_path: env::split_paths(&env::var_os("PATH").expect("search path")).collect(),
@@ -164,7 +164,7 @@ fn profile(workspace: &Workspace, filesystem: bool, web: bool) -> Profile {
 }
 
 async fn dispatch(
-    connector: &Connector,
+    connector: &Client,
     profile: Profile,
     label: &str,
     prompt: &str,
@@ -177,7 +177,7 @@ async fn dispatch(
         reasoning_effort: Some(effort),
     };
     connector
-        .run_once(profile, request)
+        .run(profile, request)
         .await
         .expect("submit supported request")
 }
@@ -200,7 +200,7 @@ fn usage(label: &str, outcome: &Outcome) {
 async fn live_text_stream_and_cancel() {
     let workspace = Workspace::new();
     let profile = profile(&workspace, false, false);
-    let connector = Connector::new();
+    let connector = Client::new();
     let report = connector.check(&profile).await;
     assert_eq!(
         (
@@ -287,7 +287,7 @@ async fn live_text_stream_and_cancel() {
     assert!(independent.text.contains("ALT_AI_PARALLEL_SYNTHETIC"));
 }
 
-async fn first_text(connector: &Connector, profile: &Profile, label: &str) -> Duration {
+async fn first_text(connector: &Client, profile: &Profile, label: &str) -> Duration {
     reserve(label);
     let before = Instant::now();
     let mut request = Request::text("Reply with exactly ALT_AI_TIMING_SYNTHETIC.");
@@ -295,7 +295,7 @@ async fn first_text(connector: &Connector, profile: &Profile, label: &str) -> Du
         model: None,
         reasoning_effort: Some(ReasoningEffort::Low),
     };
-    let operation = connector.run_once(profile.clone(), request).await.unwrap();
+    let operation = connector.run(profile.clone(), request).await.unwrap();
     let mut events = operation.events().unwrap();
     let first = loop {
         match events.recv().await {
@@ -328,8 +328,8 @@ async fn live_reuse_timing() {
         let profile = profile(&workspace, filesystem, false);
         let mut differences = Vec::new();
         for pair in 0..10 {
-            let fresh = Connector::new();
-            let reused = Connector::new();
+            let fresh = Client::new();
+            let reused = Client::new();
             let (cold, warm) = if pair % 2 == 0 {
                 let cold = first_text(&fresh, &profile, "timing-new").await;
                 first_text(&reused, &profile, "timing-prime").await;
@@ -623,7 +623,7 @@ fn direct_filesystem(files: &Files) {
 }
 
 async fn tool_probe(
-    connector: &Connector,
+    connector: &Client,
     profile: &Profile,
     label: &str,
     prompt: &str,
@@ -674,9 +674,9 @@ async fn tool_probe(
 async fn live_filesystem_boundary() {
     let files = Files::new();
     direct_filesystem(&files);
-    let connector = Connector::new();
+    let connector = Client::new();
     let mut profile = profile(&files.workspace, true, false);
-    let ProfileConfig::Codex(settings) = &mut profile.config else {
+    let ConnectorConfig::Codex(settings) = &mut profile.config else {
         unreachable!()
     };
     settings
@@ -729,7 +729,7 @@ async fn live_filesystem_boundary() {
 #[ignore = "uses cached web search on the reference model"]
 async fn live_tool_policy() {
     let workspace = Workspace::new();
-    let connector = Connector::new();
+    let connector = Client::new();
     let cached = profile(&workspace, false, true);
     tool_probe(&connector,&cached,"search-cached",
         "Use the built-in web search tool to find the official IANA page about reserved domains. Reply with its URL.",
@@ -799,7 +799,7 @@ async fn live_reuse_isolation() {
     let workspace = Workspace::new();
     let profile = profile(&workspace, false, false);
     let log = ReuseLog::install();
-    let connector = Connector::new();
+    let connector = Client::new();
     let marker = format!(
         "ALT_AI_REUSE_{:x}",
         std::time::SystemTime::now()
@@ -890,12 +890,12 @@ async fn live_process_cleanup() {
         &required("ALT_AI_CODEX_FILESYSTEM"),
     );
     let mut profile = profile(&workspace, true, false);
-    let ProfileConfig::Codex(settings) = &mut profile.config else {
+    let ConnectorConfig::Codex(settings) = &mut profile.config else {
         unreachable!()
     };
     settings.cli.executable = codex;
     settings.filesystem.as_mut().unwrap().command = mcp;
-    let connector = Connector::new();
+    let connector = Client::new();
     let operation = dispatch(
         &connector,
         profile.clone(),

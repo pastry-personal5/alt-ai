@@ -6,9 +6,13 @@ Records owner decisions and changes to the Phase 1 plan.
 
 ## Entries
 
+- 2026-12-02 — Completed P1-M13. Moved built-in connector policy and transport into separate modules, adopted the `Client` API, and verified 188 offline tests and the external documentation examples. Updated the Claude opt-in and release qualification handoffs. [Completion evidence](milestone-13-refactoring-overview.md#completion-evidence).
+
 - 2026-12-02 — Project owner — Added P1-M14 to qualify an opt-in Claude profile that delegates tools and hooks to Claude Code and its administrator. The tools-off text profile is the default. [P1-M14 overview](milestone-14-claude-managed-tools-overview.md).
 - 2026-12-02 — Project owner — Closed P1-M12 with the qualified Claude text-only route on the existing installation. Deferred all Claude tools for 1.0.0. [Disposition and release handoff](milestone-12-cli-tool-qualification-overview.md).
 - 2026-12-02 — Started P1-M12. The installed Claude CLI retains a managed command hook that matches every candidate. Tool admission stays closed while effective controls and installed CLI records are unresolved. [Pre-dispatch investigation](evidence/claude-code.md#p1-m12-pre-dispatch-investigation).
+- 2026-12-02 — Project owner — Added P1-M13 Refactoring after P1-M12 and before P1-M8. Goals: maintainability, future connectors, and consistent wording across all code and docs. Any name, including the public API, may change. [Overview](milestone-13-refactoring-overview.md) · [Architecture plan](milestone-13-refactoring-architecture.md). [Phase 1 order](phase-1.md#milestones).
+- 2026-12-02 — Revised the P1-M13 plan to preserve scope identity and launch policy across the refactor and verify the API documentation and release handoffs. [Documentation task](milestone-13-refactoring-architecture.md#task-9--update-documentation-and-handoffs).
 - 2026-12-02 — Completed P1-M11 with stock Qwen Code `0.26.4` and `qwen3.6:35b-a3b`. Live text qualification, controlled loopback probes, and the standard Cargo gate passed. [Qualification record](evidence/qwen-code.md#p1-m11-stock-acp-qualification).
 - 2026-12-02 — Project owner — Switched P1-M11 to stock Qwen Code ACP and Qwen’s default tool policy. Added a user-guide warning about CLI-managed execution and data access. [Launch policy](milestone-11-qwen-acp-text-architecture.md#launch-and-tool-policy) · [User guide](../user-guide.md#security-warnings).
 - 2026-12-02 — Completed P1-M7 after qualifying Codex schema output, PNG input, retained sessions, and compaction, and reference Ollama PNG input. The standard Cargo gate passed. [Qualification and disabled candidates](evidence/optional-capabilities.md).

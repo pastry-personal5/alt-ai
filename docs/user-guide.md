@@ -10,8 +10,8 @@ Configure alt-ai in a Rust application, submit a text request, and handle stream
 |---|---|
 | Ollama | Native HTTP chat with one-shot text and streaming. Pass conversation history as ordered system, user, and assistant messages. |
 | Codex | App Server with one-shot text and streaming. Use user-role text messages. Cached web search and read-only filesystem access are opt-in. |
-| Claude Code | Print mode with one-shot text, streaming, and best-effort cancellation. Use user-role text messages and keep the tool allowlist empty. |
-| Qwen Code | Stock ACP with one-shot text, streaming, and cancellation. Use user-role text messages and an empty alt-ai tool allowlist. Qwen Code applies its own tool permissions. |
+| Claude Code | Print mode with one-shot text, streaming, and best-effort cancellation. Use user-role text messages and keep `allowed_tools` empty. |
+| Qwen Code | Stock ACP with one-shot text, streaming, and cancellation. Use user-role text messages and an empty alt-ai `allowed_tools` set. Qwen Code applies its own tool permissions. |
 
 See the [support matrix](phase-1/evidence/README.md) for qualification and tested versions and the [product scope](product-scope.md) for the reference platform.
 
@@ -29,28 +29,28 @@ tokio = { version = "1", features = ["macros", "rt", "net", "time"] }
 
 ```rust
 use alt_ai::{
-    Connector, FinalStatus, Limits, OllamaProfileConfig, Profile, ProfileConfig, Request,
+    Client, FinalStatus, Limits, OllamaConfig, Profile, ConnectorConfig, Request,
 };
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let connector = Connector::new();
+    let client = Client::new();
     let profile = Profile {
         id: "local-ollama".into(),
         revision: 1,
         model: "qwen3.6:35b-a3b".into(),
-        config: ProfileConfig::Ollama(OllamaProfileConfig {
+        config: ConnectorConfig::Ollama(OllamaConfig {
             endpoint: "http://127.0.0.1:11434".into(),
             credential: None,
         }),
         limits: Limits::default(),
     };
 
-    let readiness = connector.check(&profile).await;
+    let readiness = client.check(&profile).await;
     eprintln!("{readiness:?}");
 
-    let operation = connector
-        .run_once(profile, Request::text("Name one advantage of Rust."))
+    let operation = client
+        .run(profile, Request::text("Name one advantage of Rust."))
         .await?;
     let outcome = operation.result().await;
     if outcome.status == FinalStatus::Completed {
@@ -64,14 +64,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 `check()` probes the profile's default model without running inference. A stage can remain `Unknown` even when a request works. See the [readiness table](troubleshooting-guide.md#readiness-and-configuration) for how to interpret the report.
 
-For a credentialed Ollama endpoint, set `credential` to a non-secret `CredentialRef` and create the connector with `Connector::with_credentials` and your application's `CredentialResolver`. The resolver is called once per credentialed check or admitted operation. Use a literal loopback IP in the endpoint, such as `127.0.0.1` or `[::1]`.
+For a credentialed Ollama endpoint, set `credential` to a non-secret `CredentialRef` and create the client with `Client::with_credentials` and your application's `CredentialResolver`. The resolver is called once per credentialed check or admitted operation. Use a literal loopback IP in the endpoint, such as `127.0.0.1` or `[::1]`.
 
 ## Configure Codex
 
 Replace the Ollama profile with a Codex profile. Supply the path to a trusted Codex executable, a workspace directory, the absolute login home, and a model available to the CLI's own login. Set `home` to an existing absolute Codex configuration and state directory, or use `None` for `.codex` under `login_home`. Pass required executable directories explicitly in `search_path`. Codex must report remote control as `disabled`.
 
 ```rust
-use alt_ai::{CliConfig, CliPolicy, CodexProfileConfig, Limits, Profile, ProfileConfig};
+use alt_ai::{CliConfig, CliPolicy, CodexConfig, Limits, Profile, ConnectorConfig};
 use std::path::PathBuf;
 
 fn codex_profile(
@@ -86,7 +86,7 @@ fn codex_profile(
         id: "codex-text".into(),
         revision: 1,
         model,
-        config: ProfileConfig::Codex(CodexProfileConfig {
+        config: ConnectorConfig::Codex(CodexConfig {
             cli: CliConfig {
                 executable,
                 search_path,
@@ -106,25 +106,25 @@ fn codex_profile(
 
 The example starts with tools off. For cached search, add `web_search` to `cli.policy.allowed_tools`. For read-only filesystem access, allow both `read_text_file` and `read_media_file`, then set `filesystem` to a `CodexFilesystem` with the absolute path to a trusted, pinned filesystem server executable and any required extra folders. See the [Codex filesystem requirements](phase-1/milestone-06-codex-app-server-architecture.md#public-api-and-profile-scope).
 
-Keep a connector alive across requests to benefit from Codex worker reuse. Each one-shot Codex turn gets a fresh ephemeral thread. Increment the profile revision after replacing a binary or changing provider configuration, login state, or the filesystem server in place.
+Keep a client alive across requests to benefit from Codex worker reuse. Each one-shot Codex turn gets a fresh ephemeral thread. Increment the profile revision after replacing a binary or changing provider configuration, login state, or the filesystem server in place.
 
 ## Configure Claude Code
 
-Sign in with Claude Code on the same macOS account as your application. Set `Profile::config` to `ProfileConfig::Claude(CliConfig { … })`. Supply the trusted Claude executable, absolute search directories and login home, the workspace, and an available model such as `sonnet`. Set `CliConfig::environment["USER"]` to the short account name for that login home. The connector clears the child environment before applying its own values and the allowed caller entries. Leave `credential` unset and use `CliPolicy::default()` for tools-off text. Leave `CLAUDE_CONFIG_DIR` unset for the default login location.
+Sign in with Claude Code on the same macOS account as your application. Set `Profile::config` to `ConnectorConfig::Claude(CliConfig { … })`. Supply the trusted Claude executable, absolute search directories and login home, the workspace, and an available model such as `sonnet`. Set `CliConfig::environment["USER"]` to the short account name for that login home. The connector clears the child environment before applying its own values and the allowed caller entries. Leave `credential` unset and use `CliPolicy::default()` for tools-off text. Leave `CLAUDE_CONFIG_DIR` unset for the default login location.
 
-Use the same `check()` and `run_once()` calls as in the Ollama example. Readiness checks the CLI version and login without sending a prompt. Each turn joins user-role text messages with a blank line and sends them on stdin. Empty or whitespace-only prompts, leading slash commands, and prompts containing `@` return `InvalidRequest` before submission. The joined prompt must fit both the profile's request limit and the 10 MiB stdin cap.
+Use the same `check()` and `run()` calls as in the Ollama example. Readiness checks the CLI version and login without sending a prompt. Each turn joins user-role text messages with a blank line and sends them on stdin. Empty or whitespace-only prompts, leading slash commands, and prompts containing `@` return `InvalidRequest` before submission. The joined prompt must fit both the profile's request limit and the 10 MiB stdin cap.
 
 Claude suppresses user and workspace customizations for this launch. Treat administrator-managed Claude policy as part of the trusted CLI configuration because it can still apply. [Claude Code hook settings](https://code.claude.com/docs/en/hooks#disable-or-remove-hooks).
 
 ## Configure Qwen Code
 
-Configure a model in Qwen Code using the same account that will run your application. Set `Profile::config` to `ProfileConfig::Qwen(CliConfig { … })` with the trusted executable, absolute search directories and login home, and the working directory. Leave `credential` unset and use `CliPolicy::default()`. The connector uses `login_home/.qwen` by default. To use another existing configuration directory, set `CliConfig::environment["QWEN_HOME"]` to its absolute path.
+Configure a model in Qwen Code using the same account that will run your application. Set `Profile::config` to `ConnectorConfig::Qwen(CliConfig { … })` with the trusted executable, absolute search directories and login home, and the working directory. Leave `credential` unset and use `CliPolicy::default()`. The connector uses `login_home/.qwen` by default. To use another existing configuration directory, set `CliConfig::environment["QWEN_HOME"]` to its absolute path.
 
 Use `check()` to verify that ACP initializes. Authentication, model and inference readiness, and tool availability remain `Unknown`. On submission, the connector verifies the session's effective model and approval mode. It joins user-role text messages with a blank line and rejects a leading slash command. Read the [Qwen tool warning](#security-warnings) before submitting prompts.
 
 ## Stream and cancel a request
 
-Call `events()` once on the operation returned by `run_once()` and read it promptly. If you only need the full response, await `result()` directly.
+Call `events()` once on the operation returned by `run()` and read it promptly. If you only need the full response, await `result()` directly.
 
 ```rust
 use alt_ai::{Event, Operation, Outcome};
@@ -144,28 +144,59 @@ Streamed text is provisional. Reconcile any displayed text with the final status
 
 For a stop button, keep the operation handle and call `operation.cancel().await`. It waits for reconciliation. Completion may win the race. Claude Code reports `Cancelled` when it confirms the interrupt. A stop without a qualifying terminal can remain `Uncertain`, including after a local Ollama HTTP abort. Fetch the final outcome for diagnostics and provider status. Dropping the stream only detaches provisional delivery.
 
-Claude Code requires a matching result, a complete stream, and a zero exit code to report `Completed`. An unexpected tool result triggers `ToolViolation` unless the CLI confirms that the tool was unavailable. A reported denial adds `ToolDenied`. The current Claude Code connector runs with tools off and rejects a nonempty alt-ai tool allowlist with `ToolUnavailable` before Claude receives the prompt. [P1-M12 disposition](phase-1/milestone-12-cli-tool-qualification-overview.md).
+Claude Code requires a matching result, a complete stream, and a zero exit code to report `Completed`. An unexpected tool result triggers `ToolViolation` unless the CLI confirms that the tool was unavailable. A reported denial adds `ToolDenied`. The current Claude Code connector runs with tools off and rejects a nonempty alt-ai `allowed_tools` set with `ToolUnavailable` before Claude receives the prompt. [P1-M12 disposition](phase-1/milestone-12-cli-tool-qualification-overview.md).
 
 ## Optional capabilities
 
-Use `Connector::check` and the [support matrix](phase-1/evidence/README.md#optional-capability-evidence) to select a qualified profile. Submission checks the specific combination of model, optional features, and session mode.
+Use `Client::check` and the [support matrix](phase-1/evidence/README.md#optional-capability-evidence) to select a qualified profile. Submission checks the specific combination of model, optional features, and session mode.
 
 - **Schema output.** Set `Request::output` to `OutputMode::JsonSchema`. Read `Outcome::structured` after completion. A missing or invalid final value fails the output contract, even when the provider reports completion.
 - **PNG input.** Add caller-owned bytes in `Part::Image` with `media_type` set to `image/png`. On the reference Ollama endpoint, supply one user message with text followed by one image. Codex carries an inline image part in message order. The connector checks the PNG container and encoded request size before dispatch.
-- **Retained Codex sessions.** Enable `CliPolicy::allow_persistence` and call `start_session` with `SessionOptions { persistent: true }`. The first send creates the provider thread. Later sends reload it in a new process. Use `resume_session` with the same connector or one of its clones. Handles are in memory and scoped to the original profile and model. Call `compact` on a session that has received a turn. `clear` returns a fresh conversation and the provider retains the previous conversation under its policy.
+- **Retained Codex sessions.** Enable `CliPolicy::allow_persistence` and call `start_session` with `SessionOptions { persistent: true }`. The first `Session::run` request creates the provider thread. Later requests reload it in a new process. Use `Client::resume_session` with the same client or one of its clones. Handles are in memory and scoped to the original profile and model. Call `compact` on a session that has received a turn. `clear` returns a fresh conversation and the provider retains the previous conversation under its policy.
 
 ## Caveats
 
 - The application owns message history. Include prior messages in each Ollama request when needed. For Codex and Claude, provide any context the turn needs as user-role text.
-- Set model or generation overrides through the matching `ProviderOptions` variant. Profile `Limits` bound admission, time, and data sizes. Per-turn wall, stop, and cleanup budgets must fit within the profile ceilings.
+- Set model or generation overrides through the matching `ProviderOptions` variant. Profile `Limits` bound admission, time, and data sizes. The wall, stop, and cleanup budgets in `RequestLimits` must fit within the profile ceilings.
 - The caller handles rate-limit retry scheduling. Check for provider work or side effects before retrying an `Uncertain` outcome. Inspect diagnostics even on `Completed`, since a denied tool can leave the answer missing information.
+
+## API migration
+
+| Earlier API | Current API |
+|---|---|
+| Public `Connector` | `Client` |
+| `Connector::run_once` | `Client::run` |
+| `Session::send` | `Session::run` |
+| `Transport` | `ConnectorId` |
+| `Outcome::transport` | `Outcome::connector` |
+| `ProfileConfig` and `ProfileConfig::transport()` | `ConnectorConfig` and `ConnectorConfig::connector()` |
+| `CodexProfileConfig`, `OllamaProfileConfig`, `TurnLimits` | `CodexConfig`, `OllamaConfig`, `RequestLimits` |
+| `Error::AdapterUnavailable` | `Error::ConnectorUnavailable` |
+
+`ConnectorId` retains the existing built-in variants. The `transport` field in `CheckReport` still reports transport compatibility. Outcome debug output and operation tracing use the `connector` label for connector provenance.
+
+Use a wildcard arm when matching a non-exhaustive enum from an application. This applies to `Provider`, `ConnectorId`, `ConnectorConfig`, `ProviderOptions`, `Capability`, `Diagnostic`, `Error`, `Event`, `ToolStatus`, and `FinalStatus`.
+
+```rust
+use alt_ai::ConnectorId;
+
+fn connector_label(id: ConnectorId) -> &'static str {
+    match id {
+        ConnectorId::ClaudePrint => "Claude Code print mode",
+        ConnectorId::CodexAppServer => "Codex App Server",
+        ConnectorId::OllamaChat => "Ollama native chat",
+        ConnectorId::QwenAcp => "Qwen Code ACP",
+        _ => "Other connector",
+    }
+}
+```
 
 ## Security warnings
 
 - **Ollama traffic is plain HTTP.** Use loopback or another trusted deployment that you control. Prompts and responses to a non-loopback endpoint travel unencrypted. Bearer credentials go only to literal loopback IPs. The client disables redirects and environment proxies. A local endpoint can still forward or retain data, so verify where it sends requests before providing private content.
 - **CLI configuration runs with access to the CLI's own login.** Keep executable paths, search directories, provider state, and environment additions under application control. Leave CLI `credential` unset and keep secrets out of environment additions and prompts. Avoid letting an untrusted user or model choose profiles, endpoints, workspaces, or tool permissions.
-- **Qwen Code can use its own tools even when the alt-ai allowlist is empty.** Qwen’s default approval policy governs these calls. Qwen can read files outside the workspace without asking your application and may modify files, run commands, or access the network with the launching account’s permissions. The workspace sets the starting directory. Safe mode limits customizations. Use a dedicated low-privilege account or an isolated environment for untrusted inputs.
-- **Planned Claude Code opt-in.** When this mode is available and explicitly enabled, Claude Code and its administrator will control tools, permissions, and hooks. An empty alt-ai tool allowlist in this mode places no additional limit on Claude's tools. The effective Claude policy may permit reads and writes outside the workspace, network access, and commands or hooks running with the launching account's access. Tool or hook activity can disclose data or change files before an operation completes. Cancellation cannot undo those effects. Enable this mode only with trusted Claude settings and hooks. Keep the default tools-off profile for untrusted inputs, or use an isolated, low-privilege account if the workload requires tools. [Opt-in plan](phase-1/milestone-14-claude-managed-tools-overview.md).
+- **Qwen Code can use its own tools even when alt-ai’s `allowed_tools` is empty.** Qwen’s default approval policy governs these calls. Qwen can read files outside the workspace without asking your application and may modify files, run commands, or access the network with the launching account’s permissions. The workspace sets the starting directory. Safe mode limits customizations. Use a dedicated low-privilege account or an isolated environment for untrusted inputs.
+- **Planned Claude Code opt-in.** When this mode is available and explicitly enabled, Claude Code and its administrator will control tools, permissions, and hooks. An empty alt-ai `allowed_tools` set in this mode places no additional limit on Claude's tools. The effective Claude policy may permit reads and writes outside the workspace, network access, and commands or hooks running with the launching account's access. Tool or hook activity can disclose data or change files before an operation completes. Cancellation cannot undo those effects. Enable this mode only with trusted Claude settings and hooks. Keep the default tools-off profile for untrusted inputs, or use an isolated, low-privilege account if the workload requires tools. [Opt-in plan](phase-1/milestone-14-claude-managed-tools-overview.md).
 - **Codex read-only access can disclose data.** The filesystem helper can read files in the workspace and explicitly listed folders and send their contents to the model service. Keep these roots narrow. Avoid exposing your home directory, `/`, login files, or secrets. Web queries can also reveal private content even in cached mode. Keep search off for profiles that can read private files. MCP resource reads may occur without corresponding tool events.
 - **Prompts, file contents, tool results, and model output are untrusted.** Indirect prompt injection can steer a model toward reading or disclosing data it can access. Validate output before your application acts on it. Cancellation or a tool-policy violation can leave effects that already occurred.
 - **Keep private data out of support logs.** Log statuses, diagnostic names, and timings. Review any shared profile details, paths, output, and raw provider logs for secrets and user content. Use synthetic prompts and files to reproduce issues.

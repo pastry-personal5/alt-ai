@@ -1,14 +1,21 @@
-//! Claude Code's print route.
+//! Claude Code print mode over stdio.
 
+use super::cli::{ProfileRules, login_paths, resolve_cli, restrict_cli};
+use crate::CliConfig;
 use crate::{
-    CheckReport, Diagnostic, Error, FinalStatus, OutputMode, Part, Provider, StageStatus,
-    ToolStatus, Transport,
-    cli::joined_prompt,
-    profile::{ProvenTools, ResolvedProfile, Version, check_tools, tool_stage},
-    runtime::{Adapter, AdapterCheck, Exchange, Record, RecordKind, SessionWork, Task, Work},
-    transport::{CliPipe, probe},
+    CheckReport, ConnectorId, Diagnostic, Error, FinalStatus, OutputMode, Part, StageStatus,
+    ToolStatus,
+    connector::cli::{ProvenTools, Version, check_tools, tool_stage},
+    connector::cli::{account_prompt, joined_prompt, prompt_start},
+    connector::{
+        Connector, ConnectorCheck, ConnectorEvent, ConnectorEventKind, Exchange, SessionSetup,
+        Task, Turn,
+    },
+    profile::ResolvedProfile,
+    transport::{CliPipe, ProcessLaunch, probe},
 };
 use serde_json::{Value, json};
+use std::path::PathBuf;
 use std::{
     collections::{BTreeSet, HashMap, VecDeque},
     ffi::OsString,
@@ -69,7 +76,7 @@ fn arguments(model: &str, tools: &BTreeSet<String>, settings: &Value) -> Vec<OsS
 async fn version(profile: &ResolvedProfile) -> Option<(String, Version)> {
     let (status, output) = tokio::time::timeout(
         profile.profile.limits.startup / 2,
-        probe(profile, &["--version".into()], &environment()),
+        probe(launch(profile, &environment()), &["--version".into()]),
     )
     .await
     .ok()?
@@ -81,7 +88,11 @@ async fn version(profile: &ResolvedProfile) -> Option<(String, Version)> {
 }
 
 async fn authentication(profile: &ResolvedProfile) -> StageStatus {
-    let Ok((exit, bytes)) = probe(profile, &["auth".into(), "status".into()], &environment()).await
+    let Ok((exit, bytes)) = probe(
+        launch(profile, &environment()),
+        &["auth".into(), "status".into()],
+    )
+    .await
     else {
         return StageStatus::Unknown;
     };
@@ -95,19 +106,19 @@ async fn authentication(profile: &ResolvedProfile) -> StageStatus {
     }
 }
 
-impl Adapter for Claude {
-    fn transport(&self) -> Transport {
-        Transport::ClaudePrint
+impl Connector for Claude {
+    fn id(&self) -> ConnectorId {
+        ConnectorId::ClaudePrint
     }
 
-    fn check<'a>(&'a self, profile: &'a ResolvedProfile) -> Task<'a, AdapterCheck> {
+    fn check<'a>(&'a self, profile: &'a ResolvedProfile) -> Task<'a, ConnectorCheck> {
         Box::pin(check_profile(profile, PROVEN_TOOLS))
     }
 
-    fn open(&self, work: Work) -> Task<'_, Result<Box<dyn Exchange>, Diagnostic>> {
+    fn open(&self, turn: Turn) -> Task<'_, Result<Box<dyn Exchange>, Diagnostic>> {
         Box::pin(async move {
-            admit_tools(&work.profile, PROVEN_TOOLS).await?;
-            if !work
+            admit_tools(&turn.profile, PROVEN_TOOLS).await?;
+            if !turn
                 .profile
                 .policy()
                 .expect("CLI policy")
@@ -118,18 +129,18 @@ impl Adapter for Claude {
                 return Err(Diagnostic::ToolUnavailable);
             }
             open_print(
-                work,
+                turn,
                 &json!({"permissions":{"blockReadsOutsideWorkingDirectories":true}}),
             )
         })
     }
 
-    fn session(&self, _: SessionWork) -> Task<'_, Result<String, Error>> {
+    fn session(&self, _: SessionSetup) -> Task<'_, Result<String, Error>> {
         Box::pin(async { Err(Error::SessionUnavailable) })
     }
 }
 
-async fn check_profile(profile: &ResolvedProfile, proven: &ProvenTools) -> AdapterCheck {
+async fn check_profile(profile: &ResolvedProfile, proven: &ProvenTools) -> ConnectorCheck {
     let started = std::time::Instant::now();
     let version = version(profile).await;
     let mut report = CheckReport {
@@ -158,7 +169,7 @@ async fn check_profile(profile: &ResolvedProfile, proven: &ProvenTools) -> Adapt
             .await
             .unwrap_or(StageStatus::Unknown);
     }
-    AdapterCheck {
+    ConnectorCheck {
         report,
         evidence: Vec::new(),
     }
@@ -176,12 +187,12 @@ async fn admit_tools(profile: &ResolvedProfile, proven: &ProvenTools) -> Result<
     }
 }
 
-fn open_print(work: Work, settings: &Value) -> Result<Box<dyn Exchange>, Diagnostic> {
-    let limits = &work.profile.profile.limits;
-    if work.compact
-        || work.native_session.is_some()
-        || work.request.output != OutputMode::Text
-        || work
+fn open_print(turn: Turn, settings: &Value) -> Result<Box<dyn Exchange>, Diagnostic> {
+    let limits = &turn.profile.profile.limits;
+    if turn.compact
+        || turn.native_session.is_some()
+        || turn.request.output != OutputMode::Text
+        || turn
             .request
             .messages
             .iter()
@@ -190,22 +201,21 @@ fn open_print(work: Work, settings: &Value) -> Result<Box<dyn Exchange>, Diagnos
     {
         return Err(Diagnostic::TransportFailed);
     }
-    let prompt = joined_prompt(&work.request, Provider::Claude, limits.request_bytes)
-        .map_err(|_| Diagnostic::TransportFailed)?;
+    let prompt =
+        prompt(&turn.request, limits.request_bytes).map_err(|_| Diagnostic::TransportFailed)?;
     let cleanup = limits
         .cleanup
-        .choose(work.request.limits.cleanup)
+        .choose(turn.request.limits.cleanup)
         .map_err(|_| Diagnostic::TransportFailed)?
         * 3
         / 4;
-    let tools = &work.profile.policy().expect("CLI policy").allowed_tools;
+    let tools = &turn.profile.policy().expect("CLI policy").allowed_tools;
     let pipe = CliPipe::spawn(
-        &work.profile,
-        &arguments(&work.model, tools, settings),
-        &environment(),
+        launch(&turn.profile, &environment()),
+        &arguments(&turn.model, tools, settings),
     )
     .map_err(|_| Diagnostic::TransportFailed)?;
-    Ok(Box::new(ClaudeExchange::new(pipe, work, prompt, cleanup)))
+    Ok(Box::new(ClaudeExchange::new(pipe, turn, prompt, cleanup)))
 }
 
 struct ClaudeExchange {
@@ -219,7 +229,7 @@ struct ClaudeExchange {
     stopping: bool,
     ended: bool,
     terminal: Option<(FinalStatus, Option<Diagnostic>)>,
-    records: VecDeque<Record>,
+    records: VecDeque<ConnectorEvent>,
     allowed_tools: BTreeSet<String>,
     registered_tools: BTreeSet<String>,
     calls: HashMap<String, ToolCall>,
@@ -262,12 +272,12 @@ fn unavailable_tool(block: &Value) -> Option<(&str, &str)> {
 }
 
 impl ClaudeExchange {
-    fn new(pipe: CliPipe, work: Work, prompt: String, cleanup: Duration) -> Self {
+    fn new(pipe: CliPipe, turn: Turn, prompt: String, cleanup: Duration) -> Self {
         Self {
             pipe,
             prompt: Some(prompt.into_bytes()),
             cleanup,
-            operation_id: work.operation_id,
+            operation_id: turn.operation_id,
             session: None,
             model: None,
             streamed_text: false,
@@ -275,7 +285,7 @@ impl ClaudeExchange {
             ended: false,
             terminal: None,
             records: Default::default(),
-            allowed_tools: work
+            allowed_tools: turn
                 .profile
                 .policy()
                 .expect("CLI policy")
@@ -287,23 +297,23 @@ impl ClaudeExchange {
         }
     }
 
-    fn push(&mut self, kind: RecordKind) {
-        self.records.push_back(Record { bytes: 0, kind });
+    fn push(&mut self, kind: ConnectorEventKind) {
+        self.records.push_back(ConnectorEvent { bytes: 0, kind });
     }
 
-    fn proposal(&mut self, block: &Value) -> RecordKind {
+    fn proposal(&mut self, block: &Value) -> ConnectorEventKind {
         let (Some(id), Some(name)) = (tool_field(&block["id"]), tool_field(&block["name"])) else {
-            return RecordKind::Violation;
+            return ConnectorEventKind::Violation;
         };
         if let Some(call) = self.calls.get(id) {
             return if call.name.as_deref() == Some(name) {
-                RecordKind::Other
+                ConnectorEventKind::Other
             } else {
-                RecordKind::Violation
+                ConnectorEventKind::Violation
             };
         }
         if self.calls.len() >= MAX_TOOL_CALLS {
-            return RecordKind::Violation;
+            return ConnectorEventKind::Violation;
         }
         self.calls.insert(
             id.to_owned(),
@@ -313,18 +323,18 @@ impl ClaudeExchange {
             },
         );
         if self.registered_tools.contains(name) {
-            RecordKind::Tool {
+            ConnectorEventKind::Tool {
                 name: name.to_owned(),
                 status: ToolStatus::Started,
             }
         } else {
-            RecordKind::Other
+            ConnectorEventKind::Other
         }
     }
 
-    fn denial(&mut self, id: &Value, reported_name: Option<&str>) -> RecordKind {
+    fn denial(&mut self, id: &Value, reported_name: Option<&str>) -> ConnectorEventKind {
         let Some(id) = tool_field(id) else {
-            return RecordKind::Violation;
+            return ConnectorEventKind::Violation;
         };
         if let Some(call) = self.calls.get_mut(id) {
             if call
@@ -333,12 +343,12 @@ impl ClaudeExchange {
                 .zip(reported_name)
                 .is_some_and(|(expected, actual)| expected != actual)
             {
-                return RecordKind::Violation;
+                return ConnectorEventKind::Violation;
             }
             return match call.state {
                 CallState::Proposed | CallState::ErrorResult => {
                     call.state = CallState::Denied;
-                    RecordKind::Denied {
+                    ConnectorEventKind::Denied {
                         tool: call
                             .name
                             .as_ref()
@@ -350,13 +360,13 @@ impl ClaudeExchange {
                     if call.name.is_none() {
                         call.name = reported_name.map(str::to_owned);
                     }
-                    RecordKind::Other
+                    ConnectorEventKind::Other
                 }
-                CallState::Running | CallState::Finished => RecordKind::Violation,
+                CallState::Running | CallState::Finished => ConnectorEventKind::Violation,
             };
         }
         if self.calls.len() >= MAX_TOOL_CALLS {
-            return RecordKind::Violation;
+            return ConnectorEventKind::Violation;
         }
         self.calls.insert(
             id.to_owned(),
@@ -365,63 +375,63 @@ impl ClaudeExchange {
                 state: CallState::Denied,
             },
         );
-        RecordKind::Denied { tool: None }
+        ConnectorEventKind::Denied { tool: None }
     }
 
-    fn reported_denial(&mut self, frame: &Value) -> RecordKind {
+    fn reported_denial(&mut self, frame: &Value) -> ConnectorEventKind {
         let name = tool_field(&frame["tool_name"]);
         if frame.get("tool_name").is_some() && name.is_none() {
-            return RecordKind::Violation;
+            return ConnectorEventKind::Violation;
         }
         self.denial(&frame["tool_use_id"], name)
     }
 
-    fn tool_progress(&mut self, frame: &Value) -> RecordKind {
+    fn tool_progress(&mut self, frame: &Value) -> ConnectorEventKind {
         let Some(call) = tool_field(&frame["tool_use_id"]).and_then(|id| self.calls.get_mut(id))
         else {
-            return RecordKind::Violation;
+            return ConnectorEventKind::Violation;
         };
         let Some(name) = tool_field(&frame["tool_name"]) else {
-            return RecordKind::Violation;
+            return ConnectorEventKind::Violation;
         };
         if call.name.as_deref() != Some(name)
             || !self.registered_tools.contains(name)
             || !matches!(call.state, CallState::Proposed | CallState::Running)
         {
-            return RecordKind::Violation;
+            return ConnectorEventKind::Violation;
         }
         call.state = CallState::Running;
-        RecordKind::Progress
+        ConnectorEventKind::Progress
     }
 
-    fn execution(&mut self, block: &Value) -> RecordKind {
+    fn execution(&mut self, block: &Value) -> ConnectorEventKind {
         let Some(call) = tool_field(&block["tool_use_id"]).and_then(|id| self.calls.get_mut(id))
         else {
-            return RecordKind::Violation;
+            return ConnectorEventKind::Violation;
         };
         let Some(name) = call
             .name
             .as_ref()
             .filter(|name| self.registered_tools.contains(*name))
         else {
-            return RecordKind::Violation;
+            return ConnectorEventKind::Violation;
         };
         if !matches!(call.state, CallState::Proposed | CallState::Running)
             || block
                 .get("is_error")
                 .is_some_and(|field| !field.is_boolean())
         {
-            return RecordKind::Violation;
+            return ConnectorEventKind::Violation;
         }
         let is_error = block["is_error"].as_bool();
         if is_error == Some(true) && call.state == CallState::Proposed {
             // An error may precede a definitive denial in the terminal summary.
             // A correlated progress record establishes that execution began.
             call.state = CallState::ErrorResult;
-            return RecordKind::Other;
+            return ConnectorEventKind::Other;
         }
         call.state = CallState::Finished;
-        RecordKind::Tool {
+        ConnectorEventKind::Tool {
             name: name.clone(),
             status: ToolStatus::Finished {
                 succeeded: is_error.map(|error| !error),
@@ -429,7 +439,7 @@ impl ClaudeExchange {
         }
     }
 
-    fn tool_results(&mut self, blocks: &[Value], summary: &Value) -> RecordKind {
+    fn tool_results(&mut self, blocks: &[Value], summary: &Value) -> ConnectorEventKind {
         // The frame-level copy names one message even when results are batched.
         let summary_matches = blocks.iter().any(|block| {
             block["type"] == "tool_result"
@@ -447,20 +457,20 @@ impl ClaudeExchange {
                 }
                 _ => self.execution(block),
             };
-            if matches!(kind, RecordKind::Violation) {
+            if matches!(kind, ConnectorEventKind::Violation) {
                 violation = true;
-            } else if !matches!(kind, RecordKind::Other) {
+            } else if !matches!(kind, ConnectorEventKind::Other) {
                 self.push(kind);
             }
         }
         if violation {
-            RecordKind::Violation
+            ConnectorEventKind::Violation
         } else {
-            RecordKind::Other
+            ConnectorEventKind::Other
         }
     }
 
-    fn decode(&mut self, frame: &Value) -> Result<RecordKind, Diagnostic> {
+    fn decode(&mut self, frame: &Value) -> Result<ConnectorEventKind, Diagnostic> {
         let kind = frame["type"].as_str().ok_or(Diagnostic::InvalidTerminal)?;
         if kind == "system" && frame["subtype"] == "init" {
             if self.session.is_some() || self.terminal.is_some() {
@@ -476,25 +486,25 @@ impl ClaudeExchange {
             self.session = Some(required("session_id")?);
             self.model = Some(required("model")?);
             let Some(tools) = frame["tools"].as_array() else {
-                return Ok(RecordKind::Violation);
+                return Ok(ConnectorEventKind::Violation);
             };
             if frame["mcp_servers"]
                 .as_array()
                 .is_none_or(|items| !items.is_empty())
                 || !frame["parent_tool_use_id"].is_null()
             {
-                return Ok(RecordKind::Violation);
+                return Ok(ConnectorEventKind::Violation);
             }
             for name in tools {
                 let Some(name) = name
                     .as_str()
                     .filter(|name| self.allowed_tools.contains(*name))
                 else {
-                    return Ok(RecordKind::Violation);
+                    return Ok(ConnectorEventKind::Violation);
                 };
                 self.registered_tools.insert(name.to_owned());
             }
-            return Ok(RecordKind::Accepted);
+            return Ok(ConnectorEventKind::Accepted);
         }
         if !frame["parent_tool_use_id"].is_null()
             || (kind == "system"
@@ -510,7 +520,7 @@ impl ClaudeExchange {
                     )
                 ))
         {
-            return Ok(RecordKind::Violation);
+            return Ok(ConnectorEventKind::Violation);
         }
         let matches_session = self
             .session
@@ -542,10 +552,10 @@ impl ClaudeExchange {
         if (tool_start || tool_blocks || denial || tool_input || kind == "tool_progress")
             && (!matches_session || self.terminal.is_some())
         {
-            return Ok(RecordKind::Violation);
+            return Ok(ConnectorEventKind::Violation);
         }
         if !matches_session {
-            return Ok(RecordKind::Other);
+            return Ok(ConnectorEventKind::Other);
         }
         if denial {
             return Ok(self.reported_denial(frame));
@@ -563,18 +573,18 @@ impl ClaudeExchange {
             if kind == "assistant" {
                 for block in blocks.iter().filter(|block| block["type"] == "tool_use") {
                     match self.proposal(block) {
-                        RecordKind::Violation => return Ok(RecordKind::Violation),
-                        RecordKind::Other => (),
+                        ConnectorEventKind::Violation => return Ok(ConnectorEventKind::Violation),
+                        ConnectorEventKind::Other => (),
                         record => self.push(record),
                     }
                 }
             }
         }
         if kind != "stream_event" {
-            return Ok(RecordKind::Other);
+            return Ok(ConnectorEventKind::Other);
         }
         if event["type"] != "content_block_delta" {
-            return Ok(RecordKind::Other);
+            return Ok(ConnectorEventKind::Other);
         }
         let delta = &event["delta"];
         match delta["type"].as_str() {
@@ -584,14 +594,14 @@ impl ClaudeExchange {
             Some("text_delta") => {
                 let text = delta["text"].as_str().ok_or(Diagnostic::InvalidTerminal)?;
                 self.streamed_text |= !text.is_empty();
-                Ok(RecordKind::Text(text.to_owned()))
+                Ok(ConnectorEventKind::Text(text.to_owned()))
             }
-            Some("thinking_delta") => Ok(RecordKind::Progress),
-            _ => Ok(RecordKind::Other),
+            Some("thinking_delta") => Ok(ConnectorEventKind::Progress),
+            _ => Ok(ConnectorEventKind::Other),
         }
     }
 
-    fn result(&mut self, frame: &Value) -> Result<RecordKind, Diagnostic> {
+    fn result(&mut self, frame: &Value) -> Result<ConnectorEventKind, Diagnostic> {
         let is_error = frame["is_error"]
             .as_bool()
             .ok_or(Diagnostic::InvalidTerminal)?;
@@ -614,12 +624,12 @@ impl ClaudeExchange {
         self.terminal = Some(status);
         if let Some(denials) = frame.get("permission_denials") {
             let Some(denials) = denials.as_array() else {
-                return Ok(RecordKind::Violation);
+                return Ok(ConnectorEventKind::Violation);
             };
             for denial in denials {
                 match self.reported_denial(denial) {
-                    RecordKind::Violation => return Ok(RecordKind::Violation),
-                    RecordKind::Other => (),
+                    ConnectorEventKind::Violation => return Ok(ConnectorEventKind::Violation),
+                    ConnectorEventKind::Other => (),
                     record => self.push(record),
                 }
             }
@@ -634,23 +644,23 @@ impl ClaudeExchange {
                             .is_some_and(|name| self.allowed_tools.contains(name)))
             })
         {
-            return Ok(RecordKind::Violation);
+            return Ok(ConnectorEventKind::Violation);
         }
         if !self.streamed_text
             && status.0 == FinalStatus::Completed
             && let Some(text) = frame["result"].as_str()
         {
-            self.push(RecordKind::Text(text.to_owned()));
+            self.push(ConnectorEventKind::Text(text.to_owned()));
         }
-        Ok(RecordKind::Progress)
+        Ok(ConnectorEventKind::Progress)
     }
 
-    async fn read(&mut self) -> Result<Option<Record>, Diagnostic> {
+    async fn read(&mut self) -> Result<Option<ConnectorEvent>, Diagnostic> {
         if let Some(bytes) = self.pipe.next().await? {
             let frame = serde_json::from_slice(&bytes).map_err(|_| Diagnostic::InvalidTerminal)?;
             let kind = self.decode(&frame)?;
-            self.violation |= matches!(kind, RecordKind::Violation);
-            Ok(Some(Record {
+            self.violation |= matches!(kind, ConnectorEventKind::Violation);
+            Ok(Some(ConnectorEvent {
                 bytes: bytes.len(),
                 kind,
             }))
@@ -665,9 +675,9 @@ impl ClaudeExchange {
                 diagnostic = Some(Diagnostic::TransportFailed);
             }
             self.ended = true;
-            Ok(Some(Record {
+            Ok(Some(ConnectorEvent {
                 bytes: 0,
-                kind: RecordKind::Terminal {
+                kind: ConnectorEventKind::Terminal {
                     operation_id: self.operation_id,
                     status,
                     effective_model: self.model.take(),
@@ -679,7 +689,7 @@ impl ClaudeExchange {
 }
 
 impl Exchange for ClaudeExchange {
-    fn next(&mut self) -> Task<'_, Result<Option<Record>, Diagnostic>> {
+    fn next(&mut self) -> Task<'_, Result<Option<ConnectorEvent>, Diagnostic>> {
         Box::pin(async move {
             if let Some(prompt) = self.prompt.take() {
                 self.pipe.queue_prompt(prompt);
@@ -716,3 +726,53 @@ impl Exchange for ClaudeExchange {
 
 #[cfg(test)]
 mod tests;
+
+const PROFILE_RULES: ProfileRules = ProfileRules {
+    config_variable: "CLAUDE_CONFIG_DIR",
+    default_dir: ".claude",
+    extra_login_file: Some(".claude.json"),
+    allow_tools: true,
+    unset_default: true,
+};
+
+pub(super) fn resolve_config(config: &mut CliConfig) -> Result<(), Error> {
+    resolve_cli(config)?;
+    restrict_cli(config, &PROFILE_RULES)
+}
+
+pub(super) fn protected_paths(config: &CliConfig) -> Vec<PathBuf> {
+    login_paths(config, &PROFILE_RULES)
+}
+
+pub(super) fn launch<'a>(
+    profile: &'a ResolvedProfile,
+    overlay: &'a [(OsString, OsString)],
+) -> ProcessLaunch<'a> {
+    let crate::ConnectorConfig::Claude(cli) = &profile.profile.config else {
+        unreachable!("runtime selected the Claude connector");
+    };
+    ProcessLaunch {
+        cli,
+        limits: &profile.profile.limits,
+        overlay,
+        final_variable: None,
+    }
+}
+
+fn prompt(request: &crate::Request, limit: usize) -> Result<String, Error> {
+    let prompt = joined_prompt(request, limit.min(10 * 1024 * 1024))?;
+    // Print mode exits before init on empty input, which would surface as Uncertain.
+    if prompt_start(&prompt).is_empty() || prompt.contains('@') {
+        return Err(Error::InvalidRequest);
+    }
+    Ok(prompt)
+}
+
+pub(super) fn validate_request(
+    request: &crate::Request,
+    size: usize,
+    limit: usize,
+) -> Result<usize, Error> {
+    prompt(request, limit)?;
+    account_prompt(request, size, limit)
+}

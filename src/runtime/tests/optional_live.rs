@@ -1,8 +1,6 @@
 //! Opt-in public connector checks for exact optional capability scopes.
 use super::*;
-use crate::{
-    ProviderOptions, ReasoningEffort, media::RED_PNG as RED, transport::tests::FixtureDirs,
-};
+use crate::{ProviderOptions, ReasoningEffort, media::RED_PNG as RED, testing::FixtureDirs};
 use serde_json::json;
 use std::{env, path::PathBuf};
 
@@ -12,7 +10,7 @@ fn codex_profile(dirs: &FixtureDirs, persistent: bool) -> Profile {
         id: "codex-optional-live".into(),
         revision: 1,
         model: "gpt-5.6-luna".into(),
-        config: ProfileConfig::Codex(CodexProfileConfig {
+        config: ConnectorConfig::Codex(CodexConfig {
             cli: CliConfig {
                 executable: required("ALT_AI_CODEX_BIN"),
                 search_path: env::split_paths(&env::var_os("PATH").unwrap()).collect(),
@@ -45,7 +43,7 @@ fn text_request(prompt: &str) -> Request {
     }
 }
 
-async fn schema(connector: &Connector, profile: Profile, request: Request) {
+async fn schema(connector: &Client, profile: Profile, request: Request) {
     let report = connector.check(&profile).await;
     assert!(
         report
@@ -54,7 +52,7 @@ async fn schema(connector: &Connector, profile: Profile, request: Request) {
         "{report:?}"
     );
     let operation = connector
-        .run_once(profile.clone(), request.clone())
+        .run(profile.clone(), request.clone())
         .await
         .unwrap();
     let mut events = operation.events().unwrap();
@@ -73,7 +71,7 @@ async fn schema(connector: &Connector, profile: Profile, request: Request) {
     assert_eq!(outcome.structured, Some(json!({"marker":"SYNTHETIC"})));
     assert_eq!(serde_json::from_str(&provisional).ok(), outcome.structured);
     let outcome = connector
-        .run_once(profile, request)
+        .run(profile, request)
         .await
         .unwrap()
         .result()
@@ -94,7 +92,7 @@ fn schema_output() -> OutputMode {
 async fn codex_schema_live() {
     let dirs = FixtureDirs::new();
     schema(
-        &Connector::new(),
+        &Client::new(),
         codex_profile(&dirs, false),
         Request {
             output: schema_output(),
@@ -109,7 +107,7 @@ async fn codex_schema_live() {
 async fn codex_images_live() {
     let dirs = FixtureDirs::new();
     let profile = codex_profile(&dirs, false);
-    let connector = Connector::new();
+    let connector = Client::new();
     let report = connector.check(&profile).await;
     assert!(
         report
@@ -125,7 +123,7 @@ async fn codex_images_live() {
             media_type: "image/png".into(),
         });
         let outcome = connector
-            .run_once(profile.clone(), request)
+            .run(profile.clone(), request)
             .await
             .unwrap()
             .result()
@@ -154,7 +152,7 @@ async fn codex_images_live() {
         });
     }
     let outcome = connector
-        .run_once(profile, request)
+        .run(profile, request)
         .await
         .unwrap()
         .result()
@@ -174,7 +172,7 @@ async fn codex_images_live() {
 async fn codex_retained_live() {
     let dirs = FixtureDirs::new();
     let profile = codex_profile(&dirs, true);
-    let connector = Connector::new();
+    let connector = Client::new();
     let report = connector.check(&profile).await;
     assert!(
         report
@@ -187,7 +185,7 @@ async fn codex_retained_live() {
         .await
         .unwrap();
     let seeded = session
-        .send(text_request(
+        .run(text_request(
             "Remember marker AZURE-TULIP-28 in this conversation. Reply only OK.",
         ))
         .await
@@ -205,7 +203,7 @@ async fn codex_retained_live() {
     assert!(session.handle().unwrap() == handle);
     let prompt = "Reply only with the exact marker I asked you to remember. If absent, reply NONE.";
     let remembered = session
-        .send(text_request(prompt))
+        .run(text_request(prompt))
         .await
         .unwrap()
         .result()
@@ -224,7 +222,7 @@ async fn codex_retained_live() {
             compacted.outcome
         );
         let remembered = session
-            .send(text_request(prompt))
+            .run(text_request(prompt))
             .await
             .unwrap()
             .result()
@@ -235,7 +233,7 @@ async fn codex_retained_live() {
     let replacement = session.clear().await.unwrap();
     assert!(replacement.handle().unwrap() != handle);
     let fresh = replacement
-        .send(text_request(prompt))
+        .run(text_request(prompt))
         .await
         .unwrap()
         .result()
@@ -243,7 +241,7 @@ async fn codex_retained_live() {
     assert_eq!(fresh.status, FinalStatus::Completed, "{fresh:?}");
     assert!(fresh.text.contains("NONE"));
     let operation = replacement
-        .send(text_request("Count from 1 to 600, one number per line."))
+        .run(text_request("Count from 1 to 600, one number per line."))
         .await
         .unwrap();
     let mut events = operation.events().unwrap();
@@ -280,13 +278,13 @@ async fn ollama_images_live() {
         id: "ollama-optional-live".into(),
         revision: 1,
         model: "qwen3.6:35b-a3b".into(),
-        config: ProfileConfig::Ollama(OllamaProfileConfig {
+        config: ConnectorConfig::Ollama(OllamaConfig {
             endpoint: "http://127.0.0.1:8186".into(),
             credential: None,
         }),
         limits: Limits::default(),
     };
-    let connector = Connector::new();
+    let connector = Client::new();
     let report = connector.check(&profile).await;
     assert!(
         report
@@ -310,7 +308,7 @@ async fn ollama_images_live() {
             media_type: "image/png".into(),
         });
         let outcome = connector
-            .run_once(profile.clone(), request)
+            .run(profile.clone(), request)
             .await
             .unwrap()
             .result()

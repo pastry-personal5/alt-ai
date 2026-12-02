@@ -6,6 +6,8 @@ Add a Codex App Server adapter and warm process pool behind the existing `Adapte
 
 Start implementation after the [overview prerequisites](milestone-06-codex-app-server-overview.md#prerequisites) are complete. Use the installed reference CLI to generate the App Server JSON Schema for offline fixtures. The generated schema describes the wire types for that release. The [official App Server guide](https://developers.openai.com/codex/app-server/) describes the lifecycle, and the [findings](milestone-06-codex-app-server-findings.md) record observed behavior.
 
+Implementation steps record the source layout and API at the time of this milestone. For the current modules and public contract, see [Software architecture](../architecture.md). For renamed APIs and selector changes, see [P1-M13](milestone-13-refactoring-architecture.md).
+
 ## Global constraints
 
 - Don't add or change dependencies or build tools.
@@ -69,7 +71,7 @@ The owner approved these as part of the plan.
 | `src/transport.rs` | Let each operation reset the CLI pipe's framing limits. Remove `allow(dead_code)` where the code is now used. |
 | `src/runtime/tests.rs`, `src/transport/tests.rs` | Update Codex profile values and tests affected by the new adapter or role rules. Test `AdapterUnavailable` with an empty adapter list. |
 
-The shared CLI pipe provides `CliPipe::spawn`, `scripted`, `queue_prompt`, `queue_control`, `next`, `buffered`, and `shutdown`, plus `RecordDecoder` and the shared approval, denial, and violation records. Use these from [transport.rs](../../src/transport.rs) and [runtime.rs](../../src/runtime.rs). Reuse the child environment and typed `CODEX_HOME` handling. P1-M6 used the [shared cleanup evidence](evidence/offline-fixtures.md#p1-m5-cases) before P1-M5 live qualification.
+The shared CLI pipe provides `CliPipe::spawn`, `scripted`, `queue_prompt`, `queue_control`, `next`, `buffered`, and `shutdown`, plus `RecordDecoder` and the shared approval, denial, and violation records. Use these from the [CLI pipe](../../src/transport/pipe.rs) and [connector contract](../../src/connector.rs). Reuse the child environment and typed `CODEX_HOME` handling. P1-M6 used the [shared cleanup evidence](evidence/offline-fixtures.md#p1-m5-cases) before P1-M5 live qualification.
 
 ## Public API and profile scope
 

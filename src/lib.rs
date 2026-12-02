@@ -1,18 +1,19 @@
-//! Asynchronous connector contracts for application-managed AI requests.
+//! Asynchronous client and connector contracts for application-managed AI requests.
 
 mod api;
-mod claude;
-mod cli;
-mod codex;
+mod client;
+mod connector;
 mod media;
-mod ollama;
 mod operation;
 mod profile;
-mod qwen;
 mod runtime;
+mod session;
 mod transport;
 
+#[cfg(test)]
+mod testing;
+
 pub use api::*;
+pub use client::Client;
 pub use operation::{EventStream, Operation};
-pub use profile::*;
-pub use runtime::{Connector, Session};
+pub use session::{CompactOptions, CompactOutcome, Session, SessionHandle, SessionOptions};

@@ -28,7 +28,17 @@ cargo test
 
 ## Live tests
 
-Where possible, run live tests with GPT-5.6-Luna or Sonnet 4.6. Use the one the route can serve, such as GPT-5.6-Luna for Codex and Sonnet 4.6 for Claude Code. If a route can serve neither, record the model you used in the test's evidence.
+Where possible, run live tests with GPT-5.6-Luna or Sonnet 4.6. Use the one the connector can serve, such as GPT-5.6-Luna for Codex and Sonnet 4.6 for Claude Code. If a connector can serve neither, record the model you used in the test's evidence.
+
+## Adding a connector
+
+The built-in registry supplies the connectors used by `Client::new()` and `Client::with_credentials()`. The [test-only Echo connector](../src/connector/echo/mod.rs) exercises that path with one-shot and streaming requests.
+
+1. Add a module under [`src/connector/`](../src/connector) and implement the private `Connector` and `Exchange` contracts. Own the connector’s profile, request, launch, and protocol rules there. Reuse the runtime for admission, cancellation, and final outcome publication. Use the shared transport for bounded I/O and cleanup.
+2. Add a `ConnectorId` in [`src/api/request.rs`](../src/api/request.rs), then add the configuration variant and its provider and connector identity projections in [`src/api/profile.rs`](../src/api/profile.rs). Add a `Provider` variant for a new provider. Extend `ProviderOptions` and its model projection only when the provider needs typed request options.
+3. Register the built-in in [`src/connector.rs`](../src/connector.rs) and handle its configuration in each exhaustive dispatch match. Select the connector’s profile resolution, message and request checks, scope and tool-policy projections, and terminal reconciliation rule through those matches. Protocol specifics belong in the connector module.
+4. Add scripted peers or sanitized wire fixtures that exercise readiness and the public `Client` lifecycle. Cover one-shot text, streaming and final reconciliation, limits, failure mapping, cancellation, and cleanup. Update the [offline fixture inventory](phase-1/evidence/offline-fixtures.md).
+5. Record the installed version, model, and profile scope in the [support matrix](phase-1/evidence/README.md). Advertise optional capabilities when the applicable live evidence qualifies them. Document setup and provider-specific behavior in the [user guide](user-guide.md).
 
 ## Commit messages
 

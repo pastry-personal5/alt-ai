@@ -1,5 +1,5 @@
 use super::catalog::Catalog;
-use crate::{Diagnostic, Limits, profile::Version, transport::CliPipe};
+use crate::{Diagnostic, Limits, connector::cli::Version, transport::CliPipe};
 use serde_json::{Value, json};
 use std::{
     collections::{HashSet, VecDeque},

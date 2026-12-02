@@ -4,6 +4,8 @@ Status: Active
 
 Extend the existing Qwen ACP preflight into a text exchange with stock Qwen Code. Qwen Code owns permissions for its built-in tools. The [shared CLI architecture](milestone-05-cli-connectors-architecture.md) defines the API and process lifecycle.
 
+Implementation steps record the source layout and API at the time of this milestone. For the current modules and public contract, see [Software architecture](../architecture.md). For renamed APIs and selector changes, see [P1-M13](milestone-13-refactoring-architecture.md).
+
 ## Launch and tool policy
 
 Launch the installed Qwen Code with `--acp --safe-mode --approval-mode default --chat-recording=false --model=<model>`. Keep the existing cleared environment and configuration directory handling. Pass `mcpServers: []` and advertise neither filesystem nor terminal client capabilities. Use Qwen's normal built-in tools in this launch mode and remove the version-specific tool exclusions.

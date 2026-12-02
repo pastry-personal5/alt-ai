@@ -1,0 +1,226 @@
+use crate::{ConnectorId, Error, Provider};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ffi::OsString,
+    path::PathBuf,
+    time::Duration,
+};
+
+/// Non-secret reference understood by the caller's credential configuration.
+#[derive(Clone, Eq, Hash, PartialEq)]
+pub struct CredentialRef(pub String);
+
+/// CLI launch settings captured by the caller.
+#[derive(Clone, Eq, Hash, PartialEq)]
+pub struct CliConfig {
+    /// Executable path, or a binary name resolved within the captured search path.
+    pub executable: PathBuf,
+    /// Captured executable search directories, in order.
+    pub search_path: Vec<PathBuf>,
+    /// Working directory for child processes.
+    pub workspace: PathBuf,
+    /// Captured absolute login home.
+    pub login_home: PathBuf,
+    /// Exact environment additions allowed by the caller.
+    ///
+    /// On macOS, set `USER` to the account name for `login_home` when using
+    /// Claude Code's existing login. The child environment is cleared before
+    /// these additions are applied. For Qwen Code, `QWEN_HOME` names the
+    /// configuration directory itself and defaults to `login_home/.qwen`.
+    pub environment: BTreeMap<OsString, OsString>,
+    /// Optional stable credential source reference.
+    pub credential: Option<CredentialRef>,
+    /// Policy for approval requests and native handle persistence.
+    pub policy: CliPolicy,
+}
+
+/// Effective permissions requested by a CLI profile.
+#[derive(Clone, Default, Eq, Hash, PartialEq)]
+pub struct CliPolicy {
+    /// Tool names managed by the connector. Qwen profiles require an empty set
+    /// and Qwen Code applies its own permissions to built-in tools.
+    pub allowed_tools: BTreeSet<String>,
+    /// Whether a native handle may outlive its local session.
+    pub allow_persistence: bool,
+}
+
+/// Settings for launching Codex App Server for one-shot text.
+///
+/// A connector can reuse a process for the same resolved profile and model.
+/// Each turn gets a new ephemeral thread. Increment the profile revision
+/// after changes to configuration, login, or executable contents at the same
+/// path. Allow `web_search` to request cached search.
+#[derive(Clone, Eq, Hash, PartialEq)]
+pub struct CodexConfig {
+    /// Common CLI launch configuration. Codex uses its own login. Leave
+    /// `credential` unset and supply no keys through the child environment.
+    pub cli: CliConfig,
+    /// Absolute existing directory for Codex configuration and state.
+    pub home: Option<PathBuf>,
+    /// Opts in to read-only filesystem MCP. The policy must allow both
+    /// `read_text_file` and `read_media_file`. Filesystem access is off by default.
+    pub filesystem: Option<CodexFilesystem>,
+}
+
+/// Filesystem access for an ephemeral Codex thread.
+///
+/// The server runs outside Codex's command sandbox. It can read files in the
+/// workspace and listed folders, including private files and login data, and
+/// send their contents to the model service. Resource reads do not emit tool
+/// events. When `web_search` is also allowed, file contents could enter search
+/// queries even in cached mode.
+#[derive(Clone, Eq, Hash, PartialEq)]
+pub struct CodexFilesystem {
+    /// Absolute path to a pinned, trusted executable supporting
+    /// `@modelcontextprotocol/server-filesystem` 2.4.1 launch options.
+    /// Increment the profile revision when replacing it at the same path.
+    pub command: PathBuf,
+    /// Additional absolute, readable directories. Symlinks are resolved.
+    pub extra_folders: Vec<PathBuf>,
+}
+
+/// Settings for the native Ollama chat connector.
+#[derive(Clone, Eq, Hash, PartialEq)]
+pub struct OllamaConfig {
+    /// Plain HTTP endpoint base URL. Credentials require a literal loopback IP.
+    pub endpoint: String,
+    /// Optional stable credential source reference.
+    pub credential: Option<CredentialRef>,
+}
+
+/// Connector-specific profile settings.
+#[derive(Clone, Eq, Hash, PartialEq)]
+#[non_exhaustive]
+pub enum ConnectorConfig {
+    /// Qwen Code ACP profile.
+    Qwen(CliConfig),
+    /// Claude Code print-mode profile.
+    Claude(CliConfig),
+    /// Codex App Server profile.
+    Codex(CodexConfig),
+    /// Ollama native chat profile.
+    Ollama(OllamaConfig),
+    #[cfg(test)]
+    Echo,
+}
+
+impl ConnectorConfig {
+    /// Returns the configured provider.
+    pub fn provider(&self) -> Provider {
+        match self {
+            Self::Qwen(_) => Provider::Qwen,
+            Self::Claude(_) => Provider::Claude,
+            Self::Codex(_) => Provider::Codex,
+            Self::Ollama(_) => Provider::Ollama,
+            #[cfg(test)]
+            Self::Echo => Provider::Echo,
+        }
+    }
+
+    /// Returns the configured connector identity.
+    pub fn connector(&self) -> ConnectorId {
+        match self {
+            Self::Qwen(_) => ConnectorId::QwenAcp,
+            Self::Claude(_) => ConnectorId::ClaudePrint,
+            Self::Codex(_) => ConnectorId::CodexAppServer,
+            Self::Ollama(_) => ConnectorId::OllamaChat,
+            #[cfg(test)]
+            Self::Echo => ConnectorId::Echo,
+        }
+    }
+}
+
+/// Default and maximum duration for a request-overridable budget.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TimeBudget {
+    /// Budget used when the request has no override.
+    pub default: Duration,
+    /// Largest allowed override.
+    pub ceiling: Duration,
+}
+
+impl TimeBudget {
+    pub(crate) fn choose(self, value: Option<Duration>) -> Result<Duration, Error> {
+        let value = value.unwrap_or(self.default);
+        if value.is_zero() || value > self.ceiling {
+            return Err(Error::InvalidRequest);
+        }
+        Ok(value)
+    }
+}
+
+/// Limits enforced at the boundaries of a connector operation.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Limits {
+    /// Maximum request content bytes, including the full encoded payload for optional modes.
+    pub request_bytes: usize,
+    /// Maximum bytes in one wire record.
+    pub record_bytes: usize,
+    /// Maximum cumulative wire bytes.
+    pub wire_bytes: usize,
+    /// Maximum bytes in accumulated result text or the serialized structured value.
+    pub result_bytes: usize,
+    /// Maximum retained stderr bytes per child.
+    pub stderr_bytes: usize,
+    /// Maximum buffered provisional event count.
+    pub event_count: usize,
+    /// Maximum buffered provisional payload bytes.
+    pub event_bytes: usize,
+    /// Maximum operations awaiting admission per profile.
+    pub queued: usize,
+    /// Maximum active operations per profile.
+    pub active: usize,
+    /// Maximum wait for admission.
+    pub queue_wait: Duration,
+    /// Maximum time for connector startup or connection.
+    pub startup: Duration,
+    /// Maximum time between meaningful progress observations.
+    pub no_progress: Duration,
+    /// Maximum time for an active operation.
+    pub wall_time: TimeBudget,
+    /// Time allowed to reconcile a stop.
+    pub stop_wait: TimeBudget,
+    /// Time allowed to clean up afterward.
+    pub cleanup: TimeBudget,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        let budget = |default, ceiling| TimeBudget {
+            default: Duration::from_secs(default),
+            ceiling: Duration::from_secs(ceiling),
+        };
+        Self {
+            request_bytes: 4 * 1024 * 1024,
+            record_bytes: 1024 * 1024,
+            wire_bytes: 32 * 1024 * 1024,
+            result_bytes: 4 * 1024 * 1024,
+            stderr_bytes: 8192,
+            event_count: 128,
+            event_bytes: 256 * 1024,
+            queued: 32,
+            active: 4,
+            queue_wait: Duration::from_secs(30),
+            startup: Duration::from_secs(15),
+            no_progress: Duration::from_secs(90),
+            wall_time: budget(300, 1800),
+            stop_wait: budget(5, 30),
+            cleanup: budget(5, 30),
+        }
+    }
+}
+
+/// Caller-owned connector configuration.
+#[derive(Clone)]
+pub struct Profile {
+    /// Stable caller-assigned identity.
+    pub id: String,
+    /// Revision to change when settings or provider state change in place.
+    pub revision: u64,
+    /// Requested default model.
+    pub model: String,
+    /// Typed connector configuration.
+    pub config: ConnectorConfig,
+    /// Resource limits for this profile.
+    pub limits: Limits,
+}

@@ -1,55 +1,54 @@
-use super::*;
-use crate::{CliConfig, CliPolicy, CodexProfileConfig, Limits, Profile};
+use super::{
+    pipe::{CANCEL_BYTES, CONTROL_BYTES, OBSERVE_INTERVAL, Peer},
+    process::{ChildPeer, Inspector, Process, SystemInspector, group_signal_result, signal_group},
+    records::WireRecordDecoder,
+    *,
+};
+use crate::Diagnostic;
+use crate::{CliConfig, CliPolicy, CodexConfig, ConnectorConfig, Limits, Profile};
+use crate::{connector::test_launch, profile::ResolvedProfile, testing::FixtureDirs};
 use std::{
     collections::BTreeMap,
     os::unix::process::ExitStatusExt,
     path::PathBuf,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, Ordering},
     },
 };
+use std::{ffi::OsString, io, process::ExitStatus, time::Duration};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::{
+    io::AsyncBufRead,
+    time::{sleep, timeout},
+};
+
+fn spawn_child(
+    profile: &ResolvedProfile,
+    args: &[OsString],
+    overlay: &[(OsString, OsString)],
+) -> io::Result<ChildPeer> {
+    ChildPeer::spawn(test_launch(profile, overlay), args)
+}
+
+fn spawn_pipe(
+    profile: &ResolvedProfile,
+    args: &[OsString],
+    overlay: &[(OsString, OsString)],
+) -> io::Result<CliPipe> {
+    CliPipe::spawn(test_launch(profile, overlay), args)
+}
+
+async fn run_probe(
+    profile: &ResolvedProfile,
+    args: &[OsString],
+    overlay: &[(OsString, OsString)],
+) -> Result<(ExitStatus, Vec<u8>), Diagnostic> {
+    probe(test_launch(profile, overlay), args).await
+}
 
 fn args(values: &[&str]) -> Vec<OsString> {
     values.iter().map(OsString::from).collect()
-}
-
-pub(crate) struct FixtureDirs {
-    pub(crate) root: PathBuf,
-    pub(crate) first: PathBuf,
-    pub(crate) second: PathBuf,
-}
-
-impl FixtureDirs {
-    pub(crate) fn new() -> Self {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let root = loop {
-            let next = NEXT.fetch_add(1, Ordering::Relaxed);
-            let path =
-                std::env::temp_dir().join(format!("alt-ai-fixture-{}-{next}", std::process::id()));
-            match std::fs::create_dir(&path) {
-                Ok(()) => break path,
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
-                Err(error) => panic!("fixture directory: {error}"),
-            }
-        };
-        let first = root.join("first home");
-        let second = root.join("second home");
-        std::fs::create_dir(&first).unwrap();
-        std::fs::create_dir(&second).unwrap();
-        Self {
-            root,
-            first,
-            second,
-        }
-    }
-}
-
-impl Drop for FixtureDirs {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.root);
-    }
 }
 
 fn codex_profile(dirs: &FixtureDirs, home: Option<PathBuf>) -> Profile {
@@ -57,7 +56,7 @@ fn codex_profile(dirs: &FixtureDirs, home: Option<PathBuf>) -> Profile {
         id: "fixture-profile".into(),
         revision: 0,
         model: "fixture-model".into(),
-        config: ProfileConfig::Codex(CodexProfileConfig {
+        config: ConnectorConfig::Codex(CodexConfig {
             cli: CliConfig {
                 executable: "/bin/sh".into(),
                 search_path: vec!["/bin".into(), "/usr/bin".into()],
@@ -87,7 +86,7 @@ async fn decodes_records_across_reads() {
     ];
     for fixture in fixtures {
         let (mut send, recv) = tokio::io::duplex(1);
-        let mut lines = Records::new(BufReader::new(recv), 100, 200);
+        let mut lines = WireRecords::new(BufReader::new(recv), 100, 200);
         let expected: serde_json::Value = serde_json::from_str(fixture).unwrap();
         let payload = format!("{fixture}\r\n");
         let ((), actual) = tokio::join!(
@@ -108,15 +107,15 @@ async fn decodes_records_across_reads() {
 #[tokio::test]
 async fn bounds_records_and_rejects_partial_framing() {
     assert_eq!(
-        Records::new(&b"abc\n"[..], 2, 16).next().await,
+        WireRecords::new(&b"abc\n"[..], 2, 16).next().await,
         Err(Diagnostic::RecordLimit)
     );
     assert_eq!(
-        Records::new(&b"abc\n"[..], 3, 3).next().await,
+        WireRecords::new(&b"abc\n"[..], 3, 3).next().await,
         Err(Diagnostic::WireLimit)
     );
     assert_eq!(
-        Records::new(&b"abc"[..], 3, 3).next().await,
+        WireRecords::new(&b"abc"[..], 3, 3).next().await,
         Err(Diagnostic::InvalidTerminal)
     );
 }
@@ -131,7 +130,7 @@ fn reports_the_first_exceeded_limit_across_chunk_boundaries() {
         (6, 9, Diagnostic::WireLimit),
     ] {
         for split in 0..=input.len() {
-            let mut decoder = RecordDecoder::new(record_limit, wire_limit);
+            let mut decoder = WireRecordDecoder::new(record_limit, wire_limit);
             let mut error = None;
             'chunks: for mut chunk in [&input[..split], &input[split..]] {
                 while !chunk.is_empty() {
@@ -156,7 +155,7 @@ async fn uses_profile_codex_home_for_probe_and_worker() {
     async fn observe(profile: &ResolvedProfile, role: &str) -> String {
         let command = r#"printf '%s\n%s\n%s\n' "$1" "${CODEX_HOME-unset}" "$HOME""#;
         let mut child =
-            ChildPeer::spawn(profile, &args(&["-c", command, "fixture", role]), &[]).unwrap();
+            spawn_child(profile, &args(&["-c", command, "fixture", role]), &[]).unwrap();
         let mut output = String::new();
         child
             .take_stdout()
@@ -233,7 +232,7 @@ async fn bounds_supervised_cleanup() {
     let dirs = FixtureDirs::new();
     let profile = ResolvedProfile::resolve(&codex_profile(&dirs, None)).unwrap();
     let command = "trap '' TERM; printf 'ready\\n'; while :; do sleep 30; done";
-    let mut child = ChildPeer::spawn(&profile, &args(&["-c", command]), &[]).unwrap();
+    let mut child = spawn_child(&profile, &args(&["-c", command]), &[]).unwrap();
     let mut stdout = BufReader::new(child.take_stdout().unwrap());
     let mut ready = String::new();
     timeout(Duration::from_secs(2), stdout.read_line(&mut ready))
@@ -266,7 +265,7 @@ async fn drains_stderr_with_a_bounded_tail() {
     profile.limits.stderr_bytes = 4;
     let profile = ResolvedProfile::resolve(&profile).unwrap();
     let command = "head -c 2097152 /dev/zero >&2 && printf private-tail >&2";
-    let mut child = ChildPeer::spawn(&profile, &args(&["-c", command]), &[]).unwrap();
+    let mut child = spawn_child(&profile, &args(&["-c", command]), &[]).unwrap();
     let exit = timeout(Duration::from_secs(5), child.wait())
         .await
         .unwrap()
@@ -308,7 +307,7 @@ async fn shutdown_reaps_an_exited_child() {
 
     let dirs = FixtureDirs::new();
     let profile = ResolvedProfile::resolve(&codex_profile(&dirs, None)).unwrap();
-    let mut child = ChildPeer::spawn(&profile, &args(&["-c", "printf done"]), &[]).unwrap();
+    let mut child = spawn_child(&profile, &args(&["-c", "printf done"]), &[]).unwrap();
     let mut output = String::new();
     child
         .take_stdout()
@@ -385,7 +384,7 @@ async fn interrupt_signals_only_the_cli() {
     "#;
     let dirs = FixtureDirs::new();
     let profile = ResolvedProfile::resolve(&codex_profile(&dirs, None)).unwrap();
-    let mut child = ChildPeer::spawn(
+    let mut child = spawn_child(
         &profile,
         &args(&["-c", r#"exec /usr/bin/perl -e "$1""#, "fixture", script]),
         &[],
@@ -432,7 +431,7 @@ const HELPERS: &str = r#"
 "#;
 
 async fn spawn_helpers(profile: &ResolvedProfile, mode: &str) -> (CliPipe, Vec<(i32, Process)>) {
-    let mut pipe = CliPipe::spawn(profile, &args(&["-c", HELPERS, "fixture", mode]), &[]).unwrap();
+    let mut pipe = spawn_pipe(profile, &args(&["-c", HELPERS, "fixture", mode]), &[]).unwrap();
     let mut helpers = Vec::new();
     for _ in 0..2 {
         let record = timeout(Duration::from_secs(5), pipe.next())
@@ -550,7 +549,7 @@ async fn reports_unstoppable_helpers() {
     let dirs = FixtureDirs::new();
     let profile = ResolvedProfile::resolve(&codex_profile(&dirs, None)).unwrap();
     for (case, clean) in [("present", false), ("failed", false), ("stale", true)] {
-        let mut child = ChildPeer::spawn(&profile, &args(&["-c", "read line"]), &[]).unwrap();
+        let mut child = spawn_child(&profile, &args(&["-c", "read line"]), &[]).unwrap();
         let replaced = Arc::new(AtomicBool::new(false));
         let signals = Arc::new(Mutex::new(Vec::new()));
         child.inspector = Box::new(FakeInspector {
@@ -599,7 +598,7 @@ async fn dropped_wait_can_resume() {
     let dirs = FixtureDirs::new();
     let profile = ResolvedProfile::resolve(&codex_profile(&dirs, None)).unwrap();
     let mut child =
-        ChildPeer::spawn(&profile, &args(&["-c", "while :; do sleep 30; done"]), &[]).unwrap();
+        spawn_child(&profile, &args(&["-c", "while :; do sleep 30; done"]), &[]).unwrap();
     tokio::select! {
         biased;
         exit = child.wait() => panic!("unexpected exit: {exit:?}"),
@@ -681,7 +680,7 @@ async fn kill_includes_children_forked_after_the_snapshot() {
     let dirs = FixtureDirs::new();
     let profile = ResolvedProfile::resolve(&codex_profile(&dirs, None)).unwrap();
     for dropped in [false, true] {
-        let mut child = ChildPeer::spawn(&profile, &args(&["-c", "read line"]), &[]).unwrap();
+        let mut child = spawn_child(&profile, &args(&["-c", "read line"]), &[]).unwrap();
         let inspector = ForkingInspector {
             leader: child.group,
             ..Default::default()
@@ -832,7 +831,7 @@ async fn control_queue_reserves_cancellation() {
 
 fn claude_profile(dirs: &FixtureDirs, environment: &[(&str, &str)]) -> ResolvedProfile {
     let mut profile = codex_profile(dirs, None);
-    let ProfileConfig::Codex(codex) = profile.config else {
+    let ConnectorConfig::Codex(codex) = profile.config else {
         unreachable!()
     };
     let mut cli = codex.cli;
@@ -840,7 +839,7 @@ fn claude_profile(dirs: &FixtureDirs, environment: &[(&str, &str)]) -> ResolvedP
         .iter()
         .map(|(name, value)| (name.into(), value.into()))
         .collect();
-    profile.config = ProfileConfig::Claude(cli);
+    profile.config = ConnectorConfig::Claude(cli);
     ResolvedProfile::resolve(&profile).unwrap()
 }
 
@@ -848,10 +847,10 @@ fn claude_profile(dirs: &FixtureDirs, environment: &[(&str, &str)]) -> ResolvedP
 async fn child_environment_is_exact() {
     let dirs = FixtureDirs::new();
     let profile = claude_profile(&dirs, &[("LANG", "C"), ("SHARED", "profile")]);
-    let env = [("SHARED", "adapter"), ("ADAPTER", "1")]
+    let env = [("SHARED", "connector"), ("ADAPTER", "1")]
         .map(|(name, value)| (OsString::from(name), OsString::from(value)));
     let script = args(&["-c", "pwd -P; /usr/bin/env; true"]);
-    let mut pipe = CliPipe::spawn(&profile, &script, &env).unwrap();
+    let mut pipe = spawn_pipe(&profile, &script, &env).unwrap();
     pipe.close_input();
     let mut lines = Vec::new();
     while let Some(record) = pipe.next().await.unwrap() {
@@ -874,10 +873,37 @@ async fn child_environment_is_exact() {
         format!("HOME={root}"),
         "LANG=C".to_owned(),
         "PATH=/bin:/usr/bin".to_owned(),
-        "SHARED=adapter".to_owned(),
+        "SHARED=connector".to_owned(),
     ];
     expected.sort();
     assert_eq!(lines, expected);
+}
+
+#[tokio::test]
+async fn codex_home_overrides_launch_environment_for_pipe_and_probe() {
+    let dirs = FixtureDirs::new();
+    let args = args(&["-c", r#"printf '%s\n' "${CODEX_HOME-unset}""#]);
+    let env = [("CODEX_HOME".into(), "overlay".into())];
+    for (home, expected) in [
+        (None, "unset".to_owned()),
+        (
+            Some(dirs.first.clone()),
+            dirs.first.canonicalize().unwrap().display().to_string(),
+        ),
+    ] {
+        let profile = ResolvedProfile::resolve(&codex_profile(&dirs, home)).unwrap();
+        let mut pipe = spawn_pipe(&profile, &args, &env).unwrap();
+        pipe.close_input();
+        assert_eq!(
+            pipe.next().await.unwrap().as_deref(),
+            Some(expected.as_bytes())
+        );
+        assert!(pipe.wait().await.unwrap().success());
+        assert!(pipe.shutdown(Duration::from_secs(2)).await);
+        let (exit, output) = run_probe(&profile, &args, &env).await.unwrap();
+        assert!(exit.success());
+        assert_eq!(output, format!("{expected}\n").as_bytes());
+    }
 }
 
 #[tokio::test]
@@ -885,7 +911,7 @@ async fn probe_is_bounded_and_cleaned_up() {
     let dirs = FixtureDirs::new();
     let mut profile = claude_profile(&dirs, &[]);
     profile.profile.limits.record_bytes = 8;
-    let run = async |script: &str| probe(&profile, &args(&["-c", script]), &[]).await;
+    let run = async |script: &str| run_probe(&profile, &args(&["-c", script]), &[]).await;
 
     let (exit, output) = run("printf 12345678; exit 3").await.unwrap();
     assert_eq!((exit.code(), output), (Some(3), b"12345678".to_vec()));
@@ -900,7 +926,7 @@ async fn probe_is_bounded_and_cleaned_up() {
         pid_file.display()
     );
     let stalled = args(&["-c", &script]);
-    let mut stalled = Box::pin(probe(&profile, &stalled, &[]));
+    let mut stalled = Box::pin(run_probe(&profile, &stalled, &[]));
     let pid = timeout(Duration::from_secs(5), async {
         loop {
             tokio::select! {
@@ -947,7 +973,7 @@ async fn dropping_a_probe_stops_an_observed_helper_after_its_parent_exits() {
         exit 0;
     "#;
     let args = args(&["-c", r#"exec /usr/bin/perl -e "$1""#, "fixture", script]);
-    let mut probe = Box::pin(probe(&profile, &args, &[]));
+    let mut probe = Box::pin(run_probe(&profile, &args, &[]));
     let root = &dirs.root;
     let (pid, process) = timeout(Duration::from_secs(5), async {
         loop {
@@ -986,7 +1012,7 @@ async fn dropping_a_probe_stops_an_observed_helper_after_its_parent_exits() {
 
 #[test]
 fn record_limits_restart_without_losing_input() {
-    let mut decoder = RecordDecoder::new(12, 15);
+    let mut decoder = WireRecordDecoder::new(12, 15);
     assert_eq!(
         decoder.feed(b"one\r\nrest").unwrap(),
         (5, Some(b"one".to_vec()))

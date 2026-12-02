@@ -6,40 +6,41 @@ Use readiness stages, submission errors, and final outcomes to diagnose alt-ai r
 
 ## Readiness and configuration
 
-Start with `connector.check(&profile).await`. Read the stages separately. `Unknown` means the check did not establish a result, and `Inapplicable` means the route has no such stage. The check uses the profile's default model and leaves inference readiness unknown when it has no inference evidence.
+Start with `client.check(&profile).await`. Read the stages separately. `Unknown` means the check did not establish a result, and `Inapplicable` means the connector has no such stage. The check uses the profile's default model and leaves inference readiness unknown when it has no inference evidence.
 
 | Symptom | What to check |
 |---|---|
 | `configuration: Failed` or `Error::InvalidProfile` | Confirm the profile has a nonempty ID and model and valid limits. For CLI profiles, check the executable, absolute search directories, readable workspace and login home, and permitted environment fields. Leave CLI `credential` unset. For Codex, use the typed `home` field. For Ollama, use a plain HTTP base URL without user information, a query, or a fragment. If credentials are configured, use a literal loopback IP. |
 | `transport: Failed` or `Unknown` | For Ollama, confirm the base URL reaches the expected server and serves `/api/version` under the configured base path. For Claude, Codex, and Qwen, confirm the binary and its dependencies are available under the captured search path and compare the CLI version with the [support matrix](phase-1/evidence/README.md). |
-| `authentication: Failed`, `AuthenticationFailed`, or `CredentialUnavailable` | For Claude or Codex, verify the CLI's login with the same configuration home. On macOS, confirm the Claude profile passes the short login name as `USER` and the process can access that account's Keychain. For credentialed Ollama, confirm the reference resolves through the connector's resolver and the loopback endpoint accepts the bearer credential. |
+| `authentication: Failed`, `AuthenticationFailed`, or `CredentialUnavailable` | For Claude or Codex, verify the CLI's login with the same configuration home. On macOS, confirm the Claude profile passes the short login name as `USER` and the process can access that account's Keychain. For credentialed Ollama, confirm the reference resolves through the client's resolver and the loopback endpoint accepts the bearer credential. |
 | `model: Failed` or `ModelUnavailable` | Confirm the exact model name is available at the configured Ollama endpoint or to the selected CLI login. If the request overrides the model, check that model separately. |
-| `tools: Failed` or `Unknown` | Compare the exact tool names and CLI version with the [support matrix](phase-1/evidence/README.md#built-in-connector-support). The adapter also checks the effective policy when opening work. |
+| `tools: Failed` or `Unknown` | Compare the exact tool names and CLI version with the [support matrix](phase-1/evidence/README.md#built-in-connector-support). The connector also checks the effective policy before dispatch. |
 | `Error::CapabilityUnavailable` or `CapabilityUnverified` | Check the exact model, CLI or server version, tools, image layout, and session mode against the [optional capability matrix](phase-1/evidence/README.md#optional-capability-evidence). |
-| `Error::SessionScopeMismatch` | Resume with the original connector or one of its clones and the same resolved profile and model. |
-| Qwen Code `tools: Unknown` or `Error::InvalidProfile` | Leave the Qwen profile tool allowlist empty. ACP initialization leaves tool availability unknown. Qwen Code applies its own permissions. See the [user guide warning](user-guide.md#security-warnings). |
+| `Error::SessionScopeMismatch` | Resume with the original client or one of its clones and the same resolved profile and model. |
+| Qwen Code `tools: Unknown` or `Error::InvalidProfile` | Leave the Qwen profile’s `allowed_tools` empty. ACP initialization leaves tool availability unknown. Qwen Code applies its own permissions. See the [user guide warning](user-guide.md#security-warnings). |
 
 ## Submission fails
 
 | Error | What to check |
 |---|---|
-| `InvalidRequest` | Check message roles and content, the request byte limit, matching `ProviderOptions`, and per-turn budgets. Claude, Codex, and Qwen require user-role text messages. Qwen also rejects leading slash commands. Claude also rejects empty or whitespace-only text, a leading slash, any `@` character, or joined text over 10 MiB. |
-| `CapabilityUnavailable` or `SessionUnavailable` | Check the [optional capability matrix](phase-1/evidence/README.md#optional-capability-evidence). For application-managed history, use one-shot text and supply prior messages in the form the route accepts. |
-| `QueueFull` | Bound concurrent submissions and let outstanding work finish. Review the profile's `active` and `queued` settings against the backend's capacity. |
+| `InvalidRequest` | Check message roles and content, the request byte limit, matching `ProviderOptions`, and `RequestLimits`. Claude, Codex, and Qwen require user-role text messages. Qwen also rejects leading slash commands. Claude also rejects empty or whitespace-only text, a leading slash, any `@` character, or joined text over 10 MiB. |
+| `CapabilityUnavailable` or `SessionUnavailable` | Check the [optional capability matrix](phase-1/evidence/README.md#optional-capability-evidence). For application-managed history, use one-shot text and supply prior messages in the form the connector accepts. |
+| `ConnectorUnavailable` | Verify the profile selects a connector built into this checkout. |
+| `QueueFull` | Bound concurrent submissions and let outstanding operations finish. Review the profile's `active` and `queued` settings against the backend's capacity. |
 
 ## An operation starts but fails or stalls
 
-Once `run_once()` returns an operation, await `result()`. Start with `Outcome::status`, then inspect `provider_status`, `diagnostics`, and `timings`. Text alone can be partial. `Uncertain` means the provider outcome could not be established. Check whether the provider did work or consumed usage before submitting a replacement.
+Once `run()` returns an operation, await `result()`. Start with `Outcome::status`, then inspect `provider_status`, `diagnostics`, and `timings`. Text alone can be partial. `Uncertain` means the provider outcome could not be established. Check whether the provider did work or consumed usage before submitting a replacement.
 
 | Diagnostic or symptom | What to check |
 |---|---|
 | `RateLimited` | Check provider quota and request frequency. The caller schedules any retry. |
 | `QueueDeadline` | Check queue timing and active work. Reduce concurrent submissions or review `Limits::queue_wait`. This request expired before dispatch. |
-| `StartupDeadline` | Check endpoint reachability or CLI and helper startup. Review `Limits::startup` if an otherwise healthy route needs longer to initialize. |
+| `StartupDeadline` | Check endpoint reachability or CLI and helper startup. Review `Limits::startup` if an otherwise healthy connector needs longer to initialize. |
 | `WallDeadline` or `NoProgressDeadline` | Compare the wall budget with the model's generation time and inspect the first protocol and first text timings. Check for model loading or a stalled provider. Reduce the workload or tune the relevant budget. |
 | `WireLimit`, `RecordLimit`, or `ResultLimit` | Check whether the provider reply can fit the configured byte limits. Try a smaller output request or adjust the affected limit from observed response sizes. |
 | `TransportFailed` or `InvalidTerminal` | Check for a disconnected HTTP stream, a CLI exit, or incompatible protocol output. Try a short synthetic prompt and compare the provider and CLI versions with known-good evidence. |
-| `ToolUnavailable` | The prompt was withheld because policy could not be verified. Use an empty allowlist for Claude. For Codex, check allowed names, version, filesystem helper launch, and remote control status. Codex must report remote control as `disabled`, including on text-only profiles. |
+| `ToolUnavailable` | The prompt was withheld because policy could not be verified. Use an empty `allowed_tools` set for Claude. For Codex, check allowed names, version, filesystem helper launch, and remote control status. Codex must report remote control as `disabled`, including on text-only profiles. |
 | `ToolDenied` | An approval or tool call was denied. Review whether the task needs that tool and whether the returned answer has enough information. The turn can still complete. |
 | `ToolViolation` or `CleanupFailed` | Inspect local CLI and helper state before retrying. For a violation, review the effective policy and any tool, hook, or MCP effects. For cleanup failures, verify whether owned processes remain. |
 | Cancellation returns `Completed` or `Uncertain` | Completion can win the stop race. With Ollama, a local HTTP abort can leave provider execution unresolved. Read the final outcome and check provider state before retrying. |
@@ -52,4 +53,4 @@ Once `run_once()` returns an operation, await `result()`. Start with `Outcome::s
 
 ## Collect details for a report
 
-Reproduce with a short synthetic prompt and a tools-off profile where possible. Record the alt-ai revision, provider and transport, CLI or server version, requested and effective model if observed, profile revision, relevant limits, readiness stages, final and provider statuses, diagnostic names, and timings. Remove private paths, account details, prompts, output, and credentials before sharing. See the [connector evidence](phase-1/evidence/README.md) for route-specific probes and the [offline fixture inventory](phase-1/evidence/offline-fixtures.md) for tests that run without provider access.
+Reproduce with a short synthetic prompt and a tools-off profile where possible. Record the alt-ai revision, provider and `Outcome::connector`, CLI or server version, requested and effective model if observed, profile revision, relevant limits, readiness stages, final and provider statuses, diagnostic names, and timings. Remove private paths, account details, prompts, output, and credentials before sharing. See the [connector evidence](phase-1/evidence/README.md) for connector-specific probes and the [offline fixture inventory](phase-1/evidence/offline-fixtures.md) for tests that run without provider access.

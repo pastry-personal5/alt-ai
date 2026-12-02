@@ -31,7 +31,7 @@ impl Catalog {
                 let mut probe_profile = profile.clone();
                 probe_profile.profile.limits.record_bytes = MAX_CATALOG_BYTES;
                 let args = ["debug".into(), "models".into(), "--bundled".into()];
-                let (exit, bytes) = probe(&probe_profile, &args, &[]).await?;
+                let (exit, bytes) = probe(super::launch(&probe_profile, &[]), &args).await?;
                 if !exit.success() {
                     return Err(Diagnostic::ToolUnavailable);
                 }

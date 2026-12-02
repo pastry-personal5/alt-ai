@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
-    CliConfig, CliPolicy, CodexProfileConfig, Connector, Event, Limits, Profile, ProfileConfig,
-    ReasoningEffort, Request, transport::tests::FixtureDirs,
+    CliConfig, CliPolicy, Client, CodexConfig, ConnectorConfig, Event, Limits, Profile,
+    ReasoningEffort, Request, testing::FixtureDirs,
 };
 use std::{collections::BTreeMap, os::unix::process::ExitStatusExt, process::ExitStatus};
 use tokio::{
@@ -179,7 +179,7 @@ fn profile(dirs: &FixtureDirs) -> Profile {
         id: "codex-fixture".into(),
         revision: 0,
         model: "fixture-model".into(),
-        config: ProfileConfig::Codex(CodexProfileConfig {
+        config: ConnectorConfig::Codex(CodexConfig {
             cli: CliConfig {
                 executable: "/bin/sh".into(),
                 search_path: vec!["/bin".into(), "/usr/bin".into()],
@@ -206,8 +206,8 @@ fn scoped(thread: &str, turn: &str, data: Value) -> Value {
 #[tokio::test]
 async fn codex_completes_text_through_connector_and_reuses_worker() {
     let dirs = FixtureDirs::new();
-    let (adapter, mut launches) = fixture();
-    let connector = Connector::test_adapter(adapter);
+    let (connector, mut launches) = fixture();
+    let connector = Client::test_connector(connector);
     let provider = tokio::spawn(async move {
         let mut peer = launches.recv().await.unwrap();
         peer.initialize("alt-ai/0.172.0 (synthetic; arm64)").await;
@@ -282,7 +282,7 @@ async fn codex_completes_text_through_connector_and_reuses_worker() {
             model: Some("overridden".into()),
             reasoning_effort: Some(effort),
         };
-        let operation = connector.run_once(profile(&dirs), request).await.unwrap();
+        let operation = connector.run(profile(&dirs), request).await.unwrap();
         let mut stream = operation.events().unwrap();
         let mut text = String::new();
         while let Some(event) = stream.recv().await {
@@ -307,8 +307,8 @@ async fn codex_completes_text_through_connector_and_reuses_worker() {
 #[tokio::test]
 async fn codex_denies_request_before_acceptance() {
     let dirs = FixtureDirs::new();
-    let (adapter, mut launches) = fixture();
-    let connector = Connector::test_adapter(adapter);
+    let (connector, mut launches) = fixture();
+    let connector = Client::test_connector(connector);
     let provider = tokio::spawn(async move {
         let mut peer = launches.recv().await.unwrap();
         peer.initialize("alt-ai/0.172.0").await;
@@ -329,7 +329,7 @@ async fn codex_denies_request_before_acceptance() {
         peer.closed().await;
     });
     let operation = connector
-        .run_once(profile(&dirs), Request::text("hello"))
+        .run(profile(&dirs), Request::text("hello"))
         .await
         .unwrap();
     let outcome = operation.result().await;
@@ -341,8 +341,8 @@ async fn codex_denies_request_before_acceptance() {
 #[tokio::test]
 async fn codex_waits_for_matching_interrupt() {
     let dirs = FixtureDirs::new();
-    let (adapter, mut launches) = fixture();
-    let connector = Connector::test_adapter(adapter);
+    let (connector, mut launches) = fixture();
+    let connector = Client::test_connector(connector);
     let (ready, streaming) = tokio::sync::oneshot::channel();
     let (finished, may_finish) = tokio::sync::oneshot::channel();
     let provider = tokio::spawn(async move {
@@ -368,7 +368,7 @@ async fn codex_waits_for_matching_interrupt() {
         peer.closed().await;
     });
     let operation = connector
-        .run_once(profile(&dirs), Request::text("hello"))
+        .run(profile(&dirs), Request::text("hello"))
         .await
         .unwrap();
     streaming.await.unwrap();
@@ -386,8 +386,8 @@ async fn codex_waits_for_matching_interrupt() {
 #[tokio::test]
 async fn codex_readiness_uses_a_fresh_worker_without_a_turn() {
     let dirs = FixtureDirs::new();
-    let (adapter, mut launches) = fixture();
-    let connector = Connector::test_adapter(adapter);
+    let (connector, mut launches) = fixture();
+    let connector = Client::test_connector(connector);
     let provider = tokio::spawn(async move {
         let mut peer = launches.recv().await.unwrap();
         peer.initialize("alt-ai/0.172.0").await;
@@ -436,8 +436,8 @@ async fn codex_readiness_retires_an_invalid_rpc_stream() {
         (json!({"error":{"code":-32000,"message":"synthetic"}}), true),
     ] {
         let dirs = FixtureDirs::new();
-        let (adapter, mut launches) = fixture();
-        let connector = Connector::test_adapter(adapter);
+        let (connector, mut launches) = fixture();
+        let connector = Client::test_connector(connector);
         let provider = tokio::spawn(async move {
             let mut peer = launches.recv().await.unwrap();
             peer.initialize("alt-ai/0.172.0").await;
@@ -530,7 +530,7 @@ fn codex_maps_terminal_statuses_and_limits_resources() {
                 for completed in [false, true] {
                     let result =
                         turn::tool_record(&item, completed, &Default::default(), filesystem);
-                    assert_eq!(matches!(result, Ok(RecordKind::Progress)), allowed);
+                    assert_eq!(matches!(result, Ok(ConnectorEventKind::Progress)), allowed);
                 }
             }
         }
@@ -557,7 +557,7 @@ fn validates_codex_filesystem() {
     symlink(&command, &command_alias).unwrap();
     symlink(&dirs.first, &folder_alias).unwrap();
     let mut profile = profile(&dirs);
-    let ProfileConfig::Codex(config) = &mut profile.config else {
+    let ConnectorConfig::Codex(config) = &mut profile.config else {
         unreachable!()
     };
     config.filesystem = Some(CodexFilesystem {
@@ -597,7 +597,7 @@ fn validates_codex_filesystem() {
     }
     for folder in bad_folders {
         let mut invalid = profile.clone();
-        let ProfileConfig::Codex(config) = &mut invalid.config else {
+        let ConnectorConfig::Codex(config) = &mut invalid.config else {
             unreachable!()
         };
         config.filesystem.as_mut().unwrap().extra_folders = vec![folder];
@@ -613,7 +613,7 @@ fn validates_codex_filesystem() {
         not_executable,
     ] {
         let mut invalid = profile.clone();
-        let ProfileConfig::Codex(config) = &mut invalid.config else {
+        let ConnectorConfig::Codex(config) = &mut invalid.config else {
             unreachable!()
         };
         config.filesystem.as_mut().unwrap().command = command;
@@ -633,7 +633,7 @@ fn validates_codex_filesystem() {
         "DYLD_INSERT_LIBRARIES",
     ] {
         let mut invalid = profile.clone();
-        let ProfileConfig::Codex(config) = &mut invalid.config else {
+        let ConnectorConfig::Codex(config) = &mut invalid.config else {
             unreachable!()
         };
         config
@@ -647,8 +647,8 @@ fn validates_codex_filesystem() {
     }
 }
 
-fn work(profile: &Profile, request: Request) -> Work {
-    Work {
+fn work(profile: &Profile, request: Request) -> Turn {
+    Turn {
         profile: ResolvedProfile::resolve(profile).unwrap(),
         request,
         model: profile.model.clone(),
@@ -662,7 +662,7 @@ fn work(profile: &Profile, request: Request) -> Work {
 fn scopes_workers_to_process_settings() {
     let dirs = FixtureDirs::new();
     let mut fixed = profile(&dirs);
-    let ProfileConfig::Codex(settings) = &mut fixed.config else {
+    let ConnectorConfig::Codex(settings) = &mut fixed.config else {
         unreachable!()
     };
     settings.filesystem = Some(crate::CodexFilesystem {
@@ -684,7 +684,7 @@ fn scopes_workers_to_process_settings() {
     }
     for change in [0, 1, 2, 3] {
         let mut modified = fixed.clone();
-        let ProfileConfig::Codex(config) = &mut modified.config else {
+        let ConnectorConfig::Codex(config) = &mut modified.config else {
             unreachable!()
         };
         match change {
@@ -715,19 +715,19 @@ fn scopes_workers_to_process_settings() {
 #[tokio::test]
 async fn rejects_unsupported_codex_roles() {
     let dirs = FixtureDirs::new();
-    let (adapter, mut launches) = fixture();
-    let connector = Connector::test_adapter(adapter);
+    let (connector, mut launches) = fixture();
+    let connector = Client::test_connector(connector);
     for role in [crate::Role::System, crate::Role::Assistant] {
         let mut request = Request::text("synthetic");
         request.messages[0].role = role;
         assert!(matches!(
-            connector.run_once(profile(&dirs), request).await,
+            connector.run(profile(&dirs), request).await,
             Err(Error::InvalidRequest)
         ));
     }
     assert!(launches.try_recv().is_err());
     let _operation = connector
-        .run_once(profile(&dirs), Request::text("synthetic"))
+        .run(profile(&dirs), Request::text("synthetic"))
         .await
         .unwrap();
     assert!(launches.recv().await.is_some());
@@ -736,7 +736,7 @@ async fn rejects_unsupported_codex_roles() {
 #[tokio::test]
 async fn codex_sends_turn_once_on_first_poll() {
     let dirs = FixtureDirs::new();
-    let (adapter, mut launches) = fixture();
+    let (connector, mut launches) = fixture();
     let (release, wait) = tokio::sync::oneshot::channel();
     let (started, confirmed) = tokio::sync::oneshot::channel();
     let provider = tokio::spawn(async move {
@@ -762,7 +762,7 @@ async fn codex_sends_turn_once_on_first_poll() {
         peer.complete("thread", "turn", "completed").await;
         peer.unsubscribe("thread").await;
     });
-    let mut exchange = adapter
+    let mut exchange = connector
         .open(work(&profile(&dirs), Request::text("not-before-poll")))
         .await
         .unwrap();
@@ -777,11 +777,11 @@ async fn codex_sends_turn_once_on_first_poll() {
     }
     started.send(()).unwrap();
     let result = exchange.next().await.unwrap().unwrap();
-    assert!(matches!(result.kind, RecordKind::Accepted));
+    assert!(matches!(result.kind, ConnectorEventKind::Accepted));
     let terminal = exchange.next().await.unwrap().unwrap();
     assert!(matches!(
         terminal.kind,
-        RecordKind::Terminal {
+        ConnectorEventKind::Terminal {
             status: FinalStatus::Completed,
             ..
         }
@@ -794,9 +794,9 @@ async fn codex_sends_turn_once_on_first_poll() {
 #[tokio::test]
 async fn worker_rejects_unmatched_responses_and_keeps_notifications() {
     let dirs = FixtureDirs::new();
-    let (adapter, mut launches) = fixture();
+    let (connector, mut launches) = fixture();
     let profile = ResolvedProfile::resolve(&profile(&dirs)).unwrap();
-    let mut worker = (adapter.launch)(&profile, &profile.profile.model)
+    let mut worker = (connector.launch)(&profile, &profile.profile.model)
         .await
         .unwrap();
     let mut peer = launches.recv().await.unwrap();
@@ -854,8 +854,8 @@ async fn policy_rejects_unconfirmed_threads() {
         "eleventh-page",
     ] {
         let dirs = FixtureDirs::new();
-        let (adapter, mut launches) = fixture();
-        let connector = Connector::test_adapter(adapter);
+        let (connector, mut launches) = fixture();
+        let connector = Client::test_connector(connector);
         let provider = tokio::spawn(async move {
             let mut peer = launches.recv().await.unwrap();
             if variant == "remote-missing" {
@@ -1001,7 +1001,7 @@ async fn policy_rejects_unconfirmed_threads() {
         });
         let mut profile = profile(&dirs);
         if matches!(variant, "required-server" | "missing-read-tool") {
-            let ProfileConfig::Codex(config) = &mut profile.config else {
+            let ConnectorConfig::Codex(config) = &mut profile.config else {
                 unreachable!()
             };
             config.filesystem = Some(crate::CodexFilesystem {
@@ -1015,7 +1015,7 @@ async fn policy_rejects_unconfirmed_threads() {
                 .extend(["read_text_file".into(), "read_media_file".into()]);
         }
         let outcome = connector
-            .run_once(profile, Request::text("not-dispatched"))
+            .run(profile, Request::text("not-dispatched"))
             .await
             .unwrap()
             .result()
@@ -1037,8 +1037,8 @@ async fn policy_rejects_unconfirmed_threads() {
 #[tokio::test]
 async fn codex_pool_retires_idle_policy_changes() {
     let dirs = FixtureDirs::new();
-    let (adapter, mut launches) = fixture();
-    let connector = Connector::test_adapter(adapter);
+    let (connector, mut launches) = fixture();
+    let connector = Client::test_connector(connector);
     let (parked, wait_for_parked) = tokio::sync::oneshot::channel();
     let (retired, wait_for_retired) = tokio::sync::oneshot::channel();
     let provider = tokio::spawn(async move {
@@ -1068,14 +1068,14 @@ async fn codex_pool_retires_idle_policy_changes() {
         peer.closed().await;
     });
     let operation = connector
-        .run_once(profile(&dirs), Request::text("synthetic"))
+        .run(profile(&dirs), Request::text("synthetic"))
         .await
         .unwrap();
     assert_eq!(operation.result().await.status, FinalStatus::Completed);
     parked.send(()).unwrap();
     wait_for_retired.await.unwrap();
     let operation = connector
-        .run_once(profile(&dirs), Request::text("synthetic"))
+        .run(profile(&dirs), Request::text("synthetic"))
         .await
         .unwrap();
     assert_eq!(operation.result().await.status, FinalStatus::Completed);
@@ -1086,8 +1086,8 @@ async fn codex_pool_retires_idle_policy_changes() {
 #[tokio::test]
 async fn codex_drops_worker_if_unsubscribe_receives_request() {
     let dirs = FixtureDirs::new();
-    let (adapter, mut launches) = fixture();
-    let connector = Connector::test_adapter(adapter);
+    let (connector, mut launches) = fixture();
+    let connector = Client::test_connector(connector);
     let provider = tokio::spawn(async move {
         for thread in ["disqualified", "new"] {
             let mut peer = launches.recv().await.unwrap();
@@ -1104,7 +1104,7 @@ async fn codex_drops_worker_if_unsubscribe_receives_request() {
     });
     for _ in 0..2 {
         let operation = connector
-            .run_once(profile(&dirs), Request::text("synthetic"))
+            .run(profile(&dirs), Request::text("synthetic"))
             .await
             .unwrap();
         assert_eq!(operation.result().await.status, FinalStatus::Completed);
@@ -1115,8 +1115,8 @@ async fn codex_drops_worker_if_unsubscribe_receives_request() {
 #[tokio::test]
 async fn codex_retries_once_if_a_reused_worker_loses_transport_before_thread() {
     let dirs = FixtureDirs::new();
-    let (adapter, mut launches) = fixture();
-    let connector = Connector::test_adapter(adapter);
+    let (connector, mut launches) = fixture();
+    let connector = Client::test_connector(connector);
     let provider = tokio::spawn(async move {
         let mut peer = launches.recv().await.unwrap();
         peer.initialize("alt-ai/0.172.0").await;
@@ -1139,7 +1139,7 @@ async fn codex_retries_once_if_a_reused_worker_loses_transport_before_thread() {
     });
     for expected in [FinalStatus::Completed, FinalStatus::Failed] {
         let operation = connector
-            .run_once(profile(&dirs), Request::text("synthetic"))
+            .run(profile(&dirs), Request::text("synthetic"))
             .await
             .unwrap();
         assert_eq!(operation.result().await.status, expected);
@@ -1150,8 +1150,8 @@ async fn codex_retries_once_if_a_reused_worker_loses_transport_before_thread() {
 #[tokio::test]
 async fn codex_replaces_a_reused_worker_that_exceeds_new_limits() {
     let dirs = FixtureDirs::new();
-    let (adapter, mut launches) = fixture();
-    let connector = Connector::test_adapter(adapter);
+    let (connector, mut launches) = fixture();
+    let connector = Client::test_connector(connector);
     let (partial, sent) = tokio::sync::oneshot::channel();
     let provider = tokio::spawn(async move {
         let mut peer = launches.recv().await.unwrap();
@@ -1177,7 +1177,7 @@ async fn codex_replaces_a_reused_worker_that_exceeds_new_limits() {
     });
     let mut profile = profile(&dirs);
     let first = connector
-        .run_once(profile.clone(), Request::text("first"))
+        .run(profile.clone(), Request::text("first"))
         .await
         .unwrap();
     assert_eq!(first.result().await.status, FinalStatus::Completed);
@@ -1186,7 +1186,7 @@ async fn codex_replaces_a_reused_worker_that_exceeds_new_limits() {
     tokio::time::sleep(Duration::from_millis(50)).await;
     profile.limits.record_bytes = 600;
     let second = connector
-        .run_once(profile, Request::text("second"))
+        .run(profile, Request::text("second"))
         .await
         .unwrap()
         .result()
@@ -1198,8 +1198,8 @@ async fn codex_replaces_a_reused_worker_that_exceeds_new_limits() {
 #[tokio::test]
 async fn codex_does_not_interrupt_after_an_invalid_completion() {
     let dirs = FixtureDirs::new();
-    let (adapter, mut launches) = fixture();
-    let connector = Connector::test_adapter(adapter);
+    let (connector, mut launches) = fixture();
+    let connector = Client::test_connector(connector);
     let provider = tokio::spawn(async move {
         let mut peer = launches.recv().await.unwrap();
         peer.initialize("alt-ai/0.172.0").await;
@@ -1216,7 +1216,7 @@ async fn codex_does_not_interrupt_after_an_invalid_completion() {
         peer.closed().await;
     });
     let outcome = connector
-        .run_once(profile(&dirs), Request::text("synthetic"))
+        .run(profile(&dirs), Request::text("synthetic"))
         .await
         .unwrap()
         .result()
@@ -1230,8 +1230,8 @@ async fn codex_does_not_interrupt_after_an_invalid_completion() {
 async fn codex_does_not_retry_transport_loss_after_observing_a_policy_violation() {
     for params in [json!({}), json!({"threadId":"unacknowledged"})] {
         let dirs = FixtureDirs::new();
-        let (adapter, mut launches) = fixture();
-        let connector = Connector::test_adapter(adapter);
+        let (connector, mut launches) = fixture();
+        let connector = Client::test_connector(connector);
         let provider = tokio::spawn(async move {
             let mut peer = launches.recv().await.unwrap();
             peer.initialize("alt-ai/0.172.0").await;
@@ -1257,12 +1257,12 @@ async fn codex_does_not_retry_transport_loss_after_observing_a_policy_violation(
         });
         let profile = profile(&dirs);
         let first = connector
-            .run_once(profile.clone(), Request::text("first"))
+            .run(profile.clone(), Request::text("first"))
             .await
             .unwrap();
         assert_eq!(first.result().await.status, FinalStatus::Completed);
         let second = connector
-            .run_once(profile, Request::text("second"))
+            .run(profile, Request::text("second"))
             .await
             .unwrap();
         let outcome = second.result().await;
@@ -1280,8 +1280,8 @@ async fn codex_maps_rpc_rejection_and_missing_terminal() {
         ("malformed", FinalStatus::Uncertain),
     ] {
         let dirs = FixtureDirs::new();
-        let (adapter, mut launches) = fixture();
-        let connector = Connector::test_adapter(adapter);
+        let (connector, mut launches) = fixture();
+        let connector = Client::test_connector(connector);
         let provider = tokio::spawn(async move {
             let mut peer = launches.recv().await.unwrap();
             peer.initialize("alt-ai/0.172.0").await;
@@ -1302,7 +1302,7 @@ async fn codex_maps_rpc_rejection_and_missing_terminal() {
             }
         });
         let outcome = connector
-            .run_once(profile(&dirs), Request::text("synthetic"))
+            .run(profile(&dirs), Request::text("synthetic"))
             .await
             .unwrap()
             .result()
@@ -1320,7 +1320,7 @@ async fn codex_maps_rpc_rejection_and_missing_terminal() {
 #[tokio::test]
 async fn codex_accepts_before_delivering_early_messages_and_counts_crlf() {
     let dirs = FixtureDirs::new();
-    let (adapter, mut launches) = fixture();
+    let (connector, mut launches) = fixture();
     let peer = tokio::spawn(async move {
         let mut peer = launches.recv().await.unwrap();
         peer.initialize("alt-ai/0.172.0").await;
@@ -1343,19 +1343,19 @@ async fn codex_accepts_before_delivering_early_messages_and_counts_crlf() {
         peer.unsubscribe("thread").await;
         sizes
     });
-    let mut exchange = adapter
+    let mut exchange = connector
         .open(work(&profile(&dirs), Request::text("synthetic")))
         .await
         .unwrap();
     let accepted = exchange.next().await.unwrap().unwrap();
-    assert!(matches!(accepted.kind, RecordKind::Accepted));
+    assert!(matches!(accepted.kind, ConnectorEventKind::Accepted));
     let text = exchange.next().await.unwrap().unwrap();
-    assert!(matches!(text.kind,RecordKind::Text(text) if text == "a"));
+    assert!(matches!(text.kind,ConnectorEventKind::Text(text) if text == "a"));
     let completed_item = exchange.next().await.unwrap().unwrap();
     let terminal = exchange.next().await.unwrap().unwrap();
     assert!(matches!(
         terminal.kind,
-        RecordKind::Terminal {
+        ConnectorEventKind::Terminal {
             status: FinalStatus::Completed,
             ..
         }
@@ -1377,14 +1377,14 @@ async fn codex_accepts_before_delivering_early_messages_and_counts_crlf() {
 #[tokio::test]
 async fn codex_does_not_dispatch_if_stopped_before_poll() {
     let dirs = FixtureDirs::new();
-    let (adapter, mut launches) = fixture();
+    let (connector, mut launches) = fixture();
     let peer = tokio::spawn(async move {
         let mut peer = launches.recv().await.unwrap();
         peer.initialize("alt-ai/0.172.0").await;
         peer.prepare("fixture-model", "thread").await;
         peer.closed().await;
     });
-    let mut exchange = adapter
+    let mut exchange = connector
         .open(work(&profile(&dirs), Request::text("synthetic")))
         .await
         .unwrap();
@@ -1397,9 +1397,9 @@ async fn codex_does_not_dispatch_if_stopped_before_poll() {
 #[tokio::test]
 async fn worker_writes_large_prompt_while_reading_notifications() {
     let dirs = FixtureDirs::new();
-    let (adapter, mut launches) = fixture();
+    let (connector, mut launches) = fixture();
     let profile = ResolvedProfile::resolve(&profile(&dirs)).unwrap();
-    let mut worker = (adapter.launch)(&profile, &profile.profile.model)
+    let mut worker = (connector.launch)(&profile, &profile.profile.model)
         .await
         .unwrap();
     let mut peer = launches.recv().await.unwrap();
@@ -1440,8 +1440,8 @@ async fn worker_writes_large_prompt_while_reading_notifications() {
 #[tokio::test]
 async fn pool_separates_simultaneous_turns_and_retires_after_twenty() {
     let dirs = FixtureDirs::new();
-    let (adapter, mut launches) = fixture();
-    let connector = Connector::test_adapter(adapter);
+    let (connector, mut launches) = fixture();
+    let connector = Client::test_connector(connector);
     let provider = tokio::spawn(async move {
         let mut peers = [
             launches.recv().await.unwrap(),
@@ -1477,18 +1477,18 @@ async fn pool_separates_simultaneous_turns_and_retires_after_twenty() {
     });
     let prof = profile(&dirs);
     let first = connector
-        .run_once(prof.clone(), Request::text("one"))
+        .run(prof.clone(), Request::text("one"))
         .await
         .unwrap();
     let second = connector
-        .run_once(prof.clone(), Request::text("two"))
+        .run(prof.clone(), Request::text("two"))
         .await
         .unwrap();
     assert_eq!(first.result().await.status, FinalStatus::Completed);
     assert_eq!(second.result().await.status, FinalStatus::Completed);
     for _ in 2..=20 {
         let operation = connector
-            .run_once(prof.clone(), Request::text("continue"))
+            .run(prof.clone(), Request::text("continue"))
             .await
             .unwrap();
         assert_eq!(operation.result().await.status, FinalStatus::Completed);
@@ -1500,7 +1500,7 @@ async fn pool_separates_simultaneous_turns_and_retires_after_twenty() {
 #[tokio::test(start_paused = true)]
 async fn pool_enforces_idle_capacity_and_deadline() {
     let dirs = FixtureDirs::new();
-    let (adapter, mut launches) = fixture();
+    let (connector, mut launches) = fixture();
     for same_key in [false, true] {
         let total = if same_key { 3 } else { 5 };
         let mut peers = Vec::with_capacity(total);
@@ -1510,7 +1510,7 @@ async fn pool_enforces_idle_capacity_and_deadline() {
             profile.revision = if same_key { 0 } else { revision as u64 };
             let key = work(&profile, Request::text("synthetic")).worker_key();
             let profile = ResolvedProfile::resolve(&profile).unwrap();
-            let mut worker = (adapter.launch)(&profile, &profile.profile.model)
+            let mut worker = (connector.launch)(&profile, &profile.profile.model)
                 .await
                 .unwrap();
             let mut peer = launches.recv().await.unwrap();
@@ -1523,7 +1523,7 @@ async fn pool_enforces_idle_capacity_and_deadline() {
             };
             let (result, _) = tokio::join!(worker.initialize(), reply);
             result.unwrap();
-            adapter
+            connector
                 .pool
                 .park(key.clone(), worker, Default::default(), false);
             peer.expect("initialized").await;
@@ -1531,7 +1531,13 @@ async fn pool_enforces_idle_capacity_and_deadline() {
             keys.push(key);
         }
         peers[0].closed().await;
-        assert!(adapter.pool.checkout(keys.last().unwrap()).await.is_some());
+        assert!(
+            connector
+                .pool
+                .checkout(keys.last().unwrap())
+                .await
+                .is_some()
+        );
         peers[total - 1].closed().await;
         if !same_key {
             for peer in &mut peers[1..total - 1] {
@@ -1543,15 +1549,15 @@ async fn pool_enforces_idle_capacity_and_deadline() {
         for peer in &mut peers[1..total - 1] {
             peer.closed().await;
         }
-        assert!(adapter.pool.checkout(&keys[1]).await.is_none());
+        assert!(connector.pool.checkout(&keys[1]).await.is_none());
     }
 }
 
 #[tokio::test]
 async fn codex_optional_requests_do_not_start_threads() {
     let dirs = FixtureDirs::new();
-    let (adapter, mut launches) = fixture();
-    let connector = Connector::test_adapter(adapter);
+    let (connector, mut launches) = fixture();
+    let connector = Client::test_connector(connector);
     let provider = tokio::spawn(async move {
         for _ in 0..3 {
             let mut peer = launches.recv().await.unwrap();
@@ -1571,7 +1577,7 @@ async fn codex_optional_requests_do_not_start_threads() {
         bytes: vec![1],
     });
     assert!(matches!(
-        connector.run_once(profile.clone(), request).await,
+        connector.run(profile.clone(), request).await,
         Err(Error::CapabilityUnavailable(crate::Capability::ImageInput))
     ));
     let request = Request {
@@ -1579,7 +1585,7 @@ async fn codex_optional_requests_do_not_start_threads() {
         ..Request::text("synthetic")
     };
     assert!(matches!(
-        connector.run_once(profile.clone(), request).await,
+        connector.run(profile.clone(), request).await,
         Err(Error::CapabilityUnavailable(
             crate::Capability::StructuredOutput
         ))
@@ -1603,16 +1609,16 @@ async fn codex_optional_requests_do_not_start_threads() {
 
 #[test]
 fn codex_diagnostics_are_private() {
-    crate::runtime::tests::run_isolated_test("codex::tests::capture_codex_diagnostics", &[]);
+    crate::testing::run_isolated_test("connector::codex::tests::capture_codex_diagnostics", &[]);
 }
 
 #[tokio::test]
 #[ignore = "runs with an isolated global tracing subscriber"]
 async fn capture_codex_diagnostics() {
-    let logs = crate::runtime::tests::capture_logs();
+    let logs = crate::testing::capture_logs();
     let dirs = FixtureDirs::new();
-    let (adapter, mut launches) = fixture();
-    let connector = Connector::test_adapter(adapter);
+    let (connector, mut launches) = fixture();
+    let connector = Client::test_connector(connector);
     let provider = tokio::spawn(async move {
         let mut peer = launches.recv().await.unwrap();
         peer.initialize("alt-ai/0.172.0 (PRIVATE_ACCOUNT)").await;
@@ -1646,7 +1652,7 @@ async fn capture_codex_diagnostics() {
     });
     for expected in [FinalStatus::Completed, FinalStatus::Failed] {
         let operation = connector
-            .run_once(profile(&dirs), Request::text("PRIVATE_PROMPT"))
+            .run(profile(&dirs), Request::text("PRIVATE_PROMPT"))
             .await
             .unwrap();
         let outcome = operation.result().await;
@@ -1667,8 +1673,8 @@ async fn capture_codex_diagnostics() {
 #[tokio::test]
 async fn codex_keeps_a_completion_that_precedes_interrupt_acceptance() {
     let dirs = FixtureDirs::new();
-    let (adapter, mut launches) = fixture();
-    let connector = Connector::test_adapter(adapter);
+    let (connector, mut launches) = fixture();
+    let connector = Client::test_connector(connector);
     let (submitted, submitted_rx) = tokio::sync::oneshot::channel();
     let (allow_finish, allow_finish_rx) = tokio::sync::oneshot::channel();
     let peer = tokio::spawn(async move {
@@ -1683,7 +1689,7 @@ async fn codex_keeps_a_completion_that_precedes_interrupt_acceptance() {
         peer.closed().await;
     });
     let operation = connector
-        .run_once(profile(&dirs), Request::text("synthetic"))
+        .run(profile(&dirs), Request::text("synthetic"))
         .await
         .unwrap();
     submitted_rx.await.unwrap();
@@ -1702,8 +1708,8 @@ async fn codex_keeps_a_completion_that_precedes_interrupt_acceptance() {
 async fn pool_applies_current_record_and_wire_limits() {
     for record_limit in [true, false] {
         let dirs = FixtureDirs::new();
-        let (adapter, mut launches) = fixture();
-        let connector = Connector::test_adapter(adapter);
+        let (connector, mut launches) = fixture();
+        let connector = Client::test_connector(connector);
         let peer = tokio::spawn(async move {
             let mut peer = launches.recv().await.unwrap();
             peer.initialize("alt-ai/0.172.0").await;
@@ -1730,7 +1736,7 @@ async fn pool_applies_current_record_and_wire_limits() {
         let mut limits = profile.clone();
         limits.limits.wire_bytes = 2200;
         let first = connector
-            .run_once(limits.clone(), Request::text("synthetic"))
+            .run(limits.clone(), Request::text("synthetic"))
             .await
             .unwrap()
             .result()
@@ -1742,7 +1748,7 @@ async fn pool_applies_current_record_and_wire_limits() {
             // race its failure. Treat shutdown as the definitive observation.
         }
         let second = connector
-            .run_once(limits, Request::text("synthetic"))
+            .run(limits, Request::text("synthetic"))
             .await
             .unwrap()
             .result()
@@ -1785,7 +1791,7 @@ fn pool_stops_real_child_on_runtime_drop() {
                 while IFS= read -r control; do :; done
             "#;
             let args = ["-c".into(),script.into()];
-            let mut worker = Worker::new(CliPipe::spawn(&resolved,&args,&[]).unwrap(),None);
+            let mut worker = Worker::new(CliPipe::spawn(launch(&resolved, &[]), &args).unwrap(),None);
             worker.initialize().await.unwrap();
             pool.park(key.clone(),worker,Default::default(),false);
             std::fs::read_to_string(&parked).unwrap().trim().parse::<i32>().unwrap()
@@ -1813,7 +1819,7 @@ fn policy_requires_both_reads_and_versioned_tool_evidence() {
     };
     assert_eq!(stage(&profile, None), StageStatus::Inapplicable);
     let configure = |profile: &mut Profile, filesystem: bool, tools: &[&str]| {
-        let ProfileConfig::Codex(config) = &mut profile.config else {
+        let ConnectorConfig::Codex(config) = &mut profile.config else {
             unreachable!()
         };
         config.filesystem = filesystem.then(|| crate::CodexFilesystem {
@@ -1864,8 +1870,8 @@ async fn codex_readiness_checks_reported_versions_and_authentication() {
         ("unreadable-client", None, StageStatus::Passed),
     ] {
         let dirs = FixtureDirs::new();
-        let (adapter, mut launches) = fixture();
-        let connector = Connector::test_adapter(adapter);
+        let (connector, mut launches) = fixture();
+        let connector = Client::test_connector(connector);
         let provider = tokio::spawn(async move {
             let mut peer = launches.recv().await.unwrap();
             let request = peer.expect("initialize").await;
@@ -1912,7 +1918,7 @@ fn codex_reports_exact_allowed_tool_names_and_known_results() {
             "tool":name,"arguments":{"text":"PRIVATE_ARG"},"result":{"text":"PRIVATE_RESULT"}});
         for completed in [false, true] {
             let record = turn::tool_record(&item, completed, &allowed, true).unwrap();
-            let RecordKind::Tool {
+            let ConnectorEventKind::Tool {
                 name: actual,
                 status,
             } = record
@@ -1963,8 +1969,8 @@ async fn codex_stops_on_inflight_policy_violations() {
         ),
     ] {
         let dirs = FixtureDirs::new();
-        let (adapter, mut launches) = fixture();
-        let connector = Connector::test_adapter(adapter);
+        let (connector, mut launches) = fixture();
+        let connector = Client::test_connector(connector);
         let provider = tokio::spawn(async move {
             let mut peer = launches.recv().await.unwrap();
             peer.initialize("alt-ai/0.172.0").await;
@@ -1977,7 +1983,7 @@ async fn codex_stops_on_inflight_policy_violations() {
             // Acknowledgement without the matching terminal is inconclusive.
         });
         let outcome = connector
-            .run_once(profile(&dirs), Request::text("synthetic"))
+            .run(profile(&dirs), Request::text("synthetic"))
             .await
             .unwrap()
             .result()
@@ -1991,8 +1997,8 @@ async fn codex_stops_on_inflight_policy_violations() {
 #[tokio::test(start_paused = true)]
 async fn codex_readiness_times_out_with_partial_results_and_closes_worker() {
     let dirs = FixtureDirs::new();
-    let (adapter, mut launches) = fixture();
-    let connector = Connector::test_adapter(adapter);
+    let (connector, mut launches) = fixture();
+    let connector = Client::test_connector(connector);
     let provider = tokio::spawn(async move {
         let mut peer = launches.recv().await.unwrap();
         peer.initialize("alt-ai/0.172.0").await;
@@ -2012,8 +2018,8 @@ async fn codex_readiness_times_out_with_partial_results_and_closes_worker() {
 #[tokio::test]
 async fn codex_dropped_readiness_closes_pending_worker() {
     let dirs = FixtureDirs::new();
-    let (adapter, mut launches) = fixture();
-    let connector = Connector::test_adapter(adapter);
+    let (connector, mut launches) = fixture();
+    let connector = Client::test_connector(connector);
     let profile = profile(&dirs);
     let (sent, received) = tokio::sync::oneshot::channel();
     let provider = tokio::spawn(async move {
@@ -2041,7 +2047,7 @@ async fn codex_compaction_requires_a_completed_item_on_the_matching_turn() {
         (false, None, "marker", false),
     ] {
         let dirs = FixtureDirs::new();
-        let (adapter, mut launches) = fixture();
+        let (connector, mut launches) = fixture();
         let provider = tokio::spawn(async move {
             let mut peer = launches.recv().await.unwrap();
             let thread = "retained";
@@ -2092,18 +2098,18 @@ async fn codex_compaction_requires_a_completed_item_on_the_matching_turn() {
         });
         let mut profile = profile(&dirs);
         profile.model = "gpt-5.6-luna".into();
-        let ProfileConfig::Codex(config) = &mut profile.config else {
+        let ConnectorConfig::Codex(config) = &mut profile.config else {
             unreachable!()
         };
         config.cli.policy.allow_persistence = true;
         let mut work = work(&profile, Request::default());
         work.native_session = Some(SessionIdentity::Loaded("retained".into()));
         work.compact = true;
-        let mut exchange = adapter.open(work).await.unwrap();
+        let mut exchange = connector.open(work).await.unwrap();
         loop {
             match exchange.next().await {
-                Ok(Some(Record {
-                    kind: RecordKind::Terminal { status, .. },
+                Ok(Some(ConnectorEvent {
+                    kind: ConnectorEventKind::Terminal { status, .. },
                     ..
                 })) => {
                     assert!(valid);
@@ -2159,8 +2165,10 @@ async fn codex_preserves_inline_image_order_and_enforces_the_encoded_limit() {
             {"type":"text","text":"after"},
         ])
     );
-    let (adapter, _launches) = fixture();
-    let worker = (adapter.launch)(&work.profile, &work.model).await.unwrap();
+    let (connector, _launches) = fixture();
+    let worker = (connector.launch)(&work.profile, &work.model)
+        .await
+        .unwrap();
     let frame_bytes = json!({"id":1,"method":"turn/start","params":params})
         .to_string()
         .len()
@@ -2181,11 +2189,11 @@ async fn codex_only_binds_a_retained_id_if_first_send_may_have_changed_history()
     let dirs = FixtureDirs::new();
     let mut profile = profile(&dirs);
     profile.model = "gpt-5.6-luna".into();
-    let ProfileConfig::Codex(config) = &mut profile.config else {
+    let ConnectorConfig::Codex(config) = &mut profile.config else {
         unreachable!()
     };
     config.cli.policy.allow_persistence = true;
-    let (adapter, mut launches) = fixture();
+    let (connector, mut launches) = fixture();
     let provider = tokio::spawn(async move {
         for thread in ["unpolled", "rejected", "ambiguous"] {
             let mut peer = launches.recv().await.unwrap();
@@ -2212,7 +2220,7 @@ async fn codex_only_binds_a_retained_id_if_first_send_may_have_changed_history()
     for (index, expected) in [None, None, Some("ambiguous")].into_iter().enumerate() {
         let mut work = work(&profile, Request::text("synthetic input"));
         work.native_session = Some(identity.clone());
-        let mut exchange = adapter.open(work).await.unwrap();
+        let mut exchange = connector.open(work).await.unwrap();
         match index {
             0 => {
                 exchange.stop().await;
@@ -2220,7 +2228,7 @@ async fn codex_only_binds_a_retained_id_if_first_send_may_have_changed_history()
             }
             1 => assert!(matches!(
                 exchange.next().await.unwrap().unwrap().kind,
-                RecordKind::Terminal {
+                ConnectorEventKind::Terminal {
                     status: FinalStatus::Failed,
                     ..
                 }
@@ -2242,7 +2250,7 @@ async fn codex_optional_mode_remembers_a_scoped_model_reroute() {
     let dirs = FixtureDirs::new();
     let mut profile = profile(&dirs);
     profile.model = "gpt-5.6-luna".into();
-    let (adapter, mut launches) = fixture();
+    let (connector, mut launches) = fixture();
     let provider = tokio::spawn(async move {
         let mut peer = launches.recv().await.unwrap();
         peer.initialize("alt-ai/0.172.0").await;
@@ -2264,10 +2272,10 @@ async fn codex_optional_mode_remembers_a_scoped_model_reroute() {
         output: OutputMode::JsonSchema(json!({"type":"boolean"})),
         ..Request::text("synthetic input")
     };
-    let mut exchange = adapter.open(work(&profile, request)).await.unwrap();
+    let mut exchange = connector.open(work(&profile, request)).await.unwrap();
     loop {
         let record = exchange.next().await.unwrap().unwrap();
-        if let RecordKind::Terminal {
+        if let ConnectorEventKind::Terminal {
             status, diagnostic, ..
         } = record.kind
         {
@@ -2285,8 +2293,8 @@ async fn codex_schema_validates_the_completed_item_independently_of_streamed_tex
     let dirs = FixtureDirs::new();
     let mut profile = profile(&dirs);
     profile.model = "gpt-5.6-luna".into();
-    let (adapter, mut launches) = fixture();
-    let connector = Connector::test_adapter(adapter);
+    let (connector, mut launches) = fixture();
+    let connector = Client::test_connector(connector);
     let provider = tokio::spawn(async move {
         let mut peer = launches.recv().await.unwrap();
         peer.initialize("alt-ai/0.172.0").await;
@@ -2331,7 +2339,7 @@ async fn codex_schema_validates_the_completed_item_independently_of_streamed_tex
         output: OutputMode::JsonSchema(json!({"const":42})),
         ..Request::text("synthetic input")
     };
-    let operation = connector.run_once(profile, request).await.unwrap();
+    let operation = connector.run(profile, request).await.unwrap();
     let mut events = operation.events().unwrap();
     let mut provisional = String::new();
     while let Some(event) = events.recv().await {

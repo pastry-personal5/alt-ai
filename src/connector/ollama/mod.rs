@@ -1,19 +1,21 @@
 use crate::{
-    Capability, CapabilityStatus, CheckReport, CredentialResolver, Diagnostic, Error, FinalStatus,
-    OutputMode, Part, ProfileConfig, ProviderOptions, Role, StageStatus, Transport, Usage,
-    profile::ResolvedProfile,
-    runtime::{
-        Adapter, AdapterCheck, Evidence, Exchange, Mode, Record, RecordKind, SessionWork, Task,
-        Work,
+    Capability, CapabilityStatus, CheckReport, ConnectorConfig, ConnectorId, CredentialResolver,
+    Diagnostic, Error, FinalStatus, OllamaConfig, OutputMode, Part, ProviderOptions, Role,
+    StageStatus, Usage,
+    connector::{
+        Connector, ConnectorCheck, ConnectorEvent, ConnectorEventKind, Exchange, SessionSetup,
+        Task, Turn,
     },
-    transport::{RecordDecoder, http_json},
+    profile::ResolvedProfile,
+    runtime::{CapabilityEvidence, Mode},
+    transport::{WireRecordDecoder, http_json},
 };
 use reqwest::{
     Client, RequestBuilder, Response, StatusCode,
     header::{AUTHORIZATION, CONTENT_TYPE, HeaderValue},
 };
 use serde_json::{Value, json};
-use std::{collections::VecDeque, sync::Arc, time::Duration};
+use std::{collections::VecDeque, net::IpAddr, sync::Arc, time::Duration};
 use tokio::time::Instant;
 
 pub(crate) struct Ollama {
@@ -38,8 +40,8 @@ impl Ollama {
         &'a self,
         profile: &'a ResolvedProfile,
     ) -> Result<Endpoint<'a>, Diagnostic> {
-        let ProfileConfig::Ollama(config) = &profile.profile.config else {
-            unreachable!("runtime selected the Ollama adapter");
+        let ConnectorConfig::Ollama(config) = &profile.profile.config else {
+            unreachable!("runtime selected the Ollama connector");
         };
         let client = self.client.as_ref().ok_or(Diagnostic::TransportFailed)?;
         let authorization = if let Some(reference) = &config.credential {
@@ -123,12 +125,12 @@ impl Endpoint<'_> {
 fn reference_profile(profile: &ResolvedProfile, version: &str, model: &str) -> bool {
     version == "0.40.3"
         && model == "qwen3.6:35b-a3b"
-        && matches!(&profile.profile.config, ProfileConfig::Ollama(config)
+        && matches!(&profile.profile.config, ConnectorConfig::Ollama(config)
             if config.endpoint == "http://127.0.0.1:8186" && config.credential.is_none())
 }
 
-fn image_input(work: &Work) -> Result<Option<&[u8]>, Diagnostic> {
-    let images = work
+fn image_input(turn: &Turn) -> Result<Option<&[u8]>, Diagnostic> {
+    let images = turn
         .request
         .messages
         .iter()
@@ -138,7 +140,7 @@ fn image_input(work: &Work) -> Result<Option<&[u8]>, Diagnostic> {
         return Ok(None);
     }
     // Native chat groups images by message and has no interleaved part representation.
-    let [message] = work.request.messages.as_slice() else {
+    let [message] = turn.request.messages.as_slice() else {
         return Err(Diagnostic::CapabilityUnverified);
     };
     if let Some((Part::Image { media_type, bytes }, prefix)) = message.parts.split_last()
@@ -153,29 +155,29 @@ fn image_input(work: &Work) -> Result<Option<&[u8]>, Diagnostic> {
     }
 }
 
-impl Adapter for Ollama {
-    fn transport(&self) -> Transport {
-        Transport::OllamaChat
+impl Connector for Ollama {
+    fn id(&self) -> ConnectorId {
+        ConnectorId::OllamaChat
     }
 
-    fn open(&self, work: Work) -> Task<'_, Result<Box<dyn Exchange>, Diagnostic>> {
+    fn open(&self, turn: Turn) -> Task<'_, Result<Box<dyn Exchange>, Diagnostic>> {
         Box::pin(async move {
-            let image = image_input(&work)?;
-            let body = chat_body(&work, image)?;
-            let endpoint = self.endpoint(&work.profile).await?;
+            let image = image_input(&turn)?;
+            let body = chat_body(&turn, image)?;
+            let endpoint = self.endpoint(&turn.profile).await?;
             let version = endpoint.version().await?;
-            let limits = &work.profile.profile.limits;
+            let limits = &turn.profile.profile.limits;
             let has_image = image.is_some();
-            if has_image && !reference_profile(&work.profile, &version, &work.model) {
+            if has_image && !reference_profile(&turn.profile, &version, &turn.model) {
                 return Err(Diagnostic::CapabilityUnverified);
             }
-            Ok(Box::new(Chat {
+            Ok(Box::new(OllamaExchange {
                 state: ChatState::Ready(endpoint.post("chat", body)),
-                required_model: has_image.then_some(work.model),
+                required_model: has_image.then_some(turn.model),
                 model_unverified: false,
-                operation_id: work.operation_id,
+                operation_id: turn.operation_id,
                 error_body_limit: limits.record_bytes.min(limits.wire_bytes),
-                decoder: RecordDecoder::new(limits.record_bytes, limits.wire_bytes),
+                decoder: WireRecordDecoder::new(limits.record_bytes, limits.wire_bytes),
                 pending_bytes: Vec::new(),
                 offset: 0,
                 records: VecDeque::new(),
@@ -185,10 +187,10 @@ impl Adapter for Ollama {
         })
     }
 
-    fn check<'a>(&'a self, profile: &'a ResolvedProfile) -> Task<'a, AdapterCheck> {
+    fn check<'a>(&'a self, profile: &'a ResolvedProfile) -> Task<'a, ConnectorCheck> {
         Box::pin(async move {
-            let ProfileConfig::Ollama(config) = &profile.profile.config else {
-                unreachable!("runtime selected the Ollama adapter");
+            let ConnectorConfig::Ollama(config) = &profile.profile.config else {
+                unreachable!("runtime selected the Ollama connector");
             };
             let mut report = CheckReport {
                 tools: StageStatus::Inapplicable,
@@ -215,9 +217,9 @@ impl Adapter for Ollama {
                         Diagnostic::RateLimited => {}
                         _ => report.transport = StageStatus::Failed,
                     }
-                    return AdapterCheck {
+                    return ConnectorCheck {
                         report,
-                        ..AdapterCheck::default()
+                        ..ConnectorCheck::default()
                     };
                 }
             };
@@ -250,7 +252,7 @@ impl Adapter for Ollama {
             let expires = Instant::now() + Duration::from_secs(60);
             let mut evidence: Vec<_> = [Capability::NativeSession, Capability::Compaction]
                 .into_iter()
-                .map(|capability| Evidence {
+                .map(|capability| CapabilityEvidence {
                     capabilities: vec![capability],
                     mode: Mode::OneShot,
                     status: CapabilityStatus::Unsupported,
@@ -263,13 +265,13 @@ impl Adapter for Ollama {
             if report.model == StageStatus::Passed
                 && reference_profile(profile, &version, &profile.profile.model)
             {
-                evidence.push(Evidence::verified(
+                evidence.push(CapabilityEvidence::verified(
                     profile,
                     &version,
                     Mode::OneShot,
                     &[Capability::ImageInput],
                 ));
-                evidence.push(Evidence {
+                evidence.push(CapabilityEvidence {
                     capabilities: vec![Capability::StructuredOutput],
                     mode: Mode::OneShot,
                     status: CapabilityStatus::Unsupported,
@@ -280,11 +282,11 @@ impl Adapter for Ollama {
                 });
             }
             report.provider_version = Some(version);
-            AdapterCheck { report, evidence }
+            ConnectorCheck { report, evidence }
         })
     }
 
-    fn session(&self, _: SessionWork) -> Task<'_, Result<String, Error>> {
+    fn session(&self, _: SessionSetup) -> Task<'_, Result<String, Error>> {
         Box::pin(async { Err(Error::SessionUnavailable) })
     }
 }
@@ -295,12 +297,12 @@ async fn has_model_error(response: &mut Response, limit: usize) -> bool {
         .is_ok_and(|body| body.get("error").is_some_and(Value::is_string))
 }
 
-fn chat_body(work: &Work, image: Option<&[u8]>) -> Result<String, Diagnostic> {
-    if work.request.output != OutputMode::Text {
+fn chat_body(turn: &Turn, image: Option<&[u8]>) -> Result<String, Diagnostic> {
+    if turn.request.output != OutputMode::Text {
         return Err(Diagnostic::TransportFailed);
     }
-    let mut messages = Vec::with_capacity(work.request.messages.len());
-    for message in &work.request.messages {
+    let mut messages = Vec::with_capacity(turn.request.messages.len());
+    for message in &turn.request.messages {
         let mut content = String::new();
         for part in &message.parts {
             match part {
@@ -315,12 +317,12 @@ fn chat_body(work: &Work, image: Option<&[u8]>) -> Result<String, Diagnostic> {
         };
         messages.push(json!({ "role": role, "content": content }));
     }
-    let mut body = json!({ "model": work.model, "messages": messages, "stream": true });
+    let mut body = json!({ "model": turn.model, "messages": messages, "stream": true });
     if let ProviderOptions::Ollama {
         think,
         prediction_limit,
         ..
-    } = work.request.options
+    } = turn.request.options
     {
         if let Some(think) = think {
             body["think"] = json!(think);
@@ -333,7 +335,7 @@ fn chat_body(work: &Work, image: Option<&[u8]>) -> Result<String, Diagnostic> {
         body["messages"][0]["images"] = json!([crate::media::base64(bytes)]);
     }
     let body = body.to_string();
-    if image.is_some() && body.len() > work.profile.profile.limits.request_bytes {
+    if image.is_some() && body.len() > turn.profile.profile.limits.request_bytes {
         return Err(Diagnostic::TransportFailed);
     }
     Ok(body)
@@ -347,28 +349,28 @@ enum ChatState {
     Closed,
 }
 
-struct Chat {
+struct OllamaExchange {
     state: ChatState,
     required_model: Option<String>,
     model_unverified: bool,
     operation_id: u64,
     error_body_limit: usize,
-    decoder: RecordDecoder,
+    decoder: WireRecordDecoder,
     pending_bytes: Vec<u8>,
     offset: usize,
-    records: VecDeque<Result<Record, Diagnostic>>,
+    records: VecDeque<Result<ConnectorEvent, Diagnostic>>,
     terminal: bool,
     stopping: bool,
 }
 
-impl Chat {
+impl OllamaExchange {
     fn terminal(
         &self,
         status: FinalStatus,
         diagnostic: Option<Diagnostic>,
         model: Option<String>,
-    ) -> RecordKind {
-        RecordKind::Terminal {
+    ) -> ConnectorEventKind {
+        ConnectorEventKind::Terminal {
             operation_id: self.operation_id,
             status,
             effective_model: model,
@@ -376,11 +378,11 @@ impl Chat {
         }
     }
 
-    fn response(&mut self, mut response: Response) -> Option<RecordKind> {
+    fn response(&mut self, mut response: Response) -> Option<ConnectorEventKind> {
         let (status, diagnostic) = match response.status() {
             StatusCode::OK => {
                 self.state = ChatState::Streaming(response);
-                return Some(RecordKind::Accepted);
+                return Some(ConnectorEventKind::Accepted);
             }
             StatusCode::NOT_FOUND => {
                 let limit = self.error_body_limit;
@@ -430,13 +432,13 @@ impl Chat {
             let input_tokens = field(&frame["prompt_eval_count"], Value::as_u64)?;
             let output_tokens = field(&frame["eval_count"], Value::as_u64)?;
             if thinking.is_some_and(|thinking| !thinking.is_empty()) {
-                records.push(RecordKind::Progress);
+                records.push(ConnectorEventKind::Progress);
             }
             if let Some(text) = text.filter(|text| !text.is_empty()) {
-                records.push(RecordKind::Text(text.to_owned()));
+                records.push(ConnectorEventKind::Text(text.to_owned()));
             }
             if input_tokens.is_some() || output_tokens.is_some() {
-                records.push(RecordKind::Usage(Usage {
+                records.push(ConnectorEventKind::Usage(Usage {
                     input_tokens,
                     output_tokens,
                 }));
@@ -457,24 +459,24 @@ impl Chat {
                 records.push(self.terminal(status, diagnostic, model.map(str::to_owned)));
             }
             if records.is_empty() {
-                records.push(RecordKind::Other);
+                records.push(ConnectorEventKind::Other);
             }
         }
         self.queue(records, bytes.len());
         Ok(())
     }
 
-    fn queue(&mut self, records: Vec<RecordKind>, mut bytes: usize) {
+    fn queue(&mut self, records: Vec<ConnectorEventKind>, mut bytes: usize) {
         for kind in records {
-            self.terminal |= matches!(kind, RecordKind::Terminal { .. });
-            self.records.push_back(Ok(Record {
+            self.terminal |= matches!(kind, ConnectorEventKind::Terminal { .. });
+            self.records.push_back(Ok(ConnectorEvent {
                 bytes: std::mem::take(&mut bytes),
                 kind,
             }));
         }
     }
 
-    async fn read(&mut self) -> Result<Option<Record>, Diagnostic> {
+    async fn read(&mut self) -> Result<Option<ConnectorEvent>, Diagnostic> {
         loop {
             if let Some(record) = self.records.pop_front() {
                 return record.map(Some);
@@ -537,7 +539,7 @@ impl Chat {
                 }
                 ChatState::Closed => return Ok(None),
             };
-            return Ok(Some(Record { bytes: 0, kind }));
+            return Ok(Some(ConnectorEvent { bytes: 0, kind }));
         }
     }
 }
@@ -555,8 +557,8 @@ fn field<'a, T>(
         .transpose()
 }
 
-impl Exchange for Chat {
-    fn next(&mut self) -> Task<'_, Result<Option<Record>, Diagnostic>> {
+impl Exchange for OllamaExchange {
+    fn next(&mut self) -> Task<'_, Result<Option<ConnectorEvent>, Diagnostic>> {
         Box::pin(async {
             let result = self.read().await;
             if result.is_err() {
@@ -588,3 +590,41 @@ impl Exchange for Chat {
 
 #[cfg(test)]
 mod tests;
+
+pub(super) fn resolve_endpoint(config: &mut OllamaConfig) -> Result<(), Error> {
+    let (scheme, rest) = config
+        .endpoint
+        .split_once("://")
+        .ok_or(Error::InvalidProfile)?;
+    let authority = rest.split('/').next().unwrap_or_default();
+    if !scheme.eq_ignore_ascii_case("http")
+        || authority.is_empty()
+        || authority.contains('@')
+        || config.endpoint.contains(['?', '#', '\\'])
+        || config
+            .endpoint
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace())
+    {
+        return Err(Error::InvalidProfile);
+    }
+    let url = reqwest::Url::parse(&config.endpoint).map_err(|_| Error::InvalidProfile)?;
+    if config.credential.is_some() {
+        let host = url.host_str().ok_or(Error::InvalidProfile)?;
+        let ip = host
+            .trim_matches(['[', ']'])
+            .parse::<IpAddr>()
+            .map_err(|_| Error::InvalidProfile)?;
+        if !ip.is_loopback() {
+            return Err(Error::InvalidProfile);
+        }
+    }
+    config.endpoint = url.as_str().trim_end_matches('/').to_owned();
+    Ok(())
+}
+
+pub(super) fn endpoint_origin(config: &OllamaConfig) -> Option<String> {
+    reqwest::Url::parse(&config.endpoint)
+        .ok()
+        .map(|url| url.origin().ascii_serialization())
+}

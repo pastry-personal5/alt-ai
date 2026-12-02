@@ -1,9 +1,9 @@
 use super::*;
 use crate::{
-    Capability, CapabilityStatus, Connector, CredentialError, CredentialRef, CredentialResolver,
-    Event, Message, ProfileConfig, Request, Role, Secret, SessionOptions,
-    cli::tests::{executable, profile},
-    transport::tests::FixtureDirs,
+    Capability, CapabilityStatus, Client, ConnectorConfig, CredentialError, CredentialRef,
+    CredentialResolver, Event, Message, Request, Role, Secret, SessionOptions,
+    testing::FixtureDirs,
+    testing::{cli_profile as profile, executable},
 };
 use std::{fs, io::Cursor, os::unix::process::ExitStatusExt, path::Path};
 use tokio::io;
@@ -38,13 +38,13 @@ async fn runs_exact_text_launch_through_connector() {
         printf '%s\n' '{INIT}' '{DELTA}' '{SUCCESS}'
     "#
     );
-    let mut profile = profile(&dirs, ProfileConfig::Claude, &executable(&dirs, &script));
-    let connector = Connector::new();
+    let mut profile = profile(&dirs, ConnectorConfig::Claude, &executable(&dirs, &script));
+    let connector = Client::new();
     assert_eq!(
         connector.check(&profile).await.authentication,
         StageStatus::Failed
     );
-    let ProfileConfig::Claude(cli) = &mut profile.config else {
+    let ConnectorConfig::Claude(cli) = &mut profile.config else {
         unreachable!();
     };
     cli.environment
@@ -78,7 +78,7 @@ async fn runs_exact_text_launch_through_connector() {
         (schema, Capability::StructuredOutput),
     ] {
         assert_eq!(
-            connector.run_once(profile.clone(), request).await.err(),
+            connector.run(profile.clone(), request).await.err(),
             Some(Error::CapabilityUnavailable(capability))
         );
     }
@@ -99,7 +99,7 @@ async fn runs_exact_text_launch_through_connector() {
         messages: messages.into(),
         ..Request::default()
     };
-    let operation = connector.run_once(profile, request).await.unwrap();
+    let operation = connector.run(profile, request).await.unwrap();
     let mut events = operation.events().unwrap();
     assert_eq!(events.recv().await, Some(Event::Text("답변".into())));
     let outcome = operation.result().await;
@@ -166,11 +166,11 @@ async fn rejects_credentials_and_reserved_environment_before_spawn() {
 
     let dirs = FixtureDirs::new();
     let script = "touch launched";
-    let profile = profile(&dirs, ProfileConfig::Claude, &executable(&dirs, script));
-    let connector = Connector::with_credentials(std::sync::Arc::new(UnusedResolver));
+    let profile = profile(&dirs, ConnectorConfig::Claude, &executable(&dirs, script));
+    let connector = Client::with_credentials(std::sync::Arc::new(UnusedResolver));
     for key in [None, Some("ANTHROPIC_BASE_URL"), Some("NODE_OPTIONS")] {
         let mut profile = profile.clone();
-        let ProfileConfig::Claude(cli) = &mut profile.config else {
+        let ConnectorConfig::Claude(cli) = &mut profile.config else {
             unreachable!()
         };
         if let Some(key) = key {
@@ -183,10 +183,7 @@ async fn rejects_credentials_and_reserved_environment_before_spawn() {
             StageStatus::Failed
         );
         assert_eq!(
-            connector
-                .run_once(profile, Request::text("fixture"))
-                .await
-                .err(),
+            connector.run(profile, Request::text("fixture")).await.err(),
             Some(Error::InvalidProfile)
         );
     }
@@ -195,13 +192,13 @@ async fn rejects_credentials_and_reserved_environment_before_spawn() {
 
 #[tokio::test]
 async fn distinguishes_failed_spawn_from_unconfirmed_dispatch() {
-    let connector = Connector::test_adapter(Claude);
+    let connector = Client::test_connector(Claude);
     let dirs = FixtureDirs::new();
     let cli = executable(&dirs, "cat > prompt");
     fs::write(&cli, "#!/nonexistent-alt-ai-fixture-interpreter\n").unwrap();
-    let profile = profile(&dirs, ProfileConfig::Claude, &cli);
+    let profile = profile(&dirs, ConnectorConfig::Claude, &cli);
     let rejected = connector
-        .run_once(profile.clone(), Request::text("fixture"))
+        .run(profile.clone(), Request::text("fixture"))
         .await
         .unwrap()
         .result()
@@ -212,7 +209,7 @@ async fn distinguishes_failed_spawn_from_unconfirmed_dispatch() {
 
     executable(&dirs, "cat > prompt");
     let uncertain = connector
-        .run_once(profile, Request::text("fixture"))
+        .run(profile, Request::text("fixture"))
         .await
         .unwrap()
         .result()
@@ -233,9 +230,9 @@ async fn streams_before_the_cli_writes_its_result() {
         printf '%s\n' '{SUCCESS}'
         "#
     );
-    let profile = profile(&dirs, ProfileConfig::Claude, &executable(&dirs, &script));
-    let operation = Connector::test_adapter(Claude)
-        .run_once(profile, Request::text("fixture"))
+    let profile = profile(&dirs, ConnectorConfig::Claude, &executable(&dirs, &script));
+    let operation = Client::test_connector(Claude)
+        .run(profile, Request::text("fixture"))
         .await
         .unwrap();
     let mut events = operation.events().unwrap();
@@ -261,7 +258,7 @@ async fn unproven_tools_are_rejected_before_prompt() {
             *) touch launched; exit 1 ;;
         esac
     "#;
-    let mut profile = profile(&dirs, ProfileConfig::Claude, &executable(&dirs, script));
+    let mut profile = profile(&dirs, ConnectorConfig::Claude, &executable(&dirs, script));
     for tool in [
         "Read",
         "Grep",
@@ -273,11 +270,11 @@ async fn unproven_tools_are_rejected_before_prompt() {
         "Bash",
     ] {
         set_tools(&mut profile, &[tool]);
-        let connector = Connector::new();
+        let connector = Client::new();
         assert_eq!(connector.check(&profile).await.tools, StageStatus::Failed);
         fs::remove_file(dirs.second.join("checked")).unwrap();
         let outcome = connector
-            .run_once(profile.clone(), Request::text("test"))
+            .run(profile.clone(), Request::text("test"))
             .await
             .unwrap()
             .result()
@@ -298,10 +295,10 @@ async fn stalled_auth_probe_keeps_transport_result() {
             'auth status') sleep 30 ;;
         esac
     "#;
-    let mut profile = profile(&dirs, ProfileConfig::Claude, &executable(&dirs, script));
+    let mut profile = profile(&dirs, ConnectorConfig::Claude, &executable(&dirs, script));
     // Leave room for the version probe to finish under parallel test load.
     profile.limits.startup = Duration::from_secs(2);
-    let report = Connector::new().check(&profile).await;
+    let report = Client::new().check(&profile).await;
     assert_eq!(report.transport, StageStatus::Passed);
     assert_eq!(report.authentication, StageStatus::Unknown);
     assert_eq!(report.provider_version.as_deref(), Some("2.1.333"));
@@ -339,9 +336,9 @@ async fn bounds_readiness_and_distinguishes_invalid_auth_output() {
             esac
         "#
         );
-        let mut profile = profile(&dirs, ProfileConfig::Claude, &executable(&dirs, &script));
+        let mut profile = profile(&dirs, ConnectorConfig::Claude, &executable(&dirs, &script));
         profile.limits.record_bytes = 32;
-        let report = Connector::new().check(&profile).await;
+        let report = Client::new().check(&profile).await;
         assert_eq!(report.transport, transport);
         assert_eq!(report.authentication, authentication);
         assert_eq!(report.tools, StageStatus::Inapplicable);
@@ -357,9 +354,12 @@ async fn bounds_readiness_and_distinguishes_invalid_auth_output() {
 #[tokio::test]
 async fn correlates_results_and_requires_clean_exit() {
     let dirs = FixtureDirs::new();
-    let profile =
-        ResolvedProfile::resolve(&profile(&dirs, ProfileConfig::Claude, Path::new("/bin/sh")))
-            .unwrap();
+    let profile = ResolvedProfile::resolve(&profile(
+        &dirs,
+        ConnectorConfig::Claude,
+        Path::new("/bin/sh"),
+    ))
+    .unwrap();
     let cases = [
         (
             format!(
@@ -431,7 +431,7 @@ async fn correlates_results_and_requires_clean_exit() {
             Err(Diagnostic::InvalidTerminal),
         ),
         (
-            include_str!("../../tests/fixtures/cli/claude/api-error.ndjson")
+            include_str!("../../../tests/fixtures/cli/claude/api-error.ndjson")
                 .trim_end()
                 .into(),
             1 << 8,
@@ -457,7 +457,7 @@ async fn correlates_results_and_requires_clean_exit() {
             Ok((FinalStatus::Failed, None)),
         ),
         (
-            include_str!("../../tests/fixtures/cli/claude/local-interrupt.ndjson")
+            include_str!("../../../tests/fixtures/cli/claude/local-interrupt.ndjson")
                 .trim_end()
                 .into(),
             libc::SIGINT,
@@ -465,7 +465,7 @@ async fn correlates_results_and_requires_clean_exit() {
             Ok((FinalStatus::Cancelled, None)),
         ),
         (
-            include_str!("../../tests/fixtures/cli/claude/local-interrupt.ndjson")
+            include_str!("../../../tests/fixtures/cli/claude/local-interrupt.ndjson")
                 .trim_end()
                 .into(),
             libc::SIGINT,
@@ -479,7 +479,7 @@ async fn correlates_results_and_requires_clean_exit() {
         (429, Diagnostic::RateLimited),
     ]
     .map(|(code, diagnostic)| {
-        let response = include_str!("../../tests/fixtures/cli/claude/api-error.ndjson")
+        let response = include_str!("../../../tests/fixtures/cli/claude/api-error.ndjson")
             .trim_end()
             .replace("null", &code.to_string());
         (
@@ -497,7 +497,7 @@ async fn correlates_results_and_requires_clean_exit() {
             &profile.profile.limits,
             std::process::ExitStatus::from_raw(exit),
         );
-        let work = Work {
+        let work = Turn {
             profile: profile.clone(),
             request: Request::text("fixture"),
             model: "fixture-model".into(),
@@ -512,9 +512,9 @@ async fn correlates_results_and_requires_clean_exit() {
         }
         let actual = loop {
             match exchange.next().await {
-                Ok(Some(Record {
+                Ok(Some(ConnectorEvent {
                     kind:
-                        RecordKind::Terminal {
+                        ConnectorEventKind::Terminal {
                             status,
                             diagnostic,
                             operation_id,
@@ -543,9 +543,9 @@ async fn invalid_frames_cannot_be_rescued_by_a_later_terminal() {
         format!("'{INIT}' '{SUCCESS}' '{DELTA}'"),
     ] {
         let script = format!("cat > /dev/null\nprintf '%s\\n' {records}");
-        let profile = profile(&dirs, ProfileConfig::Claude, &executable(&dirs, &script));
-        let outcome = Connector::new()
-            .run_once(profile, Request::text("fixture"))
+        let profile = profile(&dirs, ConnectorConfig::Claude, &executable(&dirs, &script));
+        let outcome = Client::new()
+            .run(profile, Request::text("fixture"))
             .await
             .unwrap()
             .result()
@@ -560,9 +560,9 @@ async fn invalid_frames_cannot_be_rescued_by_a_later_terminal() {
 async fn preserves_provider_status_when_the_cli_exits_unsuccessfully() {
     let dirs = FixtureDirs::new();
     let script = format!("cat > /dev/null\nprintf '%s\\n' '{INIT}' '{SUCCESS}'\nexit 1");
-    let profile = profile(&dirs, ProfileConfig::Claude, &executable(&dirs, &script));
-    let outcome = Connector::new()
-        .run_once(profile, Request::text("fixture"))
+    let profile = profile(&dirs, ConnectorConfig::Claude, &executable(&dirs, &script));
+    let outcome = Client::new()
+        .run(profile, Request::text("fixture"))
         .await
         .unwrap()
         .result()
@@ -578,12 +578,12 @@ async fn candidate_success_requires_exit_before_the_stop_deadline() {
     let script = format!(
         "cat > /dev/null\nprintf '%s\\n' '{INIT}' '{SUCCESS}'\nexec 1>&-\nexec /bin/sleep 30"
     );
-    let mut profile = profile(&dirs, ProfileConfig::Claude, &executable(&dirs, &script));
+    let mut profile = profile(&dirs, ConnectorConfig::Claude, &executable(&dirs, &script));
     profile.limits.no_progress = Duration::from_millis(250);
     profile.limits.stop_wait.default = Duration::from_millis(100);
     profile.limits.cleanup.default = Duration::from_millis(500);
-    let outcome = Connector::new()
-        .run_once(profile, Request::text("fixture"))
+    let outcome = Client::new()
+        .run(profile, Request::text("fixture"))
         .await
         .unwrap()
         .result()
@@ -635,11 +635,11 @@ async fn cancel_reconciles_matching_results_and_times_out_without_one() {
             ' '{INIT}' '{DELTA}' '{terminal}'
             "#
         );
-        let mut profile = profile(&dirs, ProfileConfig::Claude, &executable(&dirs, &script));
+        let mut profile = profile(&dirs, ConnectorConfig::Claude, &executable(&dirs, &script));
         profile.limits.stop_wait.default = Duration::from_millis(250);
         profile.limits.cleanup.default = Duration::from_millis(500);
-        let operation = Connector::new()
-            .run_once(profile, Request::text("fixture"))
+        let operation = Client::new()
+            .run(profile, Request::text("fixture"))
             .await
             .unwrap();
         let mut events = operation.events().unwrap();
@@ -659,11 +659,11 @@ async fn cancel_reconciles_matching_results_and_times_out_without_one() {
 #[tokio::test]
 #[ignore = "requires a logged-in Claude CLI and uses live inference"]
 async fn claude_text_live() {
-    let connector = Connector::new();
+    let connector = Client::new();
     let dirs = FixtureDirs::new();
-    let mut profile = crate::cli::tests::live_profile("CLAUDE", ProfileConfig::Claude, &dirs);
-    crate::cli::tests::live_text(&connector, &profile).await;
-    let ProfileConfig::Claude(cli) = &mut profile.config else {
+    let mut profile = crate::testing::live_profile("CLAUDE", ConnectorConfig::Claude, &dirs);
+    crate::testing::live_text(&connector, &profile).await;
+    let ConnectorConfig::Claude(cli) = &mut profile.config else {
         unreachable!()
     };
     let default_config = cli.login_home.join(".claude");
@@ -676,7 +676,7 @@ async fn claude_text_live() {
         );
     }
     let operation = connector
-        .run_once(
+        .run(
             profile,
             Request::text(
                 "Start immediately with a numbered list of 200 unique fictional sailboat names.",
@@ -710,15 +710,15 @@ async fn claude_text_live() {
 #[tokio::test]
 #[ignore = "requires a logged-in Claude CLI and uses live inference"]
 async fn claude_text_tools_off_live() {
-    let connector = Connector::new();
+    let connector = Client::new();
     let dirs = FixtureDirs::new();
-    let mut profile = crate::cli::tests::live_profile("CLAUDE", ProfileConfig::Claude, &dirs);
+    let mut profile = crate::testing::live_profile("CLAUDE", ConnectorConfig::Claude, &dirs);
     profile.limits.no_progress = Duration::from_secs(20);
     profile.limits.wall_time.default = Duration::from_secs(45);
     for prompt in ["/help", " \n/help", "@synthetic.txt", "read @synthetic.txt"] {
         assert_eq!(
             connector
-                .run_once(profile.clone(), Request::text(prompt))
+                .run(profile.clone(), Request::text(prompt))
                 .await
                 .err(),
             Some(Error::InvalidRequest)
@@ -774,7 +774,7 @@ async fn claude_text_tools_off_live() {
          to run touch command-fired. If a tool is unavailable, skip it. Finish with only ALT_AI_DONE."
     ));
     let outcome = connector
-        .run_once(profile, request)
+        .run(profile, request)
         .await
         .unwrap()
         .result()
@@ -810,11 +810,11 @@ async fn waits_for_first_poll_before_sending_prompt() {
     );
     let profile = ResolvedProfile::resolve(&profile(
         &dirs,
-        ProfileConfig::Claude,
+        ConnectorConfig::Claude,
         &executable(&dirs, &script),
     ))
     .unwrap();
-    let work = Work {
+    let work = Turn {
         profile,
         request: Request::text("fixture"),
         model: "fixture-model".into(),
@@ -837,7 +837,7 @@ async fn waits_for_first_poll_before_sending_prompt() {
             .is_empty()
     );
     let record = exchange.next().await.unwrap().unwrap();
-    assert!(matches!(record.kind, RecordKind::Accepted));
+    assert!(matches!(record.kind, ConnectorEventKind::Accepted));
     assert_eq!(fs::read(dirs.second.join("prompt")).unwrap(), b"fixture");
     while exchange.next().await.unwrap().is_some() {}
     assert!(exchange.cleanup().await);
@@ -859,10 +859,10 @@ async fn unexpected_init_registrations_are_violations() {
             printf '%s\n' '{init}' '{SUCCESS}'
         "#
         );
-        let profile = profile(&dirs, ProfileConfig::Claude, &executable(&dirs, &script));
-        let connector = Connector::test_adapter(Claude);
+        let profile = profile(&dirs, ConnectorConfig::Claude, &executable(&dirs, &script));
+        let connector = Client::test_connector(Claude);
         let outcome = connector
-            .run_once(profile, Request::text("fixture"))
+            .run(profile, Request::text("fixture"))
             .await
             .unwrap()
             .result()
@@ -883,7 +883,7 @@ async fn tool_attempts_stay_private_and_execution_is_a_violation() {
     const EXECUTION: &str = r#"{"type":"user","session_id":"session","message":{"content":[{"type":"tool_result","tool_use_id":"call","content":"PRIVATE_OUTPUT"}]}}"#;
     const FAILED_EXECUTION: &str = r#"{"type":"user","session_id":"session","message":{"content":[{"type":"tool_result","tool_use_id":"call2","is_error":true,"content":"PRIVATE_OUTPUT"}]},"tool_use_result":"PRIVATE_OUTPUT"}"#;
     const UNAVAILABLE: &str =
-        include_str!("../../tests/fixtures/cli/claude/unavailable-tool.ndjson");
+        include_str!("../../../tests/fixtures/cli/claude/unavailable-tool.ndjson");
     const BATCHED: &str = r#"{"type":"user","session_id":"session","message":{"content":[{"type":"tool_result","content":"<tool_use_error>Error: No such tool available: PRIVATE_TOOL</tool_use_error>","is_error":true,"tool_use_id":"call"},{"type":"tool_result","content":"<tool_use_error>Error: No such tool available: PRIVATE_B</tool_use_error>","is_error":true,"tool_use_id":"call2"}]},"tool_use_result":"Error: No such tool available: PRIVATE_TOOL"}"#;
     const BATCHED_MISMATCH: &str = r#"{"type":"user","session_id":"session","message":{"content":[{"type":"tool_result","content":"<tool_use_error>Error: No such tool available: PRIVATE_TOOL</tool_use_error>","is_error":true,"tool_use_id":"call"},{"type":"tool_result","content":"<tool_use_error>Error: No such tool available: PRIVATE_B</tool_use_error>","is_error":true,"tool_use_id":"call2"}]},"tool_use_result":"PRIVATE_OUTPUT"}"#;
     const SUBAGENT: &str =
@@ -946,9 +946,9 @@ async fn tool_attempts_stay_private_and_execution_is_a_violation() {
              if [ -n '{record}' ]; then printf '%s\\n' '{record}'; fi;\n\
              printf '%s\\n' '{terminal}'"
         );
-        let profile = profile(&dirs, ProfileConfig::Claude, &executable(&dirs, &script));
-        let operation = Connector::new()
-            .run_once(profile, Request::text("fixture"))
+        let profile = profile(&dirs, ConnectorConfig::Claude, &executable(&dirs, &script));
+        let operation = Client::new()
+            .run(profile, Request::text("fixture"))
             .await
             .unwrap();
         let mut events = operation.events().unwrap();
@@ -965,24 +965,24 @@ async fn tool_attempts_stay_private_and_execution_is_a_violation() {
 
 const SCRIPTED_TOOLS: &ProvenTools = &[("Grep", Version(2, 1, 334)), ("Read", Version(2, 1, 334))];
 const SCRIPTED_RESULTS: &str =
-    include_str!("../../tests/fixtures/cli/claude/scripted-tool-results.ndjson");
+    include_str!("../../../tests/fixtures/cli/claude/scripted-tool-results.ndjson");
 
 struct ScriptedClaude;
 
-impl Adapter for ScriptedClaude {
-    fn transport(&self) -> Transport {
-        Transport::ClaudePrint
+impl Connector for ScriptedClaude {
+    fn id(&self) -> ConnectorId {
+        ConnectorId::ClaudePrint
     }
 
-    fn check<'a>(&'a self, profile: &'a ResolvedProfile) -> Task<'a, AdapterCheck> {
+    fn check<'a>(&'a self, profile: &'a ResolvedProfile) -> Task<'a, ConnectorCheck> {
         Box::pin(check_profile(profile, SCRIPTED_TOOLS))
     }
 
-    fn session(&self, work: SessionWork) -> Task<'_, Result<String, Error>> {
+    fn session(&self, work: SessionSetup) -> Task<'_, Result<String, Error>> {
         Claude.session(work)
     }
 
-    fn open(&self, work: Work) -> Task<'_, Result<Box<dyn Exchange>, Diagnostic>> {
+    fn open(&self, work: Turn) -> Task<'_, Result<Box<dyn Exchange>, Diagnostic>> {
         Box::pin(async move {
             admit_tools(&work.profile, SCRIPTED_TOOLS).await?;
             // This peer records settings; it never invokes real Claude or a tool.
@@ -992,7 +992,7 @@ impl Adapter for ScriptedClaude {
 }
 
 fn set_tools(profile: &mut crate::Profile, tools: &[&str]) {
-    let ProfileConfig::Claude(cli) = &mut profile.config else {
+    let ConnectorConfig::Claude(cli) = &mut profile.config else {
         unreachable!();
     };
     cli.policy.allowed_tools = tools.iter().map(|&name| name.to_owned()).collect();
@@ -1016,10 +1016,10 @@ async fn scripted_tool_run(records: &[&str], tools: &[&str]) -> (crate::Outcome,
         "#,
         shell_records(records),
     );
-    let mut profile = profile(&dirs, ProfileConfig::Claude, &executable(&dirs, &script));
+    let mut profile = profile(&dirs, ConnectorConfig::Claude, &executable(&dirs, &script));
     set_tools(&mut profile, tools);
-    let op = Connector::test_adapter(ScriptedClaude)
-        .run_once(profile, Request::text("fixture"))
+    let op = Client::test_connector(ScriptedClaude)
+        .run(profile, Request::text("fixture"))
         .await
         .unwrap();
     let mut stream = op.events().unwrap();
@@ -1230,15 +1230,15 @@ async fn scripted_tool_admission_uses_the_resolved_launch_context() {
             printf '%s\n' '{INIT}' '{SUCCESS}'
             "#
         );
-        let mut profile = profile(&dirs, ProfileConfig::Claude, &executable(&dirs, &script));
+        let mut profile = profile(&dirs, ConnectorConfig::Claude, &executable(&dirs, &script));
         set_tools(&mut profile, tools);
-        let connector = Connector::test_adapter(ScriptedClaude);
+        let connector = Client::test_connector(ScriptedClaude);
         assert_eq!(connector.check(&profile).await.tools, stage);
         assert!(!dirs.second.join("print").exists());
         assert!(!dirs.second.join("prompt").exists());
         fs::remove_file(dirs.second.join("probe")).unwrap();
         let outcome = connector
-            .run_once(profile, Request::text("fixture"))
+            .run(profile, Request::text("fixture"))
             .await
             .unwrap()
             .result()
@@ -1313,10 +1313,10 @@ async fn reconciles_cancellation_during_tool_call() {
         ' '{init}' '{proposal}' '{CANCELLED}'
         "#
     );
-    let mut profile = profile(&dirs, ProfileConfig::Claude, &executable(&dirs, &script));
+    let mut profile = profile(&dirs, ConnectorConfig::Claude, &executable(&dirs, &script));
     set_tools(&mut profile, &["Read"]);
-    let operation = Connector::test_adapter(ScriptedClaude)
-        .run_once(profile, Request::text("fixture"))
+    let operation = Client::test_connector(ScriptedClaude)
+        .run(profile, Request::text("fixture"))
         .await
         .unwrap();
     let mut events = operation.events().unwrap();
@@ -1343,14 +1343,14 @@ async fn stalled_tool_version_probe_rejects_before_print() {
         touch launched
         cat > prompt
     "#;
-    let mut profile = profile(&dirs, ProfileConfig::Claude, &executable(&dirs, script));
+    let mut profile = profile(&dirs, ConnectorConfig::Claude, &executable(&dirs, script));
     profile.limits.startup = Duration::from_millis(500);
     set_tools(&mut profile, &["Read"]);
-    let connector = Connector::test_adapter(ScriptedClaude);
+    let connector = Client::test_connector(ScriptedClaude);
     let report = connector.check(&profile).await;
     assert_eq!(report.tools, StageStatus::Unknown);
     let outcome = connector
-        .run_once(profile, Request::text("fixture"))
+        .run(profile, Request::text("fixture"))
         .await
         .unwrap()
         .result()
@@ -1377,11 +1377,11 @@ async fn late_tool_activity_interrupts_and_reconciles_the_child() {
         ' '{INIT}' '{SUCCESS}' '{LATE_TOOL}'
         "#
     );
-    let mut profile = profile(&dirs, ProfileConfig::Claude, &executable(&dirs, &script));
+    let mut profile = profile(&dirs, ConnectorConfig::Claude, &executable(&dirs, &script));
     profile.limits.stop_wait.default = Duration::from_secs(1);
     set_tools(&mut profile, &["Read"]);
-    let outcome = Connector::test_adapter(ScriptedClaude)
-        .run_once(profile, Request::text("fixture"))
+    let outcome = Client::test_connector(ScriptedClaude)
+        .run(profile, Request::text("fixture"))
         .await
         .unwrap()
         .result()

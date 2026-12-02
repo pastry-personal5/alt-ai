@@ -32,5 +32,5 @@ The checked items refer to direct transport probes used to select the routes. La
 ## Architecture review checklist
 
 - [x] Align validation, provisional delivery, cancellation, terminal outcomes, and cleanup in the [public contract](../architecture.md#public-contract) and [request lifecycle](../architecture.md#request-lifecycle).
-- [x] Document release targets, scoped provider evidence, and caller responsibilities in the [capability contract](../architecture.md#request-and-capability-types), [transport mapping](../architecture.md#adapter-and-transport-mapping), and [session contract](../architecture.md#session-identity-and-history).
+- [x] Document release targets, scoped provider evidence, and caller responsibilities in the [capability contract](../architecture.md#request-and-capability-types), [transport mapping](../architecture.md#connectors-and-transports), and [session contract](../architecture.md#session-identity-and-history).
 - [x] Update the [scaffolding acceptance cases](evidence/offline-fixtures.md#p1-m3-cases) and verify local Markdown links and anchors.

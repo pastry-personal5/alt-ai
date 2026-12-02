@@ -1,13 +1,20 @@
 //! Stock Qwen Code ACP text over stdio.
 
+use super::cli::{ProfileRules, login_paths, resolve_cli, restrict_cli};
+use crate::CliConfig;
 use crate::{
-    CheckReport, Diagnostic, Error, FinalStatus, ProfileConfig, Provider, StageStatus, Transport,
-    cli::joined_prompt,
-    profile::{ResolvedProfile, Version},
-    runtime::{Adapter, AdapterCheck, Exchange, Record, RecordKind, SessionWork, Task, Work},
-    transport::{CliPipe, probe},
+    CheckReport, ConnectorConfig, ConnectorId, Diagnostic, Error, FinalStatus, StageStatus,
+    connector::cli::Version,
+    connector::cli::{account_prompt, joined_prompt},
+    connector::{
+        Connector, ConnectorCheck, ConnectorEvent, ConnectorEventKind, Exchange, SessionSetup,
+        Task, Turn,
+    },
+    profile::ResolvedProfile,
+    transport::{CliPipe, ProcessLaunch, probe},
 };
 use serde_json::{Value, json};
+use std::path::PathBuf;
 use std::{ffi::OsString, path::Path, time::Duration};
 
 pub(crate) struct Qwen;
@@ -15,7 +22,7 @@ pub(crate) struct Qwen;
 const PROMPT_ID: u64 = 3;
 
 fn environment(profile: &ResolvedProfile) -> Vec<(OsString, OsString)> {
-    let ProfileConfig::Qwen(cli) = &profile.profile.config else {
+    let ConnectorConfig::Qwen(cli) = &profile.profile.config else {
         unreachable!("Qwen profile required");
     };
     let home = cli
@@ -128,9 +135,12 @@ async fn initialize(pipe: &mut CliPipe) -> Result<Option<String>, Diagnostic> {
 }
 
 async fn fallback_version(profile: &ResolvedProfile) -> Option<String> {
-    let (exit, bytes) = probe(profile, &["--version".into()], &environment(profile))
-        .await
-        .ok()?;
+    let (exit, bytes) = probe(
+        launch(profile, &environment(profile)),
+        &["--version".into()],
+    )
+    .await
+    .ok()?;
     let version = std::str::from_utf8(&bytes).ok()?.trim();
     Version::parse(version)?;
     exit.success().then(|| version.to_owned())
@@ -160,18 +170,17 @@ async fn verify_session(
     Ok((id.to_owned(), effective.to_owned()))
 }
 
-impl Adapter for Qwen {
-    fn transport(&self) -> Transport {
-        Transport::QwenAcp
+impl Connector for Qwen {
+    fn id(&self) -> ConnectorId {
+        ConnectorId::QwenAcp
     }
 
-    fn check<'a>(&'a self, profile: &'a ResolvedProfile) -> Task<'a, AdapterCheck> {
+    fn check<'a>(&'a self, profile: &'a ResolvedProfile) -> Task<'a, ConnectorCheck> {
         Box::pin(async move {
             let init = async {
                 let mut pipe = CliPipe::spawn(
-                    profile,
+                    launch(profile, &environment(profile)),
                     &arguments(&profile.profile.model),
-                    &environment(profile),
                 )
                 .map_err(|_| Diagnostic::TransportFailed)?;
                 let initialized = initialize(&mut pipe).await;
@@ -194,7 +203,7 @@ impl Adapter for Qwen {
                 Ok(Some(version)) => Some(version),
                 Err(_) => None,
             };
-            AdapterCheck {
+            ConnectorCheck {
                 report: CheckReport {
                     transport,
                     provider_version,
@@ -206,35 +215,34 @@ impl Adapter for Qwen {
         })
     }
 
-    fn open(&self, work: Work) -> Task<'_, Result<Box<dyn Exchange>, Diagnostic>> {
+    fn open(&self, turn: Turn) -> Task<'_, Result<Box<dyn Exchange>, Diagnostic>> {
         Box::pin(async move {
-            let profile = &work.profile;
-            let ProfileConfig::Qwen(cli) = &profile.profile.config else {
+            let profile = &turn.profile;
+            let ConnectorConfig::Qwen(cli) = &profile.profile.config else {
                 return Err(Diagnostic::TransportFailed);
             };
-            let prompt = joined_prompt(
-                &work.request,
-                Provider::Qwen,
-                profile.profile.limits.request_bytes,
-            )
-            .map_err(|_| Diagnostic::TransportFailed)?;
+            let prompt = joined_prompt(&turn.request, profile.profile.limits.request_bytes)
+                .map_err(|_| Diagnostic::TransportFailed)?;
             let budget = profile
                 .profile
                 .limits
                 .cleanup
-                .choose(work.request.limits.cleanup)
+                .choose(turn.request.limits.cleanup)
                 .map_err(|_| Diagnostic::TransportFailed)?
                 * 3
                 / 4;
-            let mut pipe = CliPipe::spawn(profile, &arguments(&work.model), &environment(profile))
-                .map_err(|_| Diagnostic::TransportFailed)?;
+            let mut pipe = CliPipe::spawn(
+                launch(profile, &environment(profile)),
+                &arguments(&turn.model),
+            )
+            .map_err(|_| Diagnostic::TransportFailed)?;
             let preflight = async {
                 if initialize(&mut pipe).await?.is_none()
                     && fallback_version(profile).await.is_none()
                 {
                     return Err(Diagnostic::TransportFailed);
                 }
-                verify_session(&mut pipe, &cli.workspace, &work.model).await
+                verify_session(&mut pipe, &cli.workspace, &turn.model).await
             }
             .await;
             match preflight {
@@ -245,7 +253,7 @@ impl Adapter for Qwen {
                     prompt: Some(prompt),
                     prompt_write: 0,
                     cancel_write: None,
-                    operation_id: work.operation_id,
+                    operation_id: turn.operation_id,
                     cleanup_budget: budget,
                     ended: false,
                 }) as Box<dyn Exchange>),
@@ -260,7 +268,7 @@ impl Adapter for Qwen {
         })
     }
 
-    fn session(&self, _: SessionWork) -> Task<'_, Result<String, Error>> {
+    fn session(&self, _: SessionSetup) -> Task<'_, Result<String, Error>> {
         Box::pin(async { Err(Error::SessionUnavailable) })
     }
 }
@@ -282,7 +290,7 @@ fn is_prompt_result(frame: &Value) -> bool {
 }
 
 impl QwenExchange {
-    fn permission(&mut self, id: &Value, params: &Value) -> Result<RecordKind, Diagnostic> {
+    fn permission(&mut self, id: &Value, params: &Value) -> Result<ConnectorEventKind, Diagnostic> {
         let option = (params["sessionId"] == self.session_id)
             .then(|| params["options"].as_array())
             .flatten()
@@ -301,10 +309,10 @@ impl QwenExchange {
             encode(json!({"jsonrpc":"2.0","id":id,"result":{"outcome":outcome}})),
             false,
         )?;
-        Ok(RecordKind::Denied { tool: None })
+        Ok(ConnectorEventKind::Denied { tool: None })
     }
 
-    fn terminal(&mut self, frame: &Value) -> Result<RecordKind, Diagnostic> {
+    fn terminal(&mut self, frame: &Value) -> Result<ConnectorEventKind, Diagnostic> {
         let status = match (frame.get("error"), frame.get("result")) {
             (Some(error), None)
                 if error["code"].as_i64().is_some() && error["message"].is_string() =>
@@ -334,7 +342,7 @@ impl QwenExchange {
             }
         }
         self.ended = true;
-        Ok(RecordKind::Terminal {
+        Ok(ConnectorEventKind::Terminal {
             operation_id: self.operation_id,
             status,
             effective_model: Some(self.model.clone()),
@@ -342,7 +350,7 @@ impl QwenExchange {
         })
     }
 
-    fn record(&mut self, frame: &Value) -> Result<RecordKind, Diagnostic> {
+    fn decode_event(&mut self, frame: &Value) -> Result<ConnectorEventKind, Diagnostic> {
         let method = frame["method"].as_str();
         let params = &frame["params"];
         if let Some(id) = peer_request_id(frame) {
@@ -350,10 +358,10 @@ impl QwenExchange {
                 return self.permission(id, params);
             }
             reject_method(&mut self.pipe, id)?;
-            return Ok(RecordKind::Other);
+            return Ok(ConnectorEventKind::Other);
         }
         if self.pipe.last_record_checkpoint() < self.prompt_write {
-            return Ok(RecordKind::Other);
+            return Ok(ConnectorEventKind::Other);
         }
         if is_prompt_result(frame) {
             return self.terminal(frame);
@@ -362,7 +370,7 @@ impl QwenExchange {
             || frame.get("id").is_some()
             || params["sessionId"] != self.session_id
         {
-            return Ok(RecordKind::Other);
+            return Ok(ConnectorEventKind::Other);
         }
         let update = &params["update"];
         match update["sessionUpdate"].as_str() {
@@ -370,18 +378,18 @@ impl QwenExchange {
                 let text = update["content"]["text"]
                     .as_str()
                     .ok_or(Diagnostic::InvalidTerminal)?;
-                Ok(RecordKind::Text(text.to_owned()))
+                Ok(ConnectorEventKind::Text(text.to_owned()))
             }
             Some("agent_thought_chunk" | "tool_call" | "tool_call_update") => {
-                Ok(RecordKind::Progress)
+                Ok(ConnectorEventKind::Progress)
             }
-            _ => Ok(RecordKind::Other),
+            _ => Ok(ConnectorEventKind::Other),
         }
     }
 }
 
 impl Exchange for QwenExchange {
-    fn next(&mut self) -> Task<'_, Result<Option<Record>, Diagnostic>> {
+    fn next(&mut self) -> Task<'_, Result<Option<ConnectorEvent>, Diagnostic>> {
         Box::pin(async move {
             if self.ended {
                 return Ok(None);
@@ -401,8 +409,8 @@ impl Exchange for QwenExchange {
                 let bytes = self.pipe.next().await?.ok_or(Diagnostic::InvalidTerminal)?;
                 let frame = decode(&bytes).ok_or(Diagnostic::InvalidTerminal)?;
                 let bytes = self.pipe.last_record_bytes();
-                let kind = self.record(&frame)?;
-                Ok(Some(Record { bytes, kind }))
+                let kind = self.decode_event(&frame)?;
+                Ok(Some(ConnectorEvent { bytes, kind }))
             }
             .await;
             if matches!(record, Err(Diagnostic::InvalidTerminal)) {
@@ -441,3 +449,44 @@ impl Exchange for QwenExchange {
 
 #[cfg(test)]
 mod tests;
+
+const PROFILE_RULES: ProfileRules = ProfileRules {
+    config_variable: "QWEN_HOME",
+    default_dir: ".qwen",
+    extra_login_file: None,
+    allow_tools: false,
+    unset_default: false,
+};
+
+pub(super) fn resolve_config(config: &mut CliConfig) -> Result<(), Error> {
+    resolve_cli(config)?;
+    restrict_cli(config, &PROFILE_RULES)
+}
+
+pub(super) fn protected_paths(config: &CliConfig) -> Vec<PathBuf> {
+    login_paths(config, &PROFILE_RULES)
+}
+
+pub(super) fn launch<'a>(
+    profile: &'a ResolvedProfile,
+    overlay: &'a [(OsString, OsString)],
+) -> ProcessLaunch<'a> {
+    let crate::ConnectorConfig::Qwen(cli) = &profile.profile.config else {
+        unreachable!("runtime selected the Qwen connector");
+    };
+    ProcessLaunch {
+        cli,
+        limits: &profile.profile.limits,
+        overlay,
+        final_variable: None,
+    }
+}
+
+pub(super) fn validate_request(
+    request: &crate::Request,
+    size: usize,
+    limit: usize,
+) -> Result<usize, Error> {
+    joined_prompt(request, limit)?;
+    account_prompt(request, size, limit)
+}
