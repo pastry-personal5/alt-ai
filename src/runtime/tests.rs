@@ -1026,6 +1026,23 @@ async fn violations_prevent_completion() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn tool_records_after_a_terminal_are_invalid() {
+    for frames in [
+        vec![
+            completed(),
+            Frame::Record(1, tool("Read", ToolStatus::Started)),
+        ],
+        vec![completed(), Frame::Denied(Some("Read"))],
+        vec![completed(), Frame::Approval(true, "Read")],
+    ] {
+        let (connector, _) = connector(vec![Script::new(frames)], Some(Transport::CodexAppServer));
+        let outcome = run(&connector, read_profile()).await.result().await;
+        assert_eq!(outcome.status, FinalStatus::Uncertain);
+        assert!(outcome.diagnostics.contains(&Diagnostic::InvalidTerminal));
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn reports_only_listed_tool_activity() {
     let finished = ToolStatus::Finished {
         succeeded: Some(true),

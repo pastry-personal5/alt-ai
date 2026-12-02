@@ -91,12 +91,10 @@ impl Adapter for Codex {
                     .min(limits.cleanup.default / 2);
                 let _ = timeout(budget, worker.shutdown(budget)).await;
             }
-            if report.transport == StageStatus::Passed {
-                report.tools = policy::tools(
-                    profile,
-                    report.provider_version.as_deref().and_then(Version::parse),
-                );
-            }
+            report.tools = policy::tools(
+                profile,
+                report.provider_version.as_deref().and_then(Version::parse),
+            );
             AdapterCheck {
                 report,
                 ..Default::default()
@@ -116,14 +114,25 @@ impl Adapter for Codex {
                 .map_err(|_| Diagnostic::TransportFailed)?;
             let mut idle = self.pool.checkout(&key).await;
             let (worker, thread, reused) = loop {
-                let reused = idle.is_some();
-                let mut worker = if let Some(mut worker) = idle.take() {
-                    worker.begin(limits)?;
-                    worker
-                } else {
-                    let mut worker = (self.launch)(&work.profile, &work.model).await?;
-                    worker.initialize().await?;
-                    worker
+                let mut checked = idle.take();
+                // A partial record from idle draining can exceed this turn's limits.
+                if let Some(worker) = &mut checked
+                    && worker.begin(limits).is_err()
+                {
+                    let _ = worker.shutdown(cleanup / 2).await;
+                    checked = None;
+                }
+                let reused = checked.is_some();
+                let mut worker = match checked {
+                    Some(worker) => worker,
+                    None => {
+                        let mut worker = (self.launch)(&work.profile, &work.model).await?;
+                        if let Err(error) = worker.initialize().await {
+                            let _ = worker.shutdown(cleanup / 2).await;
+                            return Err(error);
+                        }
+                        worker
+                    }
                 };
                 if !matches!(
                     policy::tools(&work.profile, worker.version.as_ref().map(|(_, v)| *v)),
@@ -464,6 +473,8 @@ impl CodexExchange {
                 RecordKind::Progress
             }
             "turn/completed" => {
+                // The turn ended even if its terminal is invalid, so never interrupt it.
+                self.terminal = Some(FinalStatus::Failed);
                 let (status, diagnostic) = turn::terminal(&params["turn"])?;
                 if status == FinalStatus::Completed && !self.items.finished() {
                     return Err(Diagnostic::InvalidTerminal);

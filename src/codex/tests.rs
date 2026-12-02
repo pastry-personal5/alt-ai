@@ -1131,6 +1131,85 @@ async fn codex_retries_once_if_a_reused_worker_loses_transport_before_thread() {
 }
 
 #[tokio::test]
+async fn codex_replaces_a_reused_worker_that_exceeds_new_limits() {
+    let dirs = FixtureDirs::new();
+    let (adapter, mut launches) = fixture();
+    let connector = Connector::test_adapter(adapter);
+    let (partial, sent) = tokio::sync::oneshot::channel();
+    let provider = tokio::spawn(async move {
+        let mut peer = launches.recv().await.unwrap();
+        peer.initialize("alt-ai/0.172.0").await;
+        peer.prepare("fixture-model", "original").await;
+        let start = peer.expect("turn/start").await;
+        peer.accept(&start, "turn").await;
+        peer.complete("original", "turn", "completed").await;
+        peer.unsubscribe("original").await;
+        peer.outgoing
+            .write_all("x".repeat(700).as_bytes())
+            .await
+            .unwrap();
+        partial.send(()).unwrap();
+        peer.closed().await;
+        let mut retry = launches.recv().await.unwrap();
+        retry.initialize("alt-ai/0.172.0").await;
+        retry.prepare("fixture-model", "retry").await;
+        let start = retry.expect("turn/start").await;
+        retry.accept(&start, "turn").await;
+        retry.complete("retry", "turn", "completed").await;
+        retry.unsubscribe("retry").await;
+    });
+    let mut profile = profile(&dirs);
+    let first = connector
+        .run_once(profile.clone(), Request::text("first"))
+        .await
+        .unwrap();
+    assert_eq!(first.result().await.status, FinalStatus::Completed);
+    sent.await.unwrap();
+    // Let the idle task read the partial record.
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    profile.limits.record_bytes = 600;
+    let second = connector
+        .run_once(profile, Request::text("second"))
+        .await
+        .unwrap()
+        .result()
+        .await;
+    assert_eq!(second.status, FinalStatus::Completed, "{second:?}");
+    provider.await.unwrap();
+}
+
+#[tokio::test]
+async fn codex_does_not_interrupt_after_an_invalid_completion() {
+    let dirs = FixtureDirs::new();
+    let (adapter, mut launches) = fixture();
+    let connector = Connector::test_adapter(adapter);
+    let provider = tokio::spawn(async move {
+        let mut peer = launches.recv().await.unwrap();
+        peer.initialize("alt-ai/0.172.0").await;
+        peer.prepare("fixture-model", "thread").await;
+        let start = peer.expect("turn/start").await;
+        peer.accept(&start, "turn").await;
+        // A delta with no phase and no completed item leaves the answer unfinished.
+        peer.notify(
+            "item/agentMessage/delta",
+            scoped("thread", "turn", json!({"itemId":"item","delta":"partial"})),
+        )
+        .await;
+        peer.complete("thread", "turn", "completed").await;
+        peer.closed().await;
+    });
+    let outcome = connector
+        .run_once(profile(&dirs), Request::text("synthetic"))
+        .await
+        .unwrap()
+        .result()
+        .await;
+    assert_eq!(outcome.status, FinalStatus::Uncertain);
+    assert!(outcome.diagnostics.contains(&Diagnostic::InvalidTerminal));
+    provider.await.unwrap();
+}
+
+#[tokio::test]
 async fn codex_does_not_retry_transport_loss_after_observing_a_policy_violation() {
     for params in [json!({}), json!({"threadId":"unacknowledged"})] {
         let dirs = FixtureDirs::new();

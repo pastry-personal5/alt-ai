@@ -808,7 +808,8 @@ impl Supervisor {
                 }
                 Flow::Continue
             }
-            RecordKind::Approval { eligible, tool } => {
+            // Tool records after a terminal are invalid, but reconciliation still denies approvals.
+            RecordKind::Approval { eligible, tool } if stopping || !self.terminal_seen => {
                 let allowed = self.tool_allowed(&tool);
                 let allow = !stopping && !self.terminal_seen && eligible && allowed;
                 if !allow {
@@ -816,13 +817,13 @@ impl Supervisor {
                 }
                 Flow::Approval(allow)
             }
-            RecordKind::Tool { name, status } => {
+            RecordKind::Tool { name, status } if !self.terminal_seen => {
                 if self.tool_allowed(&name) {
                     self.event(Event::Tool { name, status });
                 }
                 Flow::Progress
             }
-            RecordKind::Denied { tool } => {
+            RecordKind::Denied { tool } if !self.terminal_seen => {
                 self.tool_denied(tool.filter(|name| self.tool_allowed(name)));
                 Flow::Progress
             }
