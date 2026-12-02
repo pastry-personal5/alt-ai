@@ -21,10 +21,11 @@ All listed milestones are complete. Milestones from P1-M3 onward meet the [stand
 | P1-M7 | Native sessions and verified optional capabilities ([overview](milestone-07-native-sessions-overview.md), [architecture plan](milestone-07-native-sessions-architecture.md)) | Done | [Standard gate, live evidence for enabled modes, and a disposition for each candidate](milestone-07-native-sessions-overview.md#completion-checklist) |
 | P1-M11 | Qwen ACP text ([overview](milestone-11-qwen-acp-text-overview.md), [architecture plan](milestone-11-qwen-acp-text-architecture.md)) | Done | [Standard gate and stock Qwen ACP text qualification](evidence/qwen-code.md#p1-m11-stock-acp-qualification). |
 | P1-M12 | Claude Code text-only disposition ([overview](milestone-12-cli-tool-qualification-overview.md)) | Done | [Standard gate, qualified text route, and tool deferral](milestone-12-cli-tool-qualification-overview.md#completion-checklist) |
+| P1-M14 | Opt-in Claude Code tools and hooks ([overview](milestone-14-claude-managed-tools-overview.md), [architecture plan](milestone-14-claude-managed-tools-architecture.md)) | Planned | [Standard gate, default tools-off behavior, and live evidence for the opt-in profile](milestone-14-claude-managed-tools-overview.md#completion-checklist) |
 | P1-M8 | 1.0.0 release qualification ([overview](milestone-08-release-qualification-overview.md), [architecture plan](milestone-08-release-qualification-architecture.md)) | Planned | Standard, package consumer check, and live connector matrix |
 | P1-M9 | GU parity and cutover | Planned | Standard |
 | P1-M10 | BU Ollama migration | Planned | Standard |
 
-P1-M11 builds on the verified shared CLI supervision. P1-M12 depends on the qualified Claude text route. P1-M7 may qualify optional capabilities on routes that are ready. P1-M8 requires P1-M5, P1-M6, P1-M7, P1-M11, and P1-M12, as listed in its [prerequisites](milestone-08-release-qualification-overview.md#prerequisites).
+P1-M11 builds on the verified shared CLI supervision. P1-M12 depends on the qualified Claude text route. P1-M7 may qualify optional capabilities on routes that are ready. P1-M13 follows P1-M12. P1-M14 follows P1-M13 and hands the Claude profiles to P1-M8. See the [P1-M8 prerequisites](milestone-08-release-qualification-overview.md#prerequisites).
 
 P1-M9 verifies parity for GU’s existing connector workflows before a single cutover. After GU, P1-M10 migrates BU’s Ollama transport and image input while preserving its caption prompts and application logic.

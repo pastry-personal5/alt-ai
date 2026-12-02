@@ -2,7 +2,7 @@
 
 Status: Done
 
-Keep the installed Claude Code CLI and its managed configuration. The project owner approved closing P1-M12 with the qualified tools-off, one-shot and streaming text route for 1.0.0. Claude tool support is deferred.
+Keep the installed Claude Code CLI and its managed configuration. The project owner approved closing P1-M12 with the qualified tools-off, one-shot and streaming text route for 1.0.0. [P1-M14](milestone-14-claude-managed-tools-overview.md) plans a separate opt-in for Claude-managed tools and hooks.
 
 ## Candidate disposition
 

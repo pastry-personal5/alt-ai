@@ -6,6 +6,7 @@ Records owner decisions and changes to the Phase 1 plan.
 
 ## Entries
 
+- 2026-12-02 — Project owner — Added P1-M14 to qualify an opt-in Claude profile that delegates tools and hooks to Claude Code and its administrator. The tools-off text profile is the default. [P1-M14 overview](milestone-14-claude-managed-tools-overview.md).
 - 2026-12-02 — Project owner — Closed P1-M12 with the qualified Claude text-only route on the existing installation. Deferred all Claude tools for 1.0.0. [Disposition and release handoff](milestone-12-cli-tool-qualification-overview.md).
 - 2026-12-02 — Started P1-M12. The installed Claude CLI retains a managed command hook that matches every candidate. Tool admission stays closed while effective controls and installed CLI records are unresolved. [Pre-dispatch investigation](evidence/claude-code.md#p1-m12-pre-dispatch-investigation).
 - 2026-12-02 — Completed P1-M11 with stock Qwen Code `0.26.4` and `qwen3.6:35b-a3b`. Live text qualification, controlled loopback probes, and the standard Cargo gate passed. [Qualification record](evidence/qwen-code.md#p1-m11-stock-acp-qualification).
