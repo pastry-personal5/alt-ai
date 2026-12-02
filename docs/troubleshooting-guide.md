@@ -1,0 +1,53 @@
+# Troubleshooting guide
+
+Status: Active
+
+Use readiness stages, submission errors, and final outcomes to diagnose alt-ai requests. The [user guide](user-guide.md) shows how to configure each built-in connector and explains its security boundaries.
+
+## Readiness and configuration
+
+Start with `connector.check(&profile).await`. Read the stages separately. `Unknown` means the check did not establish a result, and `Inapplicable` means the route has no such stage. The check uses the profile's default model and leaves inference readiness unknown when it has no inference evidence.
+
+| Symptom | What to check |
+|---|---|
+| `configuration: Failed` or `Error::InvalidProfile` | Confirm the profile has a nonempty ID and model and valid limits. For CLI profiles, check the executable, absolute search directories, readable workspace and login home, and permitted environment fields. For Codex, use the typed `home` field and leave `credential` unset. For Ollama, use a plain HTTP base URL without user information, a query, or a fragment. If credentials are configured, use a literal loopback IP. |
+| `transport: Failed` or `Unknown` | For Ollama, confirm the base URL reaches the expected server and serves `/api/version` under the configured base path. For Codex, confirm the binary and its dependencies are available under the captured search path and compare the CLI version with the [support matrix](phase-1/evidence/README.md). |
+| `authentication: Failed`, `AuthenticationFailed`, or `CredentialUnavailable` | For Codex, verify the CLI's login with the same configuration home. For credentialed Ollama, confirm the reference resolves through the connector's resolver and the loopback endpoint accepts the bearer credential. |
+| `model: Failed` or `ModelUnavailable` | Confirm the exact model name is available at the configured Ollama endpoint or to the selected Codex login. If the request overrides the model, check that model separately. |
+| `tools: Failed` or `Unknown` | Compare the exact tool names and CLI version with the [support matrix](phase-1/evidence/README.md#built-in-connector-support). The adapter also checks the effective policy when opening work. |
+| `Error::AdapterUnavailable` | Use an available route. In this checkout, valid Claude Code and Qwen Code text submissions return this error even if local configuration passes. |
+
+## Submission fails
+
+| Error | What to check |
+|---|---|
+| `InvalidRequest` | Check message roles and content, the request byte limit, matching `ProviderOptions`, and per-turn budgets. Reduce the request or use appropriate profile limits. Codex requires user-role text messages. |
+| `CapabilityUnavailable` or `SessionUnavailable` | Check the [optional capability matrix](phase-1/evidence/README.md#optional-capability-evidence). For application-managed history, use one-shot text and supply prior messages in the form the route accepts. |
+| `QueueFull` | Bound concurrent submissions and let outstanding work finish. Review the profile's `active` and `queued` settings against the backend's capacity. |
+
+## An operation starts but fails or stalls
+
+Once `run_once()` returns an operation, await `result()`. Start with `Outcome::status`, then inspect `provider_status`, `diagnostics`, and `timings`. Text alone can be partial. `Uncertain` means the provider outcome could not be established. Check whether the provider did work or consumed usage before submitting a replacement.
+
+| Diagnostic or symptom | What to check |
+|---|---|
+| `RateLimited` | Check provider quota and request frequency. The caller schedules any retry. |
+| `QueueDeadline` | Check queue timing and active work. Reduce concurrent submissions or review `Limits::queue_wait`. This request expired before dispatch. |
+| `StartupDeadline` | Check endpoint reachability or CLI and helper startup. Review `Limits::startup` if an otherwise healthy route needs longer to initialize. |
+| `WallDeadline` or `NoProgressDeadline` | Compare the wall budget with the model's generation time and inspect the first protocol and first text timings. Check for model loading or a stalled provider. Reduce the workload or tune the relevant budget. |
+| `WireLimit`, `RecordLimit`, or `ResultLimit` | Check whether the provider reply can fit the configured byte limits. Try a smaller output request or adjust the affected limit from observed response sizes. |
+| `TransportFailed` or `InvalidTerminal` | Check for a disconnected HTTP stream, a CLI exit, or incompatible protocol output. Try a short synthetic prompt and compare the provider and CLI versions with known-good evidence. |
+| `ToolUnavailable` | The prompt was withheld because policy could not be verified. For Codex, check the allowed names, version, filesystem helper launch, and remote control status. Codex must report remote control as `disabled`, including on text-only profiles. |
+| `ToolDenied` | An approval or tool call was denied. Review whether the task needs that tool and whether the returned answer has enough information. The turn can still complete. |
+| `ToolViolation` or `CleanupFailed` | Inspect local CLI and helper state before retrying. For a violation, review the effective policy and any tool, hook, or MCP effects. For cleanup failures, verify whether owned processes remain. |
+| Cancellation returns `Completed` or `Uncertain` | Completion can win the stop race. With Ollama, a local HTTP abort can leave provider execution unresolved. Read the final outcome and check provider state before retrying. |
+
+## Stream is missing or ends early
+
+- Claim the stream once with `Operation::events()`. A second call returns `EventStreamTaken`.
+- Read events while the request runs. If `EventOverflow` appears, consume events faster, review `event_count` and `event_bytes`, or use only the final outcome.
+- Always await `result()` after the stream ends. An ended stream and any text already displayed are provisional.
+
+## Collect details for a report
+
+Reproduce with a short synthetic prompt and a tools-off profile where possible. Record the alt-ai revision, provider and transport, CLI or server version, requested and effective model if observed, profile revision, relevant limits, readiness stages, final and provider statuses, diagnostic names, and timings. Remove private paths, account details, prompts, output, and credentials before sharing. See the [connector evidence](phase-1/evidence/README.md) for route-specific probes and the [offline fixture inventory](phase-1/evidence/offline-fixtures.md) for tests that run without provider access.

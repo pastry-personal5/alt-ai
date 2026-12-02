@@ -4,6 +4,13 @@ Status: Active
 
 Find current support, architecture, and implementation plans here. See [AGENTS.md](../AGENTS.md#documentation) for documentation rules.
 
+## Using alt-ai
+
+| Doc | What it covers |
+|---|---|
+| [User guide](user-guide.md) | Connector setup, text and streaming examples, caveats, and security warnings. |
+| [Troubleshooting guide](troubleshooting-guide.md) | Readiness, configuration errors, request failures, and streaming diagnostics. |
+
 ## Project and contributing
 
 | Doc | What it covers |

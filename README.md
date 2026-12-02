@@ -8,7 +8,7 @@ The built-in Ollama and Codex connectors support one-shot text and streaming on 
 
 Run `cargo test` for offline tests. The [live Ollama](docs/phase-1/evidence/ollama.md#p1-m4-connector-verification) and [live Codex](docs/phase-1/evidence/codex.md#p1-m6-connector-qualification) tests are opt-in.
 
-See the [public API and configuration](docs/architecture.md#public-contract) and the [documentation index](docs/README.md).
+Start with the [user guide](docs/user-guide.md) for setup, examples, and security warnings. See the [troubleshooting guide](docs/troubleshooting-guide.md) for readiness checks and request failures, or browse the [documentation index](docs/README.md).
 
 ## License
 

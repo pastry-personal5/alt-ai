@@ -64,6 +64,9 @@ Live Claude text
 
 Documentation and gate
 
+- [x] The user guide shows how to configure the built-in routes and run text requests, and explains current caveats and security boundaries.
+- [x] The troubleshooting guide maps public readiness stages and outcomes to checks, and both guides are linked from the README and documentation index.
+- [x] The user guide's three Rust examples compile in a separate Cargo project using alt-ai as a path dependency. Local links and anchors resolve in both guides and their updated entry points.
 - [x] The repository documentation index covers every doc under `docs/`, and local links and anchors resolve.
 - [x] README, architecture, and the evidence matrix agree with the built-in adapters, with earlier transport probes distinguished from public connector qualification.
 - [x] The phase plan, milestone docs, and contributor guides link to the authoritative scope, decisions, and validation instructions.
