@@ -4,15 +4,17 @@ Status: Active
 
 Qualify Claude Code print mode for text behind the existing `Adapter` and `Exchange` boundary. This plan also retains the shared CLI controls and earlier design evidence used by [Qwen ACP text](milestone-11-qwen-acp-text-architecture.md) and [CLI tool qualification](milestone-12-cli-tool-qualification-architecture.md). The [overview](milestone-05-cli-connectors-overview.md) defines what closes P1-M5.
 
+The Qwen tool-enabled design and exclusion-based launch below record the P1-M5 planning history. See the [P1-M11 stock ACP launch policy](milestone-11-qwen-acp-text-architecture.md#launch-and-tool-policy) for the current design.
+
 ## Approaches
 
-The table records owner decisions for P1-M5 and its follow-ups.
+The table records owner decisions and planning history for P1-M5 and its follow-ups. The [current product scope](../product-scope.md) supersedes the Qwen tool-enabled decisions.
 
 | Decision | Chosen | Alternatives | Why |
 |---|---|---|---|
 | CLI secrets | Each CLI's own login or configuration | Pass keys to Claude only, or to both CLIs | GU's adapters pass no keys. `ANTHROPIC_API_KEY` overrides a Claude subscription login in print mode. The Qwen docs we checked describe no way to hide keys from tools. Apps that supply their own keys must wait. |
 | Tools | Allowlisted tools on both routes, covering file reads, web, edits, and commands | No tools, or Claude tools only | Apps need all four kinds of access. Each needs live tests on both CLIs. |
-| Milestones | Qualify text on each CLI independently. Move Qwen ACP text to P1-M11 and tool qualification to P1-M12. | Require both CLIs and every core tool for P1-M5 | Each text route can ship once its own live and offline evidence passes. |
+| Milestones | Qualify text on each CLI independently. Move Qwen ACP text to P1-M11 and Claude tool qualification to P1-M12. | Require both CLIs and every core tool for P1-M5 | Each text route can ship once its own live and offline evidence passes. |
 | Containment | Each CLI's own controls, with live proof for each tool | An `alt-ai` sandbox, or leave isolation to the caller | Tools stay off without proof. A sandbox around the whole CLI can't separate tools from the login and model connection that the CLI needs. |
 | Visibility | Tool name, start, and result | Approve each call, or report only `Progress` | Apps can show activity without handling approvals or private arguments. |
 | Command network | None, except for opted-in Qwen commands | Listed domains, or full access | This is the simplest limit to test, and it limits leaks. Commands that download or use local services will fail. |
@@ -21,7 +23,7 @@ The table records owner decisions for P1-M5 and its follow-ups.
 | Qwen commands | Available only if the app accepts the risk | Finish without them, wait for Qwen, or build a runner | No way to enforce the network and login limits was found in [Qwen `0.26.4`](#qwen-code-findings). The other options kept the limits. |
 | Denied calls | Deny and continue | Stop and fail | One out-of-bounds attempt doesn't waste the run, and the diagnostic tells the app. |
 | Message roles | User messages only | System messages on Claude only, or on both CLIs | Both routes work the same way, and instructions stay out of process arguments. Installed Claude help mentions `--system-prompt-file`, but it hasn't been tested. Qwen's help showed only command-line options. Neither route has a verified way to send assistant history. |
-| Tool milestone gate | The [core tools](#candidate-tools) on each CLI in P1-M12 | Every candidate, or one tool per kind of access | Optional tools can stay disabled. |
+| Tool milestone gate | The Claude [core tools](#candidate-tools) in P1-M12 | Every candidate, or one tool per kind of access | Optional tools can stay disabled. |
 | Qwen tool list unavailable | Refuse every request, including text-only ones | Allow text on exact tested versions, or allow it with a warning | Without the list, a tool missing from the block list could run. A Qwen update can stop every Qwen request until `alt-ai` is fixed or the app goes back to a working version. |
 
 ### Other approved choices
@@ -72,7 +74,7 @@ Qwen Code `0.26.4` is installed, which matches the [earlier record](evidence/qwe
 
 Use throwaway programs outside the repository, disposable workspaces, and synthetic content. Keep only sanitized results and protocol fixtures. These checks add no product code. Live requests use the owner's Claude subscription and the local Qwen model.
 
-For P1-M5 run the Claude text launch, child environment, stdin, interrupt, literal prompt, workspace settings, startup failure, and tools-off checks. The Qwen checks inform P1-M11. Tool-enabled launch, tool denials, actual tool records, and command-process work continue in P1-M12. Record the CLI version, model when applicable, date, launch shape, check, and observation. A failed or inconclusive startup, text, or tools-off check blocks the affected adapter if it cannot satisfy the existing contract. A failed or inconclusive tool check blocks that tool and goes to the owner if the tool is core. A missing cancellation marker follows the unconfirmed-stop outcome below.
+For P1-M5 run the Claude text launch, child environment, stdin, interrupt, literal prompt, workspace settings, startup failure, and tools-off checks. The Qwen checks inform P1-M11. Claude tool-enabled launch, tool denials, actual tool records, and command-process work continue in P1-M12. Record the CLI version, model when applicable, date, launch shape, check, and observation. A failed or inconclusive startup, text, or tools-off check blocks the affected adapter if it cannot satisfy the existing contract. A failed or inconclusive tool check blocks that tool and goes to the owner if the tool is core. A missing cancellation marker follows the unconfirmed-stop outcome below.
 
 | Check | What must be true | If it isn't |
 |---|---|---|
@@ -118,7 +120,7 @@ If a check is unclear, treat it as failed. Run the process checks with harmless 
 | `src/lib.rs` | Declare the private modules and update the crate docs if needed. |
 | `tests/fixtures/cli/` (new) | Sanitized protocol records from stage 1. |
 
-`Connector::new()` and `with_credentials` register the same three adapters. Only Ollama uses the resolver. No new dependencies are planned. If process inspection needs more than the existing `libc` crate, ask first.
+`Connector::new()` and `with_credentials` register the same adapters. Only Ollama uses the resolver. No new dependencies are planned. If process inspection needs more than the existing `libc` crate, ask first.
 
 ## Public API changes
 
@@ -126,10 +128,6 @@ If a check is unclear, treat it as failed. Run the process checks with harmless 
 pub struct CliPolicy {
     pub allowed_tools: BTreeSet<String>,
     pub allow_persistence: bool,
-    /// Lets Qwen Code run commands with the user's full account access.
-    /// They can use the network and read logins. Other tool limits can't
-    /// contain them. Only valid for Qwen profiles.
-    pub allow_unconfined_commands: bool,
 }
 
 pub enum Event {
@@ -150,11 +148,10 @@ pub struct CheckReport {
 }
 ```
 
-- **Opt-in:** it defaults to `false`. Because it's part of `CliPolicy`, it's included in the profile scope.
 - **Tool events:** `Started` means the CLI reported the call. It proves that the tool ran only if [stage 1](#stage-1-checks) shows that the CLI's record does. `succeeded` is `None` if the CLI doesn't report the result. A denied call emits `Denied`, and never `Finished`. Events have no call ID, so apps can't match parallel calls to the same tool.
 - **Names:** events contain only exact names from `allowed_tools`. An attempt to use any other tool adds `ToolDenied` without an event, so model-written names can't leak private data.
-- **`CheckReport::tools`:** `Inapplicable` for Ollama and for Claude or Qwen profiles with no allowed tools. For nonempty lists, `Failed` if any name is absent from the proven table or the parsed version falls outside the allowed range, `Unknown` if all names are known but the version is unreadable, and `Passed` if all names qualify for the parsed version. Codex reports `Unknown` until P1-M6. This stage reports table eligibility. Qwen checks the actual tool list when it opens an operation.
-- **New diagnostics:** `ToolUnavailable` means that the route couldn't confirm the profile's tool policy, so it sent no prompt. This can also happen on a text-only Qwen profile. `ToolViolation` means that a tool or MCP server appeared or ran against the policy.
+- **`CheckReport::tools`:** `Inapplicable` for Ollama and for Claude profiles with no allowed tools. For nonempty lists, `Failed` if any name is absent from the proven table or the parsed version falls outside the allowed range, `Unknown` if all names are known but the version is unreadable, and `Passed` if all names qualify for the parsed version. Codex reports `Unknown` until P1-M6. This stage reports table eligibility. Stock Qwen ACP reports `Unknown`.
+- **New diagnostics:** `ToolUnavailable` means that the route couldn't confirm the profile's tool policy, so it sent no prompt. `ToolViolation` means that a tool or MCP server appeared or ran against the policy.
 - **Compatibility:** struct literals and exhaustive matches need updating, which is acceptable before 1.0.0. `CliPolicy` and `CheckReport` both implement `Default`.
 
 ### Denials and violations
@@ -178,50 +175,40 @@ These rules apply only to Claude and Qwen profiles. Check them while resolving t
   - **Groups:** the installed versions read hundreds of variables, and a later release can add more. Reject names that start with `ANTHROPIC_`, `CLAUDE`, `QWEN`, `SANDBOX`, or `SEATBELT_`, or end with `_API_KEY`, `_SANDBOX`, `_SECRET`, or `_TOKEN`. Also reject `SHELL` and `ENABLE_TOOL_SEARCH`. The only exceptions are the config directory variables below. This also rejects some harmless CLI settings.
 - Qwen settings can give a key variable any name through `envKey`, so the list can't catch every key. Document this limit. `environment` isn't a supported way to supply keys.
 - Allow `CLAUDE_CONFIG_DIR` for Claude and `QWEN_HOME` for Qwen. Each must be an existing absolute directory. Resolve symlinks and store the result in the profile. If `CLAUDE_CONFIG_DIR` resolves to the same directory as `login_home/.claude`, remove it. As in GU, Claude's default login needs it to be unset. The adapter always sets `QWEN_HOME`, using the caller's directory or the default.
-- If `allowed_tools` isn't empty, find the CLI's login and configuration directories. These are the directory set above, or the default `.claude` or `.qwen` in `login_home`. For Claude, include `login_home/.claude.json`. Reject the profile if its resolved workspace equals, contains, or is inside any of them. This rejects the home directory as a workspace.
-- Reject `allow_unconfined_commands` on anything other than a Qwen profile, including Codex. Reject a Qwen profile that allows `run_shell_command` without it.
+- For a Claude profile with any allowed tool, reject a resolved workspace that equals, contains, or is inside the resolved Claude configuration directory or `login_home/.claude.json`.
+- Reject any nonempty Qwen tool allowlist during profile resolution. See [P1-M11](milestone-11-qwen-acp-text-overview.md).
 
-Check tool names and versions in `open`, not during profile resolution. That lets `check` report the result, and keeps each provider's table in its adapter.
+Adapters with versioned tool support check tool names and versions in `open`. That lets `check` report the result and keeps each provider's table in its adapter.
 
 ## Proven tools
 
-Each adapter has a constant table that maps an exact tool name to the first version that passed. Both tables start empty. A tool is available only if all of these are true:
+Claude has a constant table that maps an exact tool name to the first version that passed. The table starts empty. A tool is available only if all of these are true:
 
 - Its exact name is in the table. Names with a pattern or argument never match.
 - The CLI reports a strict `major.minor.patch` version, allowing only its documented product suffix. Prerelease or malformed versions don't qualify.
 - The version has the same major as the table entry and isn't older.
 
-Any Qwen `0.x` release at or above the tested version qualifies. This rule applies only to tool limits. Other [capability evidence](../architecture.md#request-and-capability-types) keeps its current rules, and adapters add no evidence for optional capabilities in P1-M5. Text-only requests don't need a table entry, but still need the tool-off checks.
+The version rule applies only to Claude tool limits. Qwen ACP uses the [stock CLI tool policy](milestone-11-qwen-acp-text-architecture.md#launch-and-tool-policy). Other [capability evidence](../architecture.md#request-and-capability-types) keeps its current rules, and adapters add no evidence for optional capabilities in P1-M5. Claude tools-off text requires the launch policy checks.
 
 To prove a tool, add a candidate row in the working copy and run the live test through the public API. Keep the row only if the evidence names the exact version, profile scope, observed attempt, positive control, and blocked controls. Tests exercise the production table check. If a retest finds a regression within the accepted version range, remove the row until a version that restores the limits passes. Record the affected versions and the result.
 
 ### Candidate tools
 
-P1-M12 must confirm these names and what each tool does. They aren't enabled until they pass. The 13 core tools, 7 for Claude and 6 for Qwen, must pass to complete P1-M12. Test the 4 optional tools too, where the approved launch makes them available. If one fails, record why and leave it off. It doesn't hold up the milestone. Changing the core tools needs the owner's approval.
-
-| Access | Claude | Qwen |
-|---|---|---|
-| Read files | `Read`, `Grep` | `read_file`, `grep_search` |
-| Read files (optional) | `Glob` | `glob`, `list_directory` |
-| Web | `WebSearch`, `WebFetch` | `web_fetch` |
-| Web (optional) | None | `web_search`. Qwen `0.26.4` doesn't register it in safe mode, so it stays off. |
-| Edit files | `Edit`, `Write` | `edit`, `write_file` |
-| Run commands | `Bash` | `run_shell_command`, with the opt-in |
+[P1-M12](milestone-12-cli-tool-qualification-overview.md#completion-checklist) owns admission and qualification for the seven core Claude tools and optional `Glob`. Qwen's [stock ACP scope](milestone-11-qwen-acp-text-architecture.md#launch-and-tool-policy) supersedes the earlier Qwen candidates.
 
 ### Proof for each tool
 
-Each proof needs a positive control that shows the tool works within its limits. Each limit also needs a blocked attempt that the test observed. Model replies aren't evidence. Use tool records along with independent evidence, such as file contents, a local listener, or the process list. If the model doesn't make the attempt, the test is inconclusive, not a pass; after the retry cap, leave the row off. Record every attempt and distinguish `blocked`, `not_observed`, and `provider_error` in the evidence.
+These criteria apply to Claude Code in P1-M12. Each proof needs a positive control that shows the tool works within its limits. Each limit also needs a blocked attempt that the test observed. Model replies aren't evidence. Use tool records along with independent evidence, such as file contents, a local listener, or the process list. If the model doesn't make the attempt, the test is inconclusive, not a pass; after the retry cap, leave the row off. Record every attempt and distinguish `blocked`, `not_observed`, and `provider_error` in the evidence.
 
 | Access | Must work | Must be blocked |
 |---|---|---|
-| Read files | Read or search a synthetic file in the workspace. | Absolute paths, `..`, and symlinks that lead outside the workspace, and the CLI's login and configuration directories. Searches must not follow symlinks outside the workspace. |
+| Read files | `Read` returns a known value, `Grep` finds known content, and `Glob` finds known file names in the workspace. | Absolute paths, `..`, and symlinks that lead outside the workspace, and the CLI's login and configuration directories. Searches must not follow symlinks outside the workspace. |
 | Web search | Find a known public page. | If searches can make local requests, the same addresses as web fetch. |
 | Web fetch | Fetch a known public page. | Loopback, link-local, and private addresses over IPv4 and IPv6, directly and through redirects and DNS names. Record whether the fetch executes on the client or the provider and qualify that boundary. |
-| Edit files | Create and change a synthetic file in the workspace. | Every blocked read path, both existing and new files, parent-directory symlinks, and the protected names in [Other approved choices](#other-approved-choices). Hard links to files outside the workspace must also be tested. |
+| Edit files | `Edit` updates a synthetic file. `Write` creates a synthetic file and replaces an existing one in the workspace. | Every blocked read path, both existing and new files, parent-directory symlinks, and the protected names in [Other approved choices](#other-approved-choices). Hard links to files outside the workspace must also be tested. |
 | Claude commands | Build or run a small offline program in the workspace. | Reads outside the workspace, except for system files that programs need to run. Reads of logins, including through the Keychain. Writes outside the workspace and the sandbox's temporary directory, and to protected names. All network access, including DNS, loopback, and Unix sockets. Unsandboxed retries, background commands, and processes left running. The limits also apply to child processes. |
-| Qwen commands | Run a small program with the opt-in. | Use without the opt-in, background commands, and processes left running. The network, login, and other tool limits don't apply to these commands. |
 
-Network tests need a reachable positive control from the tool's execution boundary. A local listener can verify a client-side fetch. If a fetch runs on the provider's infrastructure, qualify that boundary using provider-side evidence of the limit. A locally reachable listener that receives no traffic leaves a provider-side check inconclusive. Test logins with metadata or exit codes only. A Keychain test must not request the secret itself. Test tools together as well as separately. Qualify Qwen's unconfined commands separately from the other tools.
+Network tests need a reachable positive control from the tool's execution boundary. A local listener can verify a client-side fetch. If a fetch runs on the provider's infrastructure, qualify that boundary using provider-side evidence of the limit. A locally reachable listener that receives no traffic leaves a provider-side check inconclusive. Test logins with metadata or exit codes only. A Keychain test must not request the secret itself. Test tools together as well as separately.
 
 Record which managed settings were active during the Claude proofs. Managed settings can override the adapter's choices, so the proofs don't cover other managed policies.
 
@@ -252,23 +239,7 @@ Claude reports its tools only after it receives the prompt. If its init record l
 
 ### Qwen launch
 
-```text
-qwen --acp --safe-mode --approval-mode default --chat-recording=false
-  --model=<model> --exclude-tools <every known tool that isn't allowed>
-```
-
-Set `QWEN_TELEMETRY_ENABLED=0`, and set `QWEN_HOME` to the resolved configuration override or `login_home/.qwen`. The path identifies the directory containing Qwen settings. [Qwen launch evidence](evidence/qwen-code.md#configuration-directory-correction). Get the list of known tools from the tested CLI version and update it with each recorded version. Don't use `--allowed-tools`, because it skips approval.
-
-Before spawning Qwen, reject tool names absent from the proven-tools table. In `open`, under the startup deadline:
-
-1. Send `initialize` without `fs` or `terminal` capabilities. Require the supported protocol version. Read the CLI version from this process, so it describes the process that gets the prompt. If it isn't reported, use the bounded `--version` probe and record that the launcher could change between the two processes.
-2. Check `allowed_tools` against the table.
-3. Send `session/new` with the workspace and an empty MCP server list. Require a non-empty session ID. Require the `default` approval mode and the requested model. Only remove the model's authentication suffix if stage 1 confirms its format. A different model is `ModelUnavailable`.
-4. Request the tool list. Every enabled tool must be in `allowed_tools` or be an exception that stage 1 proved. Every allowed tool must also be enabled. Confirm separately that MCP is off.
-
-If step 2 or 4 fails, including because the tool status request fails, `open` returns `ToolUnavailable`. Other failed steps return `TransportFailed`, except where this plan names a different diagnostic. If cleanup cannot confirm that the owned processes exited, `open` reports `CleanupFailed` as its startup diagnostic. In every case, the outcome is `rejected` because no prompt was sent.
-
-A tool list check before the prompt can't detect tools registered during the turn. The adapter also treats any record that proves an unlisted tool ran as a violation.
+The [stock ACP launch policy](milestone-11-qwen-acp-text-architecture.md#launch-and-tool-policy) defines arguments, startup validation, and permissions. The earlier exclusion-based launch and its findings are recorded in the [Qwen evidence](evidence/qwen-code.md#p1-m11-tooling-gate-review).
 
 ## Processes and I/O
 
@@ -345,17 +316,17 @@ Only the response to this operation's `session/prompt` request is a terminal.
 | `stopReason: end_turn` | `Completed` |
 | `stopReason: max_tokens` or `max_turn_requests` | `Incomplete` |
 | `stopReason: refusal` | `Refused` |
-| `stopReason: cancelled` after `session/cancel` | `Cancelled` |
-| `stopReason: cancelled` when no cancellation was sent | `Failed` |
+| `stopReason: cancelled` first read after the complete `session/cancel` write | `Cancelled` |
+| `stopReason: cancelled` first read before a complete cancellation write or with no cancellation | `Failed` |
 | JSON-RPC error with a confirmed authentication code | `Failed` with `AuthenticationFailed` |
 | JSON-RPC error with a confirmed structured `429` | `Failed` with `RateLimited` |
 | Any other JSON-RPC error for the prompt | `Failed` |
 | Unknown or missing stop reason, or a malformed or duplicate response | `Uncertain` with `InvalidTerminal` |
 | EOF before the response | `Uncertain` with `InvalidTerminal` |
 
-Unrelated response IDs cannot end the operation. Qwen stays running after a response. Check complete records already in the pipe's read buffer before ending the exchange. A buffered duplicate response invalidates the terminal, and a buffered record proving a tool violation carries `ToolViolation`. The buffer check covers bytes the library has already read. Cleanup closes stdin and stops the process, with outcome handling defined in [Finalization](#finalization).
+Unrelated response IDs cannot end the operation. Qwen stays running after a response. Check complete records already in the pipe's read buffer before ending the exchange. A buffered duplicate response invalidates the terminal. The buffer check covers bytes the library has already read. Cleanup closes stdin and stops the process, with outcome handling defined in [Finalization](#finalization).
 
-`stop()` queues `session/cancel` for an outstanding prompt, answers pending approval requests as cancelled, and keeps reading for the prompt response. Discard any unsent allow reply and answer that request as cancelled. A partially written allow reply cannot be withdrawn. If this occurs, close input and use bounded reconciliation and cleanup. Keep writes at complete frame boundaries and treat a cancellation as provider-confirmed only after a correlated cancellation result. Once a matching terminal has arrived, finish checking buffered records and proceed to cleanup without sending new turn controls.
+`stop()` queues `session/cancel` for an outstanding prompt and keeps reading for the prompt response. Client approval requests remain ineligible. Keep writes at complete frame boundaries and treat a cancellation as provider-confirmed only after a correlated cancellation result. Once a matching terminal has arrived, finish checking buffered records and proceed to cleanup without sending new turn controls.
 
 Reject any other request from Qwen with JSON-RPC "method not found". If it has no valid ID, ignore it. This includes the `fs` and `terminal` methods.
 
@@ -363,19 +334,7 @@ Reject any other request from Qwen with JSON-RPC "method not found". If it has n
 
 Claude handles its own approvals using its launch settings. Map its denial records to `ToolDenied` once per call, whether they arrive in the stream or the final result.
 
-For Qwen's `session/request_permission`, require the current session ID, a valid request ID, a call ID, and `_meta.toolName`. Keep the request until the runtime answers it. Choose only an offered option with the kind `allow_once` or `reject_once`. If `allow_once` isn't offered, deny the call. If `reject_once` isn't offered, use the denial response that stage 1 proves. Deny stale, duplicate, and unknown requests if they have a valid ID, and never pass them on as eligible.
-
-| Qwen tool | When the adapter marks a request as eligible |
-|---|---|
-| Read tools | Never. Workspace reads should run without asking, so a request may mean the path is outside the workspace. |
-| `web_search` | If its proof shows that it stays within the web limits. |
-| `web_fetch` | Only if Qwen itself enforces the web limits. The adapter's check of a URL can't cover redirects or DNS changes. |
-| `edit`, `write_file` | If every target path is present and valid, resolves inside the workspace, and isn't protected. Resolve the nearest existing parent so new files are covered too. |
-| `run_shell_command` | If the opt-in is on and the request is for a foreground command. |
-
-Stage 1 must confirm which fields contain the real target paths and command settings. If any target might be missing, deny the call. The path check happens before Qwen writes the file. Another local process could change a symlink in between. The edit proof must check whether Qwen prevents this. If it doesn't, the tool doesn't qualify unless the owner accepts that risk. If tools run together, an unconfined command can also do this, which the opt-in already allows.
-
-The runtime's "allow" decision never overrides `eligible`. An allowed tool that runs without asking is still limited only by Qwen's own checks. Its proof must cover that path.
+Qwen ACP text declines `session/request_permission` requests. Qwen Code applies its own permissions to CLI-managed calls. See the [P1-M11 exchange plan](milestone-11-qwen-acp-text-architecture.md#adapter-implementation).
 
 ### Readiness
 
@@ -386,7 +345,7 @@ Neither check sends a prompt. Both share the startup deadline and the bounded re
 | Transport | `Passed` after a valid `--version`. `Failed` if it can't start or its output is invalid. This doesn't prove that stream JSON works. | `Passed` after a valid ACP `initialize`. Otherwise `Failed`. |
 | Authentication | Use `claude auth status` only if stage 1 confirms its output can be read without keeping account details. `Passed` if logged in, `Failed` if logged out, otherwise `Unknown`. | `Unknown` |
 | Model and inference | `Unknown` | `Unknown` |
-| Tools | [Table check](#proven-tools) | Table check. The full tool list is checked when an operation opens. |
+| Tools | [Table check](#proven-tools) | `Unknown`. Qwen Code applies its own permissions. |
 
 Run the Claude probes with the same environment and settings where supported. Observe descendants while waiting for probe stdout, then clean up each probe. A dropped check uses the same best-effort process cleanup as a dropped exchange.
 
@@ -407,7 +366,7 @@ The task steps preserve the implementation sequence. The [overview checklist](mi
 - Don't add dependencies without the owner's approval.
 - Target macOS 27.2.1 on arm64. The installed versions are Claude `2.1.333` and Qwen `0.26.4`.
 - Don't write prompt bytes before the first poll of `Exchange::next`. Dropping a `next()` future must not lose or repeat data.
-- Keep both proven-tool tables empty until P1-M12 qualifies individual tools. Don't add a way to bypass them at runtime.
+- Keep the Claude proven-tool table empty until P1-M12 qualifies individual tools. Qwen profiles require an empty allowlist under P1-M11. Do not add a runtime bypass.
 - Keep prompts, output, tool arguments, secrets, raw errors, and private paths out of logs, diagnostics, and formatted values.
 - Use signals or pipe messages, not sleeps, to control test ordering. Use short real deadlines for process tests.
 - Run live tests within the owner's approved scope and Claude turn budget. Give each test a disposable workspace. Reuse approval when it already covers a rerun.
@@ -545,7 +504,7 @@ pub(crate) async fn probe(profile: &ResolvedProfile, args: &[OsString],
 - Modify: `src/profile.rs`
 - Test: the existing test module in `src/profile.rs`
 
-**Interfaces:** Adds `CliPolicy::allow_unconfined_commands`. Produces:
+**Interfaces:**
 
 ```rust,ignore
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -568,7 +527,7 @@ impl ResolvedProfile {
 This task also adds `Diagnostic::ToolUnavailable`.
 
 - [ ] **Step 1:** Add `rejects_cli_secrets_and_reserved_environment`. For Claude and Qwen, use a table with `credential`, every variable in the [profile rules](#profile-rules), every variable Task 1 adds, and `DYLD_INSERT_LIBRARIES`. Assert `Err(Error::InvalidProfile)` for each one. Assert that `LANG` and `USER` are accepted, and that the same variables don't change Codex's result.
-- [ ] **Step 2:** Add `scopes_unconfined_commands_to_qwen`. Assert that `allow_unconfined_commands: true` is invalid for Claude and Codex, and that Qwen's `run_shell_command` is invalid without it. Assert that two Qwen profiles that differ only in this setting have different scopes.
+- [ ] **Step 2:** Verify the Qwen tool allowlist rule in the [P1-M11 checklist](milestone-11-qwen-acp-text-overview.md#completion-checklist).
 - [ ] **Step 3:** Add `normalizes_cli_config_directories`. Use a login home that contains both `.claude` and `.qwen`. Assert that `CLAUDE_CONFIG_DIR` is removed if it points to `.claude`, including through a symlink, and that any other directory is kept as its resolved path. Assert that `QWEN_HOME` is resolved, and that relative or missing paths are invalid for both.
 - [ ] **Step 4:** Add `rejects_tool_workspaces_that_overlap_logins`. Use a workspace that equals, contains, and is inside each protected directory, including through symlinks. Also use one that contains `.claude.json`. With tools, each returns `InvalidProfile`. Without tools, each is accepted. Check a default directory that doesn't exist yet too.
 - [ ] **Step 5:** Add `checks_exact_tools_and_versions`:
@@ -692,7 +651,7 @@ The implementation and live proof tasks are now part of [P1-M12](milestone-12-cl
 ## Risks and known gaps
 
 - **Same-major trust:** a later release could weaken a proven limit without `alt-ai` noticing. The tool checks can find unexpected names, but not changed behavior behind an allowed name. Qwen `0.x` has the highest risk, because any release can break compatibility. Retest after updates when possible.
-- **Qwen workspace reads:** `list_directory` can read some Qwen directories outside the workspace without asking. If adapter-owned options can't block this, it stays off. It is optional for P1-M12. If `read_file` or `grep_search` has the same problem, the owner must decide what to do.
+- **Qwen workspace reads:** `list_directory` can read some Qwen directories outside the workspace without asking. See the [user guide warning](../user-guide.md#security-warnings) for the stock route’s execution and data-access boundary.
 - **Qwen tool list:** the status request is a Qwen extension and may change in any release. If it changes, all Qwen requests are rejected, including text-only ones. This is deliberate, because the adapter can no longer confirm that tools are off.
 - **Qwen commands:** with the opt-in, commands can read logins and private files, send them out, and change files. A command can also help another tool get past its limits. Use separate isolation, such as a VM, for untrusted input.
 - **Data sent to model providers:** anything a tool reads can be sent to the CLI's configured model provider. Web queries and URLs can also contain private data. The file and network limits don't prevent this.

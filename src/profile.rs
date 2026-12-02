@@ -39,16 +39,11 @@ pub struct CliConfig {
 /// Effective permissions requested by a CLI profile.
 #[derive(Clone, Default, Eq, Hash, PartialEq)]
 pub struct CliPolicy {
-    /// Explicitly permitted tool names.
+    /// Tool names managed by the connector. Qwen profiles require an empty set
+    /// and Qwen Code applies its own permissions to built-in tools.
     pub allowed_tools: BTreeSet<String>,
     /// Whether a native handle may outlive its local session.
     pub allow_persistence: bool,
-    /// Lets Qwen Code run commands with the user's full account access.
-    ///
-    /// They can use the network and read any file the account can read,
-    /// including logins. Other tool limits can't contain them. Only valid for
-    /// Qwen profiles.
-    pub allow_unconfined_commands: bool,
 }
 
 /// Settings for launching Codex App Server for one-shot text.
@@ -478,12 +473,7 @@ fn restrict_cli(cli: &mut CliConfig, provider: Provider) -> Result<(), Error> {
     if cli.credential.is_some() || cli.environment.keys().any(reserved) {
         return Err(Error::InvalidProfile);
     }
-    let commands = cli.policy.allowed_tools.contains("run_shell_command");
-    let unconfined = cli.policy.allow_unconfined_commands;
-    if match provider {
-        Provider::Qwen => commands && !unconfined,
-        _ => unconfined,
-    } {
+    if provider == Provider::Qwen && !cli.policy.allowed_tools.is_empty() {
         return Err(Error::InvalidProfile);
     }
     if let Some(value) = cli.environment.get_mut(OsStr::new(variable)) {
@@ -568,7 +558,6 @@ fn directory(path: &Path) -> Result<PathBuf, Error> {
 fn restrict_codex(codex: &mut CodexProfileConfig) -> Result<(), Error> {
     let cli = &codex.cli;
     if cli.credential.is_some()
-        || cli.policy.allow_unconfined_commands
         || cli.workspace.to_str().is_none()
         || cli.environment.keys().any(|name| {
             let name = name.to_string_lossy();
@@ -788,29 +777,15 @@ mod tests {
     }
 
     #[test]
-    fn scopes_unconfined_commands_to_qwen() {
+    fn qwen_requires_an_empty_tool_allowlist() {
         let dirs = FixtureDirs::new();
-        let resolve = |provider, names: &[&str], allow| {
-            resolve_cli_profile(&dirs, provider, |cli| {
-                cli.policy = tools(names);
-                cli.policy.allow_unconfined_commands = allow;
-            })
+        let resolve = |names: &[&str]| {
+            resolve_cli_profile(&dirs, Provider::Qwen, |cli| cli.policy = tools(names))
         };
-        for provider in [Provider::Claude, Provider::Codex] {
-            assert!(matches!(
-                resolve(provider, &[], true),
-                Err(Error::InvalidProfile)
-            ));
+        assert!(resolve(&[]).is_ok());
+        for name in ["read_file", "run_shell_command", "unknown_tool"] {
+            assert!(matches!(resolve(&[name]), Err(Error::InvalidProfile)));
         }
-        let command = ["run_shell_command"];
-        assert!(matches!(
-            resolve(Provider::Qwen, &command, false),
-            Err(Error::InvalidProfile)
-        ));
-        assert!(resolve(Provider::Qwen, &command, true).is_ok());
-        let off = resolve(Provider::Qwen, &[], false).unwrap();
-        let on = resolve(Provider::Qwen, &[], true).unwrap();
-        assert!(off.scope != on.scope);
     }
 
     #[test]
@@ -866,58 +841,49 @@ mod tests {
         let custom = dirs.root.join("custom");
         std::fs::create_dir_all(custom.join("inside")).unwrap();
         std::fs::write(dirs.first.join(".claude.json"), "{}").unwrap();
-        let check = |provider, workspace: &Path, config: Option<(&str, &Path)>, overlaps| {
+        let check = |workspace: &Path, config: Option<&Path>, overlaps| {
             for names in [&[][..], &["tool"][..]] {
-                let result = resolve_cli_profile(&dirs, provider, |cli| {
+                let result = resolve_cli_profile(&dirs, Provider::Claude, |cli| {
                     cli.workspace = workspace.to_owned();
                     cli.policy = tools(names);
-                    if let Some((name, path)) = config {
-                        with_env(name, path)(cli);
+                    if let Some(path) = config {
+                        with_env("CLAUDE_CONFIG_DIR", path)(cli);
                     }
                 });
                 let rejected = matches!(result, Err(Error::InvalidProfile));
                 assert_eq!(
                     rejected,
                     overlaps && !names.is_empty(),
-                    "{provider:?} {} {names:?}",
+                    "{} {names:?}",
                     workspace.display()
                 );
             }
         };
-        for (provider, name, variable) in [
-            (Provider::Claude, ".claude", "CLAUDE_CONFIG_DIR"),
-            (Provider::Qwen, ".qwen", "QWEN_HOME"),
-        ] {
-            // The default directory doesn't exist yet.
-            check(provider, &dirs.first, None, true);
-            check(provider, &dirs.second, None, false);
+        // The default directory doesn't exist yet.
+        check(&dirs.first, None, true);
+        check(&dirs.second, None, false);
 
-            let default = dirs.first.join(name);
-            let inside = default.join("inside");
-            std::fs::create_dir_all(&inside).unwrap();
-            let link = dirs.root.join(format!("link{name}"));
-            symlink(&inside, &link).unwrap();
-            for workspace in [&dirs.root, &dirs.first, &default, &inside, &link] {
-                check(provider, workspace, None, true);
-            }
-
-            let config = Some((variable, custom.as_path()));
-            for workspace in [&dirs.root, &custom, &custom.join("inside")] {
-                check(provider, workspace, config, true);
-            }
-            check(provider, &dirs.second, config, false);
+        let default = dirs.first.join(".claude");
+        let inside = default.join("inside");
+        std::fs::create_dir_all(&inside).unwrap();
+        let link = dirs.root.join("link-claude");
+        symlink(&inside, &link).unwrap();
+        for workspace in [&dirs.root, &dirs.first, &default, &inside, &link] {
+            check(workspace, None, true);
         }
-        // Only `.claude.json` overlaps here, because the config directory is elsewhere.
-        let config = Some(("CLAUDE_CONFIG_DIR", custom.as_path()));
-        check(Provider::Claude, &dirs.first, config, true);
 
-        // The default directory can itself be a symlink.
+        let config = Some(custom.as_path());
+        for workspace in [&dirs.root, &custom, &custom.join("inside")] {
+            check(workspace, config, true);
+        }
+        check(&dirs.second, config, false);
+        // Only `.claude.json` overlaps here, because the config directory is elsewhere.
+        check(&dirs.first, config, true);
+
+        // A Qwen profile still records a symlinked default configuration path.
         let target = dirs.root.join("target");
         std::fs::create_dir(&target).unwrap();
-        std::fs::remove_dir_all(dirs.first.join(".qwen")).unwrap();
         symlink(&target, dirs.first.join(".qwen")).unwrap();
-        check(Provider::Qwen, &target, None, true);
-        check(Provider::Qwen, &dirs.first, None, true);
         let profile = resolve_cli_profile(&dirs, Provider::Qwen, |_| {}).unwrap();
         assert!(
             profile

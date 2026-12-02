@@ -10,7 +10,7 @@ Qualify the candidate on the [reference platform](../product-scope.md#decided--a
 
 | Connector | Required live baseline | Cancellation evidence |
 |---|---|---|
-| Qwen Code | ACP over stdio with the qualified session tool policy | The original prompt response confirms the stop reason. |
+| Qwen Code | Stock ACP over stdio with CLI-managed tools | The original prompt response confirms the stop reason. |
 | Claude Code | Print-mode stream JSON with the qualified profile | Reconcile the interrupt result with process exit. |
 | Codex | App Server over stdio with the qualified startup policy and ephemeral one-shot threads | Correlate the terminal with the interrupted thread and turn. Check worker reuse or retirement against the lifecycle contract. |
 | Ollama | Native HTTP chat with `qwen3.6:35b-a3b` | Verify local abort and report uncertainty when provider-side cancellation is unconfirmed. |

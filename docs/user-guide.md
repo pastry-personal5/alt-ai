@@ -11,7 +11,7 @@ Configure alt-ai in a Rust application, submit a text request, and handle stream
 | Ollama | Native HTTP chat with one-shot text and streaming. Pass conversation history as ordered system, user, and assistant messages. |
 | Codex | App Server with one-shot text and streaming. Use user-role text messages. Cached web search and read-only filesystem access are opt-in. |
 | Claude Code | Print mode with one-shot text, streaming, and best-effort cancellation. Use user-role text messages and keep the tool allowlist empty. |
-| Qwen Code | Candidate route. Valid one-shot submissions return `Error::AdapterUnavailable`. |
+| Qwen Code | Stock ACP with one-shot text, streaming, and cancellation. Use user-role text messages and an empty alt-ai tool allowlist. Qwen Code applies its own tool permissions. |
 
 See the [support matrix](phase-1/evidence/README.md) for qualification and tested versions and the [product scope](product-scope.md) for the reference platform.
 
@@ -116,6 +116,12 @@ Use the same `check()` and `run_once()` calls as in the Ollama example. Readines
 
 Claude suppresses user and workspace customizations for this launch. Treat administrator-managed Claude policy as part of the trusted CLI configuration because it can still apply. [Claude Code hook settings](https://code.claude.com/docs/en/hooks#disable-or-remove-hooks).
 
+## Configure Qwen Code
+
+Configure a model in Qwen Code using the same account that will run your application. Set `Profile::config` to `ProfileConfig::Qwen(CliConfig { … })` with the trusted executable, absolute search directories and login home, and the working directory. Leave `credential` unset and use `CliPolicy::default()`. The connector uses `login_home/.qwen` by default. To use another existing configuration directory, set `CliConfig::environment["QWEN_HOME"]` to its absolute path.
+
+Use `check()` to verify that ACP initializes. Authentication, model and inference readiness, and tool availability remain `Unknown`. On submission, the connector verifies the session's effective model and approval mode. It joins user-role text messages with a blank line and rejects a leading slash command. Read the [Qwen tool warning](#security-warnings) before submitting prompts.
+
 ## Stream and cancel a request
 
 Call `events()` once on the operation returned by `run_once()` and read it promptly. If you only need the full response, await `result()` directly.
@@ -158,6 +164,7 @@ Use `Connector::check` and the [support matrix](phase-1/evidence/README.md#optio
 
 - **Ollama traffic is plain HTTP.** Use loopback or another trusted deployment that you control. Prompts and responses to a non-loopback endpoint travel unencrypted. Bearer credentials go only to literal loopback IPs. The client disables redirects and environment proxies. A local endpoint can still forward or retain data, so verify where it sends requests before providing private content.
 - **CLI configuration runs with access to the CLI's own login.** Keep executable paths, search directories, provider state, and environment additions under application control. Leave CLI `credential` unset and keep secrets out of environment additions and prompts. Avoid letting an untrusted user or model choose profiles, endpoints, workspaces, or tool permissions.
+- **Qwen Code can use its own tools even when the alt-ai allowlist is empty.** Qwen’s default approval policy governs these calls. Qwen can read files outside the workspace without asking your application and may modify files, run commands, or access the network with the launching account’s permissions. The workspace sets the starting directory. Safe mode limits customizations. Use a dedicated low-privilege account or an isolated environment for untrusted inputs.
 - **Codex read-only access can disclose data.** The filesystem helper can read files in the workspace and explicitly listed folders and send their contents to the model service. Keep these roots narrow. Avoid exposing your home directory, `/`, login files, or secrets. Web queries can also reveal private content even in cached mode. Keep search off for profiles that can read private files. MCP resource reads may occur without corresponding tool events.
 - **Prompts, file contents, tool results, and model output are untrusted.** Indirect prompt injection can steer a model toward reading or disclosing data it can access. Validate output before your application acts on it. Cancellation or a tool-policy violation can leave effects that already occurred.
 - **Keep private data out of support logs.** Log statuses, diagnostic names, and timings. Review any shared profile details, paths, output, and raw provider logs for secrets and user content. Use synthetic prompts and files to reproduce issues.

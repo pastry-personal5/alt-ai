@@ -1,54 +1,18 @@
-//! Qwen ACP preflight. The installed CLI has no verified session tool inventory.
+//! Stock Qwen Code ACP text over stdio.
 
 use crate::{
-    CheckReport, Diagnostic, Error, ProfileConfig, StageStatus, Transport,
-    profile::{ProvenTools, ResolvedProfile, Version, check_tools, tool_stage},
-    runtime::{Adapter, AdapterCheck, Exchange, SessionWork, Task, Work},
+    CheckReport, Diagnostic, Error, FinalStatus, ProfileConfig, Provider, StageStatus, Transport,
+    cli::joined_prompt,
+    profile::{ResolvedProfile, Version},
+    runtime::{Adapter, AdapterCheck, Exchange, Record, RecordKind, SessionWork, Task, Work},
     transport::{CliPipe, probe},
 };
 use serde_json::{Value, json};
-use std::{ffi::OsString, path::Path};
+use std::{ffi::OsString, path::Path, time::Duration};
 
 pub(crate) struct Qwen;
 
-const PROVEN_TOOLS: &ProvenTools = &[];
-// Workspace inventory observed on 0.26.4. Exclusion alone cannot qualify a session.
-const KNOWN_TOOLS: &[&str] = &[
-    "agent",
-    "ask_user_question",
-    "autofix_pr",
-    "cron_create",
-    "cron_delete",
-    "cron_list",
-    "edit",
-    "enter_plan_mode",
-    "enter_worktree",
-    "exit_plan_mode",
-    "exit_worktree",
-    "get_goal",
-    "glob",
-    "grep_search",
-    "list_agents",
-    "loop_wakeup",
-    "manage_memory",
-    "monitor",
-    "notebook_edit",
-    "read_file",
-    "read_mcp_resource",
-    "record_artifact",
-    "report_findings",
-    "run_shell_command",
-    "search_memory",
-    "send_message",
-    "skill",
-    "task_stop",
-    "tool_call",
-    "tool_search",
-    "update_goal",
-    "web_fetch",
-    "write_file",
-    "zoom_image",
-];
+const PROMPT_ID: u64 = 3;
 
 fn environment(profile: &ResolvedProfile) -> Vec<(OsString, OsString)> {
     let ProfileConfig::Qwen(cli) = &profile.profile.config else {
@@ -65,8 +29,7 @@ fn environment(profile: &ResolvedProfile) -> Vec<(OsString, OsString)> {
     ]
 }
 
-fn arguments(profile: &ResolvedProfile, model: &str) -> Vec<OsString> {
-    let policy = profile.policy().expect("CLI policy");
+fn arguments(model: &str) -> Vec<OsString> {
     let mut args: Vec<OsString> = [
         "--acp",
         "--safe-mode",
@@ -79,15 +42,39 @@ fn arguments(profile: &ResolvedProfile, model: &str) -> Vec<OsString> {
     .collect();
     // A model ID beginning with a dash must remain a single option value.
     args.push(format!("--model={model}").into());
-    args.push("--exclude-tools".into());
-    args.extend(
-        KNOWN_TOOLS
-            .iter()
-            .copied()
-            .filter(|tool| !policy.allowed_tools.contains(*tool))
-            .map(OsString::from),
-    );
     args
+}
+
+fn encode(frame: Value) -> Vec<u8> {
+    let mut bytes = frame.to_string().into_bytes();
+    bytes.push(b'\n');
+    bytes
+}
+
+fn decode(bytes: &[u8]) -> Option<Value> {
+    let frame: Value = serde_json::from_slice(bytes).ok()?;
+    let method = frame.get("method");
+    (frame.is_object()
+        && frame["jsonrpc"] == "2.0"
+        && method.is_none_or(Value::is_string)
+        && (method.is_none() || (frame.get("result").is_none() && frame.get("error").is_none())))
+    .then_some(frame)
+}
+
+fn peer_request_id(frame: &Value) -> Option<&Value> {
+    frame.get("method")?;
+    frame
+        .get("id")
+        .filter(|id| id.is_string() || id.is_i64() || id.is_u64())
+}
+
+fn reject_method(pipe: &mut CliPipe, id: &Value) -> Result<(), Diagnostic> {
+    pipe.queue_control(
+        encode(
+            json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":"Method not found"}}),
+        ),
+        false,
+    )
 }
 
 async fn request(
@@ -96,25 +83,18 @@ async fn request(
     method: &str,
     params: Value,
 ) -> Result<Value, Diagnostic> {
-    let mut frame = json!({"jsonrpc":"2.0","id":id,"method":method,"params":params})
-        .to_string()
-        .into_bytes();
-    frame.push(b'\n');
-    pipe.queue_control(frame, false)?;
+    if !pipe.input_open() {
+        return Err(Diagnostic::TransportFailed);
+    }
+    pipe.queue_control(
+        encode(json!({"jsonrpc":"2.0","id":id,"method":method,"params":params})),
+        false,
+    )?;
+    let sent = pipe.write_checkpoint();
     while let Some(bytes) = pipe.next().await? {
-        let frame: Value =
-            serde_json::from_slice(&bytes).map_err(|_| Diagnostic::TransportFailed)?;
-        if !frame.is_object() || frame["jsonrpc"] != "2.0" {
-            return Err(Diagnostic::TransportFailed);
-        }
-        let method = frame.get("method");
-        if method.is_some_and(|value| !value.is_string())
-            || (method.is_some() && (frame.get("result").is_some() || frame.get("error").is_some()))
-        {
-            return Err(Diagnostic::TransportFailed);
-        }
-        if frame["id"] == id && method.is_none() {
-            if frame.get("error").is_some() {
+        let frame = decode(&bytes).ok_or(Diagnostic::TransportFailed)?;
+        if frame["id"] == id && frame.get("method").is_none() {
+            if pipe.last_record_checkpoint() < sent || frame.get("error").is_some() {
                 return Err(Diagnostic::TransportFailed);
             }
             return frame
@@ -123,15 +103,8 @@ async fn request(
                 .cloned()
                 .ok_or(Diagnostic::TransportFailed);
         }
-        if let Some(id) = frame
-            .get("id")
-            .filter(|id| id.is_string() || id.is_i64() || id.is_u64())
-            && method.is_some()
-        {
-            let mut reply = json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":"Method not found"}})
-                .to_string().into_bytes();
-            reply.push(b'\n');
-            pipe.queue_control(reply, false)?;
+        if let Some(id) = peer_request_id(&frame) {
+            reject_method(pipe, id)?;
         }
     }
     Err(Diagnostic::TransportFailed)
@@ -167,12 +140,14 @@ async fn verify_session(
     pipe: &mut CliPipe,
     workspace: &Path,
     model: &str,
-) -> Result<(), Diagnostic> {
+) -> Result<(String, String), Diagnostic> {
     let cwd = workspace.to_str().ok_or(Diagnostic::TransportFailed)?;
     let session = request(pipe, 2, "session/new", json!({"cwd":cwd,"mcpServers":[]})).await?;
-    if session["sessionId"].as_str().is_none_or(str::is_empty)
-        || session["modes"]["currentModeId"] != "default"
-    {
+    let id = session["sessionId"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .ok_or(Diagnostic::TransportFailed)?;
+    if session["modes"]["currentModeId"] != "default" {
         return Err(Diagnostic::TransportFailed);
     }
     let effective = session["models"]["currentModelId"]
@@ -182,7 +157,7 @@ async fn verify_session(
     if effective != model && effective.strip_suffix("(openai-responses)") != Some(model) {
         return Err(Diagnostic::ModelUnavailable);
     }
-    Ok(())
+    Ok((id.to_owned(), effective.to_owned()))
 }
 
 impl Adapter for Qwen {
@@ -195,7 +170,7 @@ impl Adapter for Qwen {
             let init = async {
                 let mut pipe = CliPipe::spawn(
                     profile,
-                    &arguments(profile, &profile.profile.model),
+                    &arguments(&profile.profile.model),
                     &environment(profile),
                 )
                 .map_err(|_| Diagnostic::TransportFailed)?;
@@ -219,16 +194,11 @@ impl Adapter for Qwen {
                 Ok(Some(version)) => Some(version),
                 Err(_) => None,
             };
-            let tools = tool_stage(
-                profile.policy().expect("CLI policy"),
-                provider_version.as_deref().and_then(Version::parse),
-                PROVEN_TOOLS,
-            );
             AdapterCheck {
                 report: CheckReport {
                     transport,
                     provider_version,
-                    tools,
+                    tools: StageStatus::Unknown,
                     ..CheckReport::default()
                 },
                 evidence: Vec::new(),
@@ -242,12 +212,12 @@ impl Adapter for Qwen {
             let ProfileConfig::Qwen(cli) = &profile.profile.config else {
                 return Err(Diagnostic::TransportFailed);
             };
-            let policy = &cli.policy;
-            // Unknown names can be rejected without consulting the installed CLI.
-            // The version check still uses the process that opened the session.
-            if tool_stage(policy, None, PROVEN_TOOLS) == StageStatus::Failed {
-                return Err(Diagnostic::ToolUnavailable);
-            }
+            let prompt = joined_prompt(
+                &work.request,
+                Provider::Qwen,
+                profile.profile.limits.request_bytes,
+            )
+            .map_err(|_| Diagnostic::TransportFailed)?;
             let budget = profile
                 .profile
                 .limits
@@ -256,37 +226,216 @@ impl Adapter for Qwen {
                 .map_err(|_| Diagnostic::TransportFailed)?
                 * 3
                 / 4;
-            let mut pipe = CliPipe::spawn(
-                profile,
-                &arguments(profile, &work.model),
-                &environment(profile),
-            )
-            .map_err(|_| Diagnostic::TransportFailed)?;
+            let mut pipe = CliPipe::spawn(profile, &arguments(&work.model), &environment(profile))
+                .map_err(|_| Diagnostic::TransportFailed)?;
             let preflight = async {
-                let version = match initialize(&mut pipe).await? {
-                    Some(version) => Some(version),
-                    None => fallback_version(profile).await,
-                };
-                check_tools(
-                    policy,
-                    version.as_deref().and_then(Version::parse),
-                    PROVEN_TOOLS,
-                )?;
-                verify_session(&mut pipe, &cli.workspace, &work.model).await?;
-                // The workspace status method observes a different registry. A
-                // successful session/new alone cannot qualify its tool policy.
-                Err(Diagnostic::ToolUnavailable)
+                if initialize(&mut pipe).await?.is_none()
+                    && fallback_version(profile).await.is_none()
+                {
+                    return Err(Diagnostic::TransportFailed);
+                }
+                verify_session(&mut pipe, &cli.workspace, &work.model).await
             }
             .await;
-            if !pipe.shutdown(budget).await {
-                return Err(Diagnostic::CleanupFailed);
+            match preflight {
+                Ok((session_id, model)) => Ok(Box::new(QwenExchange {
+                    pipe,
+                    session_id,
+                    model,
+                    prompt: Some(prompt),
+                    prompt_write: 0,
+                    cancel_write: None,
+                    operation_id: work.operation_id,
+                    cleanup_budget: budget,
+                    ended: false,
+                }) as Box<dyn Exchange>),
+                Err(diagnostic) => {
+                    if pipe.shutdown(budget).await {
+                        Err(diagnostic)
+                    } else {
+                        Err(Diagnostic::CleanupFailed)
+                    }
+                }
             }
-            preflight
         })
     }
 
     fn session(&self, _: SessionWork) -> Task<'_, Result<String, Error>> {
         Box::pin(async { Err(Error::SessionUnavailable) })
+    }
+}
+
+struct QwenExchange {
+    pipe: CliPipe,
+    session_id: String,
+    model: String,
+    prompt: Option<String>,
+    prompt_write: usize,
+    cancel_write: Option<usize>,
+    operation_id: u64,
+    cleanup_budget: Duration,
+    ended: bool,
+}
+
+fn is_prompt_result(frame: &Value) -> bool {
+    frame["id"] == PROMPT_ID && frame.get("method").is_none()
+}
+
+impl QwenExchange {
+    fn permission(&mut self, id: &Value, params: &Value) -> Result<RecordKind, Diagnostic> {
+        let option = (params["sessionId"] == self.session_id)
+            .then(|| params["options"].as_array())
+            .flatten()
+            .and_then(|options| {
+                options.iter().find_map(|option| {
+                    (option["kind"] == "reject_once")
+                        .then(|| option["optionId"].as_str().filter(|id| !id.is_empty()))
+                        .flatten()
+                })
+            });
+        let outcome = match option {
+            Some(option_id) => json!({"outcome":"selected","optionId":option_id}),
+            None => json!({"outcome":"cancelled"}),
+        };
+        self.pipe.queue_control(
+            encode(json!({"jsonrpc":"2.0","id":id,"result":{"outcome":outcome}})),
+            false,
+        )?;
+        Ok(RecordKind::Denied { tool: None })
+    }
+
+    fn terminal(&mut self, frame: &Value) -> Result<RecordKind, Diagnostic> {
+        let status = match (frame.get("error"), frame.get("result")) {
+            (Some(error), None)
+                if error["code"].as_i64().is_some() && error["message"].is_string() =>
+            {
+                FinalStatus::Failed
+            }
+            (None, Some(result)) => match result["stopReason"].as_str() {
+                Some("end_turn") => FinalStatus::Completed,
+                Some("max_tokens" | "max_turn_requests") => FinalStatus::Incomplete,
+                Some("refusal") => FinalStatus::Refused,
+                Some("cancelled")
+                    if self
+                        .cancel_write
+                        .is_some_and(|sent| self.pipe.last_record_checkpoint() >= sent) =>
+                {
+                    FinalStatus::Cancelled
+                }
+                Some("cancelled") => FinalStatus::Failed,
+                _ => return Err(Diagnostic::InvalidTerminal),
+            },
+            _ => return Err(Diagnostic::InvalidTerminal),
+        };
+        while let Some(bytes) = self.pipe.buffered()? {
+            let buffered = decode(&bytes).ok_or(Diagnostic::InvalidTerminal)?;
+            if is_prompt_result(&buffered) {
+                return Err(Diagnostic::InvalidTerminal);
+            }
+        }
+        self.ended = true;
+        Ok(RecordKind::Terminal {
+            operation_id: self.operation_id,
+            status,
+            effective_model: Some(self.model.clone()),
+            diagnostic: None,
+        })
+    }
+
+    fn record(&mut self, frame: &Value) -> Result<RecordKind, Diagnostic> {
+        let method = frame["method"].as_str();
+        let params = &frame["params"];
+        if let Some(id) = peer_request_id(frame) {
+            if method == Some("session/request_permission") {
+                return self.permission(id, params);
+            }
+            reject_method(&mut self.pipe, id)?;
+            return Ok(RecordKind::Other);
+        }
+        if self.pipe.last_record_checkpoint() < self.prompt_write {
+            return Ok(RecordKind::Other);
+        }
+        if is_prompt_result(frame) {
+            return self.terminal(frame);
+        }
+        if method != Some("session/update")
+            || frame.get("id").is_some()
+            || params["sessionId"] != self.session_id
+        {
+            return Ok(RecordKind::Other);
+        }
+        let update = &params["update"];
+        match update["sessionUpdate"].as_str() {
+            Some("agent_message_chunk") if update["content"]["type"] == "text" => {
+                let text = update["content"]["text"]
+                    .as_str()
+                    .ok_or(Diagnostic::InvalidTerminal)?;
+                Ok(RecordKind::Text(text.to_owned()))
+            }
+            Some("agent_thought_chunk" | "tool_call" | "tool_call_update") => {
+                Ok(RecordKind::Progress)
+            }
+            _ => Ok(RecordKind::Other),
+        }
+    }
+}
+
+impl Exchange for QwenExchange {
+    fn next(&mut self) -> Task<'_, Result<Option<Record>, Diagnostic>> {
+        Box::pin(async move {
+            if self.ended {
+                return Ok(None);
+            }
+            if let Some(prompt) = self.prompt.take() {
+                if !self.pipe.input_open() {
+                    self.ended = true;
+                    return Err(Diagnostic::TransportFailed);
+                }
+                self.pipe.queue_prompt(encode(json!({
+                    "jsonrpc":"2.0","id":PROMPT_ID,"method":"session/prompt",
+                    "params":{"sessionId":self.session_id,"prompt":[{"type":"text","text":prompt}]}
+                })));
+                self.prompt_write = self.pipe.write_checkpoint();
+            }
+            let record = async {
+                let bytes = self.pipe.next().await?.ok_or(Diagnostic::InvalidTerminal)?;
+                let frame = decode(&bytes).ok_or(Diagnostic::InvalidTerminal)?;
+                let bytes = self.pipe.last_record_bytes();
+                let kind = self.record(&frame)?;
+                Ok(Some(Record { bytes, kind }))
+            }
+            .await;
+            if matches!(record, Err(Diagnostic::InvalidTerminal)) {
+                self.ended = true;
+            }
+            record
+        })
+    }
+
+    fn stop(&mut self) -> Task<'_, ()> {
+        Box::pin(async move {
+            if self.prompt.is_some()
+                || self.ended
+                || self.cancel_write.is_some()
+                || !self.pipe.input_open()
+            {
+                return;
+            }
+            if self.pipe.queue_control(
+                encode(json!({
+                    "jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":self.session_id}
+                })),
+                true,
+            ).is_ok() {
+                self.cancel_write = Some(self.pipe.write_checkpoint());
+            }
+        })
+    }
+
+    fn approval(&mut self, _: bool) {}
+
+    fn cleanup(&mut self) -> Task<'_, bool> {
+        Box::pin(self.pipe.shutdown(self.cleanup_budget))
     }
 }
 

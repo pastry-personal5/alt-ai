@@ -114,9 +114,11 @@ pub(crate) mod tests {
 
         let report = connector.check(profile).await;
         assert_eq!(report.transport, StageStatus::Passed, "{report:?}");
-        assert_eq!(report.tools, StageStatus::Inapplicable);
         if profile.config.provider() == Provider::Claude {
+            assert_eq!(report.tools, StageStatus::Inapplicable);
             assert_eq!(report.authentication, StageStatus::Passed, "{report:?}");
+        } else {
+            assert_eq!(report.tools, StageStatus::Unknown);
         }
         assert!(
             report

@@ -314,6 +314,7 @@ impl Connector {
                 Arc::new(crate::ollama::Ollama::new(resolver)),
                 Arc::new(crate::codex::Codex::default()),
                 Arc::new(crate::claude::Claude),
+                Arc::new(crate::qwen::Qwen),
             ])),
         }
     }

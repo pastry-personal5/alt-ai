@@ -7,7 +7,7 @@ Qualify native session continuation, confirmed compaction, structured output, an
 ## Prerequisites
 
 - Use the qualified text baseline for each route. [P1-M6 Codex](evidence/codex.md#p1-m6-connector-qualification), [P1-M5 Claude](evidence/claude-code.md#p1-m5-public-connector-qualification), and [P1-M4 Ollama](evidence/ollama.md#p1-m4-connector-verification) are complete. Qwen ACP work waits for [P1-M11](milestone-11-qwen-acp-text-overview.md).
-- Start with tools off on Codex and Claude. Require P1-M11's verified tool-free mode for Qwen. Tool-enabled Codex and Claude profiles need the applicable P1-M6 or P1-M12 tool proofs and live evidence for the optional mode under that policy.
+- Start with tools off on Codex and Claude. Qualify Qwen optional capabilities under the P1-M11 stock ACP launch policy. Tool-enabled Codex and Claude profiles need the applicable P1-M6 or P1-M12 tool proofs and live evidence for the optional mode under that policy.
 - Use the approved [handle ownership and process lifetime](milestone-07-native-sessions-architecture.md#decisions-before-session-implementation). Confirm authorized profiles, models, endpoints, and live budgets before provider probes.
 
 ## Scope

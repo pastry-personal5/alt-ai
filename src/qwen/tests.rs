@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    Connector, FinalStatus, Request,
+    Connector, Event, FinalStatus, Message, Part, Request, Role,
     cli::tests::{executable, profile},
     transport::tests::FixtureDirs,
 };
@@ -15,6 +15,10 @@ async fn ready_transport_does_not_open_a_session_or_send_a_prompt() {
     let init = STARTUP.lines().next().unwrap();
     let script = format!(
         r#"
+        if [ "$1" = --version ]; then
+            touch version-probed
+            exit 1
+        fi
         printf '%s\n' "$@" > arguments
         printf '%s\n' "$PWD" "$HOME" "$QWEN_HOME" "$QWEN_TELEMETRY_ENABLED" > environment
         IFS= read -r request
@@ -24,11 +28,15 @@ async fn ready_transport_does_not_open_a_session_or_send_a_prompt() {
     "#
     );
     let profile = profile(&dirs, ProfileConfig::Qwen, &executable(&dirs, &script));
-    let connector = Connector::test_adapter(Qwen);
+    let connector = Connector::new();
     let report = connector.check(&profile).await;
     assert_eq!(report.transport, StageStatus::Passed);
-    assert_eq!(report.tools, StageStatus::Inapplicable);
+    assert_eq!(report.authentication, StageStatus::Unknown);
+    assert_eq!(report.model, StageStatus::Unknown);
+    assert_eq!(report.inference, StageStatus::Unknown);
+    assert_eq!(report.tools, StageStatus::Unknown);
     assert_eq!(report.provider_version.as_deref(), Some("0.26.4"));
+    assert!(!dirs.second.join("version-probed").exists());
     let args = fs::read_to_string(dirs.second.join("arguments")).unwrap();
     let prefix = [
         "--acp",
@@ -37,15 +45,8 @@ async fn ready_transport_does_not_open_a_session_or_send_a_prompt() {
         "default",
         "--chat-recording=false",
         "--model=fixture-model",
-        "--exclude-tools",
     ];
-    assert_eq!(
-        args.lines().collect::<Vec<_>>(),
-        prefix
-            .into_iter()
-            .chain(KNOWN_TOOLS.iter().copied())
-            .collect::<Vec<_>>()
-    );
+    assert_eq!(args.lines().collect::<Vec<_>>(), prefix);
     let env = fs::read_to_string(dirs.second.join("environment")).unwrap();
     let home = dirs.first.canonicalize().unwrap();
     let workspace = dirs.second.canonicalize().unwrap();
@@ -68,16 +69,13 @@ async fn ready_transport_does_not_open_a_session_or_send_a_prompt() {
 
 #[test]
 fn a_flag_shaped_model_stays_in_the_model_argument() {
-    let dirs = FixtureDirs::new();
-    let profile = profile(&dirs, ProfileConfig::Qwen, Path::new("/bin/sh"));
-    let profile = ResolvedProfile::resolve(&profile).unwrap();
-    let args = arguments(&profile, "--yolo");
+    let args = arguments("--yolo");
     assert!(args.contains(&OsString::from("--model=--yolo")));
     assert!(!args.contains(&OsString::from("--yolo")));
 }
 
 #[tokio::test]
-async fn rejects_unproven_tools_before_starting_qwen() {
+async fn rejects_nonempty_tool_allowlist_before_starting_qwen() {
     let dirs = FixtureDirs::new();
     let mut profile = profile(
         &dirs,
@@ -89,14 +87,37 @@ async fn rejects_unproven_tools_before_starting_qwen() {
     };
     cli.policy.allowed_tools.insert("read_file".into());
 
-    let outcome = Connector::test_adapter(Qwen)
-        .run_once(profile, Request::text("PRIVATE_PROMPT"))
-        .await
-        .unwrap()
-        .result()
-        .await;
-    assert_eq!(outcome.status, FinalStatus::Rejected);
-    assert_eq!(outcome.diagnostics, [Diagnostic::ToolUnavailable]);
+    let connector = Connector::test_adapter(Qwen);
+    assert_eq!(
+        connector.check(&profile).await.configuration,
+        StageStatus::Failed
+    );
+    assert!(matches!(
+        connector
+            .run_once(profile, Request::text("PRIVATE_PROMPT"))
+            .await,
+        Err(Error::InvalidProfile)
+    ));
+    assert!(!dirs.second.join("started").exists());
+}
+
+#[tokio::test]
+async fn rejects_leading_slash_commands_before_starting_qwen() {
+    let dirs = FixtureDirs::new();
+    let profile = profile(
+        &dirs,
+        ProfileConfig::Qwen,
+        &executable(&dirs, "touch started"),
+    );
+    let connector = Connector::new();
+    for text in ["/compact", " \u{feff}\n/compact"] {
+        assert!(matches!(
+            connector
+                .run_once(profile.clone(), Request::text(text))
+                .await,
+            Err(Error::InvalidRequest)
+        ));
+    }
     assert!(!dirs.second.join("started").exists());
 }
 
@@ -127,8 +148,9 @@ async fn rejects_invalid_initialize_without_opening_a_session() {
             "#
         );
         let profile = profile(&dirs, ProfileConfig::Qwen, &executable(&dirs, &script));
-        let outcome = Connector::test_adapter(Qwen)
-            .run_once(profile, Request::text("PRIVATE_PROMPT"))
+        let connector = Connector::test_adapter(Qwen);
+        let outcome = connector
+            .run_once(profile.clone(), Request::text("PRIVATE_PROMPT"))
             .await
             .unwrap()
             .result()
@@ -142,7 +164,39 @@ async fn rejects_invalid_initialize_without_opening_a_session() {
         let requests = fs::read_to_string(dirs.second.join("requests")).unwrap();
         let frame: Value = serde_json::from_str(&requests).unwrap();
         assert_eq!(frame["method"], "initialize");
+        assert_eq!(
+            connector.check(&profile).await.transport,
+            StageStatus::Failed
+        );
     }
+}
+
+#[tokio::test]
+async fn rejects_missing_version_when_the_fallback_fails() {
+    let dirs = FixtureDirs::new();
+    let script = r#"
+        if [ "$1" = --version ]; then
+            touch version-probed
+            exit 1
+        fi
+        IFS= read -r request
+        printf '%s\n' "$request" > requests
+        printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}'
+        cat >> requests
+    "#;
+    let profile = profile(&dirs, ProfileConfig::Qwen, &executable(&dirs, script));
+    let outcome = Connector::test_adapter(Qwen)
+        .run_once(profile, Request::text("PRIVATE_PROMPT"))
+        .await
+        .unwrap()
+        .result()
+        .await;
+    assert_eq!(outcome.status, FinalStatus::Rejected);
+    assert_eq!(outcome.diagnostics, [Diagnostic::TransportFailed]);
+    assert!(dirs.second.join("version-probed").exists());
+    let requests = fs::read_to_string(dirs.second.join("requests")).unwrap();
+    let frame: Value = serde_json::from_str(&requests).unwrap();
+    assert_eq!(frame["method"], "initialize");
 }
 
 #[test]
@@ -164,15 +218,10 @@ fn respects_the_resolved_configuration_override() {
 }
 
 #[tokio::test]
-async fn rejects_missing_session_inventory_without_dispatching() {
+async fn rejects_invalid_session_without_dispatching() {
     let init = STARTUP.lines().next().unwrap();
     let auth_error = STARTUP.lines().nth(1).unwrap();
     for (reply, expected) in [
-        (SESSION.to_owned(), Diagnostic::ToolUnavailable),
-        (
-            SESSION.replace("fixture-model", "fixture-model(openai-responses)"),
-            Diagnostic::ToolUnavailable,
-        ),
         (
             SESSION.replace("fixture-model", "wrong-model(openai-responses)"),
             Diagnostic::ModelUnavailable,
@@ -194,6 +243,10 @@ async fn rejects_missing_session_inventory_without_dispatching() {
             Diagnostic::TransportFailed,
         ),
         (auth_error.to_owned(), Diagnostic::TransportFailed),
+        (
+            SESSION.replace("\"id\":2", "\"id\":9"),
+            Diagnostic::TransportFailed,
+        ),
     ] {
         let dirs = FixtureDirs::new();
         let script = format!(
@@ -204,6 +257,7 @@ async fn rejects_missing_session_inventory_without_dispatching() {
             IFS= read -r request
             printf '%s\n' "$request" >> requests
             printf '%s\n' '{reply}'
+            exec 1>&-
             cat >> requests
         "#
         );
@@ -230,10 +284,569 @@ async fn rejects_missing_session_inventory_without_dispatching() {
     }
 }
 
+fn turn_peer(body: &str) -> String {
+    let init = STARTUP.lines().next().unwrap();
+    format!(
+        r#"
+        IFS= read -r initialize
+        printf '%s\n' '{init}'
+        IFS= read -r session
+        printf '%s\n' '{SESSION}'
+        IFS= read -r prompt
+        printf '%s\n' "$prompt" > prompt
+        {body}
+        "#
+    )
+}
+
 #[tokio::test]
-#[ignore = "requires a configured Qwen CLI and verified ACP session tools"]
+async fn rejects_session_result_read_during_initialize() {
+    let dirs = FixtureDirs::new();
+    let init = STARTUP.lines().next().unwrap();
+    let script = format!(
+        r#"
+        IFS= read -r initialize
+        printf '%s\n%s\n' '{init}' '{SESSION}'
+        cat > requests
+        "#
+    );
+    let profile = profile(&dirs, ProfileConfig::Qwen, &executable(&dirs, &script));
+    let outcome = Connector::new()
+        .run_once(profile, Request::text("fixture"))
+        .await
+        .unwrap()
+        .result()
+        .await;
+    assert_eq!(outcome.status, FinalStatus::Rejected, "{outcome:?}");
+    assert_eq!(outcome.diagnostics, [Diagnostic::TransportFailed]);
+    let requests = fs::read_to_string(dirs.second.join("requests")).unwrap();
+    assert!(!requests.contains("session/prompt"));
+}
+
+#[tokio::test]
+async fn ignores_turn_records_read_ahead_during_session_creation() {
+    let dirs = FixtureDirs::new();
+    let init = STARTUP.lines().next().unwrap();
+    let early_text = r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"early"}}}}"#;
+    let early_result = r#"{"jsonrpc":"2.0","id":3,"result":{"stopReason":"refusal"}}"#;
+    let result = r#"{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}"#;
+    // The final early update spans the read buffer and a later write from the
+    // peer. Its first bytes still came from the pre-prompt read.
+    let (prefix, suffix) = early_text.split_at(early_text.len() - 4);
+    let script = format!(
+        r#"
+        IFS= read -r initialize
+        printf '%s\n' '{init}'
+        IFS= read -r session
+        printf '%s\n%s\n%s\n%s' '{SESSION}' '{early_text}' '{early_result}' '{prefix}'
+        IFS= read -r prompt
+        printf '%s\n%s\n' '{suffix}' '{result}'
+        "#
+    );
+    let profile = profile(&dirs, ProfileConfig::Qwen, &executable(&dirs, &script));
+    let outcome = Connector::new()
+        .run_once(profile, Request::text("fixture"))
+        .await
+        .unwrap()
+        .result()
+        .await;
+    assert_eq!(outcome.status, FinalStatus::Completed, "{outcome:?}");
+    assert_eq!(outcome.provider_status, Some(FinalStatus::Completed));
+    assert!(outcome.text.is_empty());
+    assert!(outcome.diagnostics.is_empty());
+}
+
+#[tokio::test]
+async fn sends_once_after_first_poll_even_if_a_partial_write_is_dropped() {
+    use std::{os::unix::process::ExitStatusExt, task::Poll};
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+
+    let (input, peer_input) = tokio::io::duplex(16);
+    // One byte of capacity splits multibyte UTF-8 across reads.
+    let (output, mut peer_output) = tokio::io::duplex(1);
+    let pipe = CliPipe::scripted(
+        input,
+        output,
+        &crate::Limits::default(),
+        std::process::ExitStatus::from_raw(0),
+    );
+    let mut exchange = QwenExchange {
+        pipe,
+        session_id: "session".into(),
+        model: "fixture-model".into(),
+        prompt: Some("ab\n\ncd".into()),
+        prompt_write: 0,
+        cancel_write: None,
+        operation_id: 42,
+        cleanup_budget: Duration::from_secs(1),
+        ended: false,
+    };
+    let mut peer_input = BufReader::new(peer_input);
+    drop(exchange.next());
+    assert!(
+        tokio::time::timeout(Duration::from_millis(20), peer_input.fill_buf())
+            .await
+            .is_err()
+    );
+
+    let mut first_poll = exchange.next();
+    let pending = std::future::poll_fn(|cx| Poll::Ready(first_poll.as_mut().poll(cx))).await;
+    assert!(pending.is_pending());
+    drop(first_poll);
+
+    let mut prefix = [0; 16];
+    peer_input.read_exact(&mut prefix).await.unwrap();
+    let peer = async {
+        let mut sent = prefix.to_vec();
+        peer_input.read_until(b'\n', &mut sent).await.unwrap();
+        let frame: Value = serde_json::from_slice(&sent).unwrap();
+        assert_eq!(
+            frame["params"]["prompt"],
+            json!([{"type":"text","text":"ab\n\ncd"}])
+        );
+        let text = json!({"jsonrpc":"2.0","method":"session/update","params":{
+            "sessionId":"session","update":{"sessionUpdate":"agent_message_chunk",
+            "content":{"type":"text","text":"héllo"}}
+        }});
+        peer_output.write_all(&encode(text)).await.unwrap();
+        peer_output
+            .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"stopReason\":\"end_turn\"}}\n")
+            .await
+            .unwrap();
+    };
+    let (terminal, ()) = tokio::time::timeout(Duration::from_secs(1), async {
+        let read = async {
+            let text = exchange.next().await.unwrap().unwrap();
+            assert!(matches!(text.kind, RecordKind::Text(text) if text == "héllo"));
+            exchange.next().await.unwrap().unwrap()
+        };
+        tokio::join!(read, peer)
+    })
+    .await
+    .unwrap();
+    assert!(matches!(
+        terminal.kind,
+        RecordKind::Terminal {
+            status: FinalStatus::Completed,
+            ..
+        }
+    ));
+    assert!(exchange.next().await.unwrap().is_none());
+    assert!(exchange.cleanup().await);
+    assert!(peer_input.fill_buf().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn stock_tools_and_client_permission_requests_do_not_interrupt_text() {
+    let dirs = FixtureDirs::new();
+    let script = turn_peer(
+        r#"
+        printf '%s\n' '{"jsonrpc":"2.0","id":3,"method":"session/request_permission","params":{"sessionId":"session","options":[{"kind":"allow_once","optionId":"allow"},{"kind":"reject_once","optionId":"reject"}]}}'
+        IFS= read -r permission_reply
+        printf '%s\n' "$permission_reply" > permission
+        printf '%s\n' '{"jsonrpc":"2.0","id":"no-reject","method":"session/request_permission","params":{"sessionId":"session","options":[{"kind":"allow_once","optionId":"allow"}]}}'
+        IFS= read -r cancellation_reply
+        printf '%s\n' "$cancellation_reply" > permission-cancelled
+        printf '%s\n' '{"jsonrpc":"2.0","id":"peer","method":"fs/read_text_file","params":{"sessionId":"session"}}'
+        IFS= read -r unknown_reply
+        printf '%s\n' "$unknown_reply" > unknown
+        printf '%s\n' \
+            '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"other","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"wrong"}}}}' \
+            '{"jsonrpc":"2.0","id":4,"result":{"stopReason":"cancelled"}}' \
+            '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"session","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"private"}}}}' \
+            '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"session","update":{"sessionUpdate":"tool_call_update","status":"completed"}}}' \
+            '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"session","update":{"sessionUpdate":"fixture_unknown","content":{"type":"text","text":"wrong"}}}}' \
+            '{"jsonrpc":"2.0","id":null,"method":"session/update","params":{"sessionId":"session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"wrong"}}}}' \
+            '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"héllo"}}}}' \
+            '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
+        cat >/dev/null
+    "#,
+    );
+    let profile = profile(&dirs, ProfileConfig::Qwen, &executable(&dirs, &script));
+    let mut request = Request::text("  ab");
+    request.messages.push(Message {
+        role: Role::User,
+        parts: vec![Part::Text("cd @fixture /literal ".into())],
+    });
+    let connector = Connector::new();
+    let outcome = connector
+        .run_once(profile, request)
+        .await
+        .unwrap()
+        .result()
+        .await;
+    assert_eq!(outcome.status, FinalStatus::Completed, "{outcome:?}");
+    assert_eq!(outcome.provider_status, Some(FinalStatus::Completed));
+    assert_eq!(outcome.effective_model.as_deref(), Some("fixture-model"));
+    assert_eq!(outcome.text, "héllo");
+    assert_eq!(outcome.diagnostics, [Diagnostic::ToolDenied]);
+
+    let read =
+        |name| serde_json::from_slice::<Value>(&fs::read(dirs.second.join(name)).unwrap()).unwrap();
+    assert_eq!(
+        read("prompt"),
+        json!({
+            "jsonrpc":"2.0","id":3,"method":"session/prompt",
+            "params":{"sessionId":"session","prompt":[{"type":"text","text":"  ab\n\ncd @fixture /literal "}]}
+        })
+    );
+    assert_eq!(
+        read("permission"),
+        json!({
+            "jsonrpc":"2.0","id":3,"result":{"outcome":{"outcome":"selected","optionId":"reject"}}
+        })
+    );
+    assert_eq!(
+        read("permission-cancelled"),
+        json!({"jsonrpc":"2.0","id":"no-reject","result":{"outcome":{"outcome":"cancelled"}}})
+    );
+    assert_eq!(read("unknown")["error"]["code"], -32601);
+}
+
+#[tokio::test]
+async fn queued_cancel_cannot_confirm_a_buffered_cancellation_result() {
+    use std::os::unix::process::ExitStatusExt;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    let (input, peer_input) = tokio::io::duplex(1024);
+    let (output, mut peer_output) = tokio::io::duplex(1024);
+    let mut exchange = QwenExchange {
+        pipe: CliPipe::scripted(
+            input,
+            output,
+            &crate::Limits::default(),
+            std::process::ExitStatus::from_raw(0),
+        ),
+        session_id: "session".into(),
+        model: "fixture-model".into(),
+        prompt: Some("fixture".into()),
+        prompt_write: 0,
+        cancel_write: None,
+        operation_id: 42,
+        cleanup_budget: Duration::from_secs(1),
+        ended: false,
+    };
+    let mut peer_input = BufReader::new(peer_input);
+    let peer = async {
+        let mut prompt = String::new();
+        peer_input.read_line(&mut prompt).await.unwrap();
+        assert!(prompt.contains("session/prompt"));
+        peer_output.write_all(concat!(
+            "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"session\",\"update\":{\"sessionUpdate\":\"agent_thought_chunk\"}}}\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"stopReason\":\"cancelled\"}}\n"
+        ).as_bytes()).await.unwrap();
+    };
+    let (first, ()) = tokio::join!(exchange.next(), peer);
+    assert!(matches!(first.unwrap().unwrap().kind, RecordKind::Progress));
+    exchange.stop().await;
+    let terminal = exchange.next().await.unwrap().unwrap();
+    assert!(matches!(
+        terminal.kind,
+        RecordKind::Terminal {
+            status: FinalStatus::Failed,
+            ..
+        }
+    ));
+    let mut cancel = String::new();
+    peer_input.read_line(&mut cancel).await.unwrap();
+    assert!(cancel.contains("session/cancel"));
+    assert!(exchange.cleanup().await);
+}
+
+#[tokio::test]
+async fn correlates_cancellation_with_the_original_prompt() {
+    for (reason, expected, confirmed) in [
+        (
+            "cancelled",
+            FinalStatus::Cancelled,
+            Some(FinalStatus::Cancelled),
+        ),
+        (
+            "end_turn",
+            FinalStatus::Completed,
+            Some(FinalStatus::Completed),
+        ),
+        ("", FinalStatus::Uncertain, None),
+    ] {
+        let dirs = FixtureDirs::new();
+        let terminal = if reason.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "printf '%s\\n' '{}'",
+                json!({"jsonrpc":"2.0","id":3,"result":{"stopReason":reason}})
+            )
+        };
+        let script = turn_peer(&format!(
+            r#"
+        printf '%s\n' '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"session","update":{{"sessionUpdate":"agent_message_chunk","content":{{"type":"text","text":"start"}}}}}}}}'
+        IFS= read -r cancel
+        printf '%s\n' "$cancel" > cancel
+        {terminal}
+        cat >/dev/null
+    "#
+        ));
+        let mut profile = profile(&dirs, ProfileConfig::Qwen, &executable(&dirs, &script));
+        profile.limits.stop_wait.default = Duration::from_millis(200);
+        let operation = Connector::test_adapter(Qwen)
+            .run_once(profile, Request::text("fixture"))
+            .await
+            .unwrap();
+        let mut events = operation.events().unwrap();
+        while !matches!(events.recv().await.expect("first text"), Event::Text(_)) {}
+        operation.cancel().await;
+        let outcome = operation.result().await;
+        assert_eq!(outcome.status, expected, "{outcome:?}");
+        assert_eq!(outcome.provider_status, confirmed);
+        assert!(!outcome.diagnostics.contains(&Diagnostic::CleanupFailed));
+        let cancel: Value =
+            serde_json::from_slice(&fs::read(dirs.second.join("cancel")).unwrap()).unwrap();
+        assert_eq!(
+            cancel,
+            json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"session"}})
+        );
+    }
+}
+
+#[tokio::test]
+async fn qwen_terminal_outcomes() {
+    for (terminal, expected) in [
+        (
+            json!({"result":{"stopReason":"max_tokens"}}),
+            Some(FinalStatus::Incomplete),
+        ),
+        (
+            json!({"result":{"stopReason":"max_turn_requests"}}),
+            Some(FinalStatus::Incomplete),
+        ),
+        (
+            json!({"result":{"stopReason":"refusal"}}),
+            Some(FinalStatus::Refused),
+        ),
+        (
+            json!({"result":{"stopReason":"cancelled"}}),
+            Some(FinalStatus::Failed),
+        ),
+        (
+            json!({"error":{"code":-32000,"message":"Fixture error"}}),
+            Some(FinalStatus::Failed),
+        ),
+        (json!({"result":{"stopReason":"unknown"}}), None),
+        (json!({"result":{}}), None),
+        (
+            json!({"error":{"code":-32000,"message":"fixture"},"result":{"stopReason":"end_turn"}}),
+            None,
+        ),
+    ] {
+        let dirs = FixtureDirs::new();
+        let mut frame = terminal;
+        frame["jsonrpc"] = json!("2.0");
+        frame["id"] = json!(3);
+        let script = turn_peer(&format!("printf '%s\\n' '{frame}'"));
+        let profile = profile(&dirs, ProfileConfig::Qwen, &executable(&dirs, &script));
+        let outcome = Connector::test_adapter(Qwen)
+            .run_once(profile, Request::text("fixture"))
+            .await
+            .unwrap()
+            .result()
+            .await;
+        assert_eq!(
+            outcome.status,
+            expected.unwrap_or(FinalStatus::Uncertain),
+            "{frame}"
+        );
+        assert_eq!(outcome.provider_status, expected, "{frame}");
+        assert_eq!(
+            outcome.diagnostics.contains(&Diagnostic::InvalidTerminal),
+            expected.is_none(),
+            "{frame}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn rejects_a_buffered_duplicate_prompt_response() {
+    let dirs = FixtureDirs::new();
+    let script = turn_peer(
+        r#"
+        printf '%s\n%s\n' '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}' '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
+        cat >/dev/null
+    "#,
+    );
+    let profile = profile(&dirs, ProfileConfig::Qwen, &executable(&dirs, &script));
+    let outcome = Connector::test_adapter(Qwen)
+        .run_once(profile, Request::text("fixture"))
+        .await
+        .unwrap()
+        .result()
+        .await;
+    assert_eq!(outcome.status, FinalStatus::Uncertain, "{outcome:?}");
+    assert_eq!(outcome.provider_status, None);
+    assert!(outcome.diagnostics.contains(&Diagnostic::InvalidTerminal));
+}
+
+#[tokio::test]
+async fn unqualified_capabilities_never_open_an_acp_session() {
+    use crate::{Capability, CapabilityStatus, OutputMode, SessionOptions};
+    let dirs = FixtureDirs::new();
+    let init = STARTUP.lines().next().unwrap();
+    let script = format!(
+        r#"
+        IFS= read -r request
+        printf '%s\n' '{init}'
+        if IFS= read -r unexpected; then
+            touch unexpected
+        fi
+    "#
+    );
+    let profile = profile(&dirs, ProfileConfig::Qwen, &executable(&dirs, &script));
+    let connector = Connector::test_adapter(Qwen);
+    let report = connector.check(&profile).await;
+    assert!(
+        report
+            .capabilities
+            .iter()
+            .all(|(_, status)| *status == CapabilityStatus::Unknown)
+    );
+    let mut image = Request::text("fixture");
+    image.messages[0].parts.push(Part::Image {
+        media_type: "image/png".into(),
+        bytes: vec![0],
+    });
+    let mut structured = Request::text("fixture");
+    structured.output = OutputMode::JsonSchema(json!({"type":"string"}));
+    for (request, expected) in [
+        (image, Capability::ImageInput),
+        (structured, Capability::StructuredOutput),
+    ] {
+        assert!(
+            matches!(connector.run_once(profile.clone(), request).await, Err(Error::CapabilityUnavailable(actual)) if actual == expected)
+        );
+    }
+    assert!(matches!(
+        connector
+            .start_session(profile, SessionOptions { persistent: false })
+            .await,
+        Err(Error::CapabilityUnavailable(Capability::NativeSession))
+    ));
+    assert!(!dirs.second.join("unexpected").exists());
+}
+
+#[tokio::test]
+async fn timed_out_or_dropped_readiness_cleans_up_the_process_group() {
+    for dropped in [false, true] {
+        let dirs = FixtureDirs::new();
+        let script = r#"
+            IFS= read -r request
+            printf '%s\n' "$$" >> process-ids
+            sleep 10
+        "#;
+        let mut profile = profile(&dirs, ProfileConfig::Qwen, &executable(&dirs, script));
+        if !dropped {
+            profile.limits.startup = Duration::from_millis(250);
+        }
+        let connector = Connector::test_adapter(Qwen);
+        if dropped {
+            let operation = tokio::spawn(async move { connector.check(&profile).await });
+            tokio::time::timeout(Duration::from_secs(2), async {
+                while fs::read_to_string(dirs.second.join("process-ids"))
+                    .ok()
+                    .is_none_or(|pids| pids.is_empty())
+                {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            })
+            .await
+            .unwrap();
+            operation.abort();
+            assert!(operation.await.unwrap_err().is_cancelled());
+        } else {
+            let report = connector.check(&profile).await;
+            assert_eq!(report.configuration, StageStatus::Passed);
+            assert_eq!(report.transport, StageStatus::Unknown);
+        }
+        let pids = fs::read_to_string(dirs.second.join("process-ids")).unwrap();
+        let pid: libc::pid_t = pids.trim().parse().unwrap();
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                if unsafe { libc::kill(-pid, 0) } == -1
+                    && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+                {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_process_groups_cleaned(&dirs);
+    }
+}
+
+fn live_profile(dirs: &FixtureDirs) -> crate::Profile {
+    let mut profile = crate::cli::tests::live_profile("QWEN", ProfileConfig::Qwen, dirs);
+    let ProfileConfig::Qwen(cli) = &mut profile.config else {
+        unreachable!();
+    };
+    cli.environment.insert(
+        "ALT_AI_TEST_EXECUTABLE".into(),
+        cli.executable.clone().into_os_string(),
+    );
+    cli.executable = executable(
+        dirs,
+        r#"
+        printf '%s\n' "$$" >> process-ids
+        exec "$ALT_AI_TEST_EXECUTABLE" "$@"
+        "#,
+    );
+    profile
+}
+
+fn assert_process_groups_cleaned(dirs: &FixtureDirs) {
+    let pids = fs::read_to_string(dirs.second.join("process-ids")).unwrap();
+    assert!(!pids.is_empty());
+    for pid in pids
+        .lines()
+        .map(|line| line.parse::<libc::pid_t>().unwrap())
+    {
+        // Signal zero checks for group existence without affecting the processes.
+        assert_eq!(unsafe { libc::kill(-pid, 0) }, -1, "process group {pid}");
+        assert_eq!(
+            std::io::Error::last_os_error().raw_os_error(),
+            Some(libc::ESRCH)
+        );
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires a configured Qwen CLI and permission for live inference"]
 async fn qwen_text_live() {
     let dirs = FixtureDirs::new();
-    let profile = crate::cli::tests::live_profile("QWEN", ProfileConfig::Qwen, &dirs);
-    crate::cli::tests::live_text(&Connector::test_adapter(Qwen), &profile).await;
+    let profile = live_profile(&dirs);
+    crate::cli::tests::live_text(&Connector::new(), &profile).await;
+    assert_process_groups_cleaned(&dirs);
+}
+
+#[tokio::test]
+#[ignore = "requires a configured Qwen CLI and permission for live inference"]
+async fn qwen_text_live_cancellation() {
+    let dirs = FixtureDirs::new();
+    let profile = live_profile(&dirs);
+    let connector = Connector::new();
+    let operation = connector
+        .run_once(
+            profile,
+            Request::text(
+                "Print a numbered list counting from 1 to 500, one number per line. Use text only.",
+            ),
+        )
+        .await
+        .unwrap();
+    let mut events = operation.events().unwrap();
+    while !matches!(events.recv().await.expect("first text"), Event::Text(_)) {}
+    operation.cancel().await;
+    let outcome = operation.result().await;
+    assert_eq!(outcome.status, FinalStatus::Cancelled, "{outcome:?}");
+    assert_eq!(outcome.provider_status, Some(FinalStatus::Cancelled));
+    assert_process_groups_cleaned(&dirs);
 }

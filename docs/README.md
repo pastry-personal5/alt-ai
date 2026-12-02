@@ -53,10 +53,10 @@ Find current support, architecture, and implementation plans here. See [AGENTS.m
 | [P1-M5 CLI connectors architecture plan](phase-1/milestone-05-cli-connectors-architecture.md) | Shared CLI supervision, provider launch and outcomes, and tool-policy proof criteria. |
 | [P1-M7 native sessions overview](phase-1/milestone-07-native-sessions-overview.md) | Scope, prerequisites, and completion checklist for native sessions and verified optional capabilities. |
 | [P1-M7 native sessions architecture plan](phase-1/milestone-07-native-sessions-architecture.md) | Route candidates, session lifecycle, structured output, image input, and live qualification. |
-| [P1-M11 Qwen ACP text overview](phase-1/milestone-11-qwen-acp-text-overview.md) | Qwen tooling blocker and independent text qualification checklist. |
-| [P1-M11 Qwen ACP text architecture](phase-1/milestone-11-qwen-acp-text-architecture.md) | Session policy proof, ACP exchange, and text verification. |
-| [P1-M12 CLI tool qualification overview](phase-1/milestone-12-cli-tool-qualification-overview.md) | Scope and completion checklist for Claude and Qwen tools. |
-| [P1-M12 CLI tool qualification architecture](phase-1/milestone-12-cli-tool-qualification-architecture.md) | Per-tool implementation stages, live proofs, and combined policy tests. |
+| [P1-M11 Qwen ACP text overview](phase-1/milestone-11-qwen-acp-text-overview.md) | Stock ACP text scope and independent qualification checklist. |
+| [P1-M11 Qwen ACP text architecture](phase-1/milestone-11-qwen-acp-text-architecture.md) | Launch policy, client permission handling, ACP exchange, and text verification. |
+| [P1-M12 CLI tool qualification overview](phase-1/milestone-12-cli-tool-qualification-overview.md) | Scope and completion checklist for Claude Code tools. |
+| [P1-M12 CLI tool qualification architecture](phase-1/milestone-12-cli-tool-qualification-architecture.md) | Claude tool admission, launch policy, wire handling, and live qualification. |
 | [P1-M8 release qualification overview](phase-1/milestone-08-release-qualification-overview.md) | 1.0.0 scope, prerequisites, release gates, and completion checklist. |
 | [P1-M8 release qualification architecture plan](phase-1/milestone-08-release-qualification-architecture.md) | Candidate identity, compatibility matrix, timing checks, package verification, and GU handoff. |
 

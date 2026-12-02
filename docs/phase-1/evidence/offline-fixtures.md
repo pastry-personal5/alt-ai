@@ -81,9 +81,15 @@ These tests use scripted exchanges or a local TCP listener and run as part of `c
 | Joined CLI request validation, event redaction, denial continuation, violation finalization, and progress deadlines | [Runtime tests](../../../src/runtime/tests.rs) and [event delivery tests](../../../src/operation.rs) |
 | Claude built-in launch, request bytes, readiness, capability gates, spawn and post-dispatch failures, text deduplication, terminal correlation, and tool rejection | [Claude scripted tests](../../../src/claude/tests.rs) and sanitized frames under `tests/fixtures/cli/claude/` |
 | Claude cancellation races, a stalled CLI exit, invalid trailing events, and tool attempts versus confirmed denials and ambiguous error results | [Claude scripted tests](../../../src/claude/tests.rs) and the [unavailable-tool frame](../../../tests/fixtures/cli/claude/unavailable-tool.ndjson) |
-| Qwen candidate launch arguments, readiness without inference, malformed handshakes, and rejection before launch or prompt dispatch | Candidate tests in `src/qwen/tests.rs` and sanitized fixture `tests/fixtures/cli/qwen/startup.ndjson` |
+| Qwen stock ACP launch, initialization-only readiness, malformed handshakes, permission requests, text filtering, terminal correlation, and cancellation | [Qwen scripted tests](../../../src/qwen/tests.rs) and [sanitized startup frames](../../../tests/fixtures/cli/qwen/startup.ndjson) |
 
-The Claude terminal table combines sanitized observed frames and synthetic test frames. The Qwen successful session shape in the fake peer comes from the installed handler. Its failed startup fixture preserves the observed error controls and omits authentication method data. The opt-in Claude tests use the registered connector. The opt-in Qwen smoke test uses test-local registration.
+The Claude terminal table combines sanitized observed frames and synthetic test frames. The Qwen successful session shape in the fake peer comes from the installed handler. Its failed startup fixture preserves the observed error controls and omits authentication method data. The opt-in Claude tests use the registered connector. The opt-in Qwen tests use the built-in connector.
+
+## P1-M11 Qwen profile and exchange
+
+- In [`src/profile.rs`](../../../src/profile.rs), `qwen_requires_an_empty_tool_allowlist` covers an empty set, a read tool, a command tool, and an unknown name.
+- The [Qwen scripted tests](../../../src/qwen/tests.rs) verify initialization-only readiness, rejection of nonempty allowlists and leading slash commands before spawn, version fallback, and rejection of invalid startup IDs, models, or approval modes before dispatch. They check exactly-once dispatch after a partial write, text split across UTF-8 byte boundaries, and matching terminal and cancellation responses. They cover unqualified capabilities and process-group cleanup. Client permission requests are declined even when the peer offers only approval. Ordinary CLI-managed tool records and unknown updates leave the exchange running.
+- The same tests cover early startup and turn records, including a frame split across the prompt write. They verify that a cancellation response already read before the cancel write cannot confirm it, and that a peer request with an invalid ID contributes no assistant text.
 
 ## P1-M6 cases
 

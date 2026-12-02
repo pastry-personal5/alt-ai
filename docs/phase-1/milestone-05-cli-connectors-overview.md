@@ -12,7 +12,7 @@ Qualify Claude Code print mode for text-only use through the existing connector 
 - Shared process supervision, including [shutdown and helper cleanup](../archive/milestone-06-codex-app-server-design-notes.md#before-p1-m6), plus the CLI pipe and diagnostics already used by Codex.
 - Offline tests with scripted CLIs and opt-in live Claude tests.
 
-[Qwen ACP text](milestone-11-qwen-acp-text-overview.md), [Qwen and Claude tool qualification](milestone-12-cli-tool-qualification-overview.md), and [native sessions and optional capabilities](milestone-07-native-sessions-overview.md) have their own acceptance criteria.
+[Qwen ACP text](milestone-11-qwen-acp-text-overview.md), [Claude Code tool qualification](milestone-12-cli-tool-qualification-overview.md), and [native sessions and optional capabilities](milestone-07-native-sessions-overview.md) have their own acceptance criteria.
 
 ## Sequence
 

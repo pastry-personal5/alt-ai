@@ -2,7 +2,7 @@
 
 Status: Active
 
-Initial direct ACP probes used Qwen Code `0.26.4`. The [candidate preflight review](#preflight-review) records the blocker under the connector launch policy.
+Initial direct ACP probes used Qwen Code `0.26.4`. The [stock ACP qualification](#p1-m11-stock-acp-qualification) records current support. Earlier probes retain their original launch context.
 
 - Profile `qwen-acp-r1`: configured loopback inference at port `8186`, reported model `qwen3.6:35b-a3b(openai-responses)`.
 - Command shape: `qwen --safe-mode --acp`; newline-delimited JSON-RPC over stdio. Default session mode, with no MCP servers supplied by the client.
@@ -59,4 +59,60 @@ For a positive control, the same launch with all known tools excluded added a sy
 
 On 2026-12-02, a direct ACP probe on installed Qwen Code `0.26.4` used the corrected configuration path and `--model=qwen3.6:35b-a3b` with the connector's exact exclusions. `initialize` returned protocol version 1, and `session/new` returned the expected model and `default` mode. `qwen/status/session/tools` returned `-32601`. Workspace status reported zero enabled tools. Session resources matched the session ID and reported zero configured MCP servers and clients, with discovery `not_started`. Session stats reported `promptCount: 0`.
 
-The candidate live smoke test passed readiness and then returned `Rejected` with `ToolUnavailable` before dispatch. The model option now binds its value in one argument. Scripted peers verify that the adapter rejects unproven tool names before spawning Qwen and refuses malformed handshake frames before session creation. Qwen text qualification continues in P1-M11 and needs a complete inventory or an independently verifiable tool-free mode. [P1-M11 tooling gate](../milestone-11-qwen-acp-text-architecture.md#tooling-gate).
+The candidate live smoke test passed readiness and then returned `Rejected` with `ToolUnavailable` before dispatch. The model option now binds its value in one argument. Scripted peers verify that the adapter rejects unproven tool names before spawning Qwen and refuses malformed handshake frames before session creation. At the time, P1-M11 required an independently verifiable CLI-enforced tool-free mode.
+
+## P1-M11 tooling gate review
+
+This section records the earlier tool-free design. The owner subsequently selected the [stock ACP launch policy](../milestone-11-qwen-acp-text-architecture.md#launch-and-tool-policy).
+
+On 2026-12-02, the installed `0.26.4` reproduced the baseline using a disposable home and workspace, a synthetic OpenAI Responses configuration, and a loopback HTTP fixture. The launch was `qwen --acp --safe-mode --approval-mode default --chat-recording=false --model=qwen3.6:35b-a3b --exclude-tools` followed by these 34 excluded names.
+
+```text
+agent, ask_user_question, autofix_pr, cron_create, cron_delete, cron_list, edit, enter_plan_mode,
+enter_worktree, exit_plan_mode, exit_worktree, get_goal, glob, grep_search, list_agents,
+loop_wakeup, manage_memory, monitor, notebook_edit, read_file, read_mcp_resource, record_artifact,
+report_findings, run_shell_command, search_memory, send_message, skill, task_stop, tool_call,
+tool_search, update_goal, web_fetch, write_file, zoom_image
+```
+
+ The cleared child environment contained only `PATH`, the disposable `HOME`, `QWEN_HOME=$HOME/.qwen`, and `QWEN_TELEMETRY_ENABLED=0`. The client sent `initialize` with empty capabilities and `session/new` with an empty MCP server list.
+
+The matching replies contained these fields after sanitization. The loopback fixture counted zero POSTs from launch through child exit. The client sent only startup and status frames.
+
+| ID | Method | Relevant response fields |
+|---|---|---|
+| 1 | `initialize` | `{"protocolVersion":1,"agentInfo":{"version":"0.26.4"}}` |
+| 2 | `session/new` | `{"sessionId":"<session>","modes":{"currentModeId":"default"},"models":{"currentModelId":"qwen3.6:35b-a3b(openai-responses)"}}` |
+| 3 | `qwen/status/session/tools` | `error.code: -32601` |
+| 4 | `qwen/status/session/resources` | `{"sessionId":"<session>","mcp":{"initialized":true,"discoveryState":"not_started","servers":[],"clientCount":0}}`. The same response listed bundled skills marked `modelInvocable: true`. |
+| 5 | `qwen/status/session/stats` | `{"sessionId":"<session>","promptCount":0}` |
+| 6 | `qwen/status/workspace/tools` | `{"initialized":true,"acpChannelLive":true,"tools":[]}`. The reply carried no session ID. |
+
+The latest tagged release reviewed was `v0.29.2` (`223802c`). Its source was inspected in a temporary directory. The installed CLI was retained. These options were ruled out at source review, so there was no qualifying launch or wire capture for this release.
+
+| Candidate control | Source finding |
+|---|---|
+| `--safe-mode`, `--bare`, and `--core-tools` | Safe and bare modes drop the configured core allowlist. Bare mode preserves a minimal toolset. Even outside those modes, the core allowlist only restricts core tools and an empty list disables nothing. [CLI config](https://github.com/QwenLM/qwen-code/blob/v0.29.2/packages/cli/src/config/config.ts), [bare-mode tests](https://github.com/QwenLM/qwen-code/blob/v0.29.2/packages/cli/src/config/config.test.ts), [permission manager](https://github.com/QwenLM/qwen-code/blob/v0.29.2/packages/core/src/permissions/permission-manager.ts). |
+| Named exclusions, `tools.disabled`, and `tools.eager` | CLI exclusions become named deny rules. The registry's disable set checks tool names and aliases. Eager selection can defer tools that remain callable. These controls provide no session-wide registration block for current and newly registered tools. [CLI config](https://github.com/QwenLM/qwen-code/blob/v0.29.2/packages/cli/src/config/config.ts), [tool registry](https://github.com/QwenLM/qwen-code/blob/v0.29.2/packages/core/src/tools/tool-registry.ts), [permission manager](https://github.com/QwenLM/qwen-code/blob/v0.29.2/packages/core/src/permissions/permission-manager.ts). |
+| Managed execution and external Tool Guard | The managed registry refuses host tools because managed sessions run tools in the runtime worker. The external guard mediates execution for managed prompts. Neither provides a tool-free stdio ACP session mode. [ACP session configuration](https://github.com/QwenLM/qwen-code/blob/v0.29.2/packages/cli/src/acp-integration/acpAgent.ts), [tool registry](https://github.com/QwenLM/qwen-code/blob/v0.29.2/packages/core/src/tools/tool-registry.ts), [external Tool Guard](https://github.com/QwenLM/qwen-code/blob/v0.29.2/docs/users/qwen-serve.md#required-external-tool-guard). |
+| Request-scoped generation | The dedicated generation handler supplies an empty tool array to its inference call. It uses separate generation RPCs and bypasses the normal `session/prompt` path. Adopting it would require an owner decision on the exchange and tool-policy contract. [Generation handler](https://github.com/QwenLM/qwen-code/blob/v0.29.2/packages/cli/src/acp-integration/generation.ts), [ACP method identifiers](https://github.com/QwenLM/qwen-code/blob/v0.29.2/packages/acp-bridge/src/status.ts). |
+
+The earlier gate remained open. Under that design, a qualifying candidate needed a session-correlated mode that blocks tool registration and execution, with inert registration and invocation controls. User and workspace MCP and hook sentinels still need startup and controlled-turn verification, including positive controls. The zero-inference measurement covers the direct baseline preflight. The earlier preflight rejected text requests before dispatch.
+
+
+## P1-M11 stock ACP qualification
+
+On 2026-12-02, installed Qwen Code `0.26.4` ran with `qwen --acp --safe-mode --approval-mode default --chat-recording=false --model=qwen3.6:35b-a3b`. ACP initialization returned protocol `1` and agent version `0.26.4`. The fresh session returned a matching session ID, approval mode `default`, and effective model `qwen3.6:35b-a3b(openai-responses)`.
+
+- **Public connector.** The owner-approved `cargo test --lib qwen_text_ -- --ignored --test-threads=1` passed both with test-local registration and through the built-in connector. The two tests cover initialization-only readiness, one-shot text, streamed text matching the final outcome, and cancellation after the first text chunk. Cancellation was confirmed by the original prompt response. All observed process groups exited after readiness, normal completion, and cancellation.
+- **Loopback inference.** A disposable Responses fixture observed zero POSTs through initialization, session creation, and a 100 ms idle interval. The sole POST after prompt dispatch carried the exact synthetic text, including leading and trailing spaces, a blank line, `@missing-fixture.txt`, and `/literal`. The fixture returned a synthetic HTTP 400 and Qwen returned a correlated RPC error. This confirmed the general failure path without establishing a structured rate-limit or authentication mapping.
+- **Mode mismatch and client permissions.** A separate stock launch with `--approval-mode plan` returned mode `plan` and the loopback fixture received zero POSTs. The scripted public API tests reject that mode and model mismatches before dispatch. Scripted tests also verify rejection of client-side permission and host filesystem requests while normal CLI tool updates can accompany streamed text.
+- **Completion checks.** Both stock loopback probes reproduced those observations. `cargo test --lib qwen::tests` passed 15 tests with two live tests ignored. The [standard Cargo gate](../../contribution-guide.md#required-validation) passed with 172 tests passed and 12 ignored. The live results above come from the recorded qualification runs.
+
+This qualification covers ACP text on the tested CLI and model. Qwen owns its tool policy. See the [user guide warning](../../user-guide.md#security-warnings).
+
+### P1-M11 review validation
+
+The exchange now tracks completed ACP writes and when each response or update was first read. Scripted peers verify that early startup responses are rejected, early turn records are ignored, and a cancellation response read before the complete cancel write cannot confirm cancellation. The built-in connector checks also verify that an update with an invalid request ID contributes no assistant text.
+
+The standard Cargo gate passed with 175 tests passed and 12 ignored. The focused Qwen suite passed 18 tests with two ignored, and all 24 transport tests passed. Stock Qwen Code 0.26.4 reported ACP protocol 1 and agent version 0.26.4 in an initialization smoke check with empty disposable configuration. The review used no live inference.

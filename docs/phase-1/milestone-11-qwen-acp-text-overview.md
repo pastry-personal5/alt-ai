@@ -1,19 +1,29 @@
 # P1-M11 — Qwen ACP text qualification
 
-Status: Planned
+Status: Done
 
-Qualify Qwen Code ACP independently for one-shot text, streaming, cancellation, and readiness. The recorded Qwen Code `0.26.4` preflight opens a session and rejects the operation before dispatch because complete session tool evidence is missing.
+Qualify stock Qwen Code ACP for one-shot text, streaming, cancellation, and readiness. Qwen Code applies its own built-in tool policy in default approval mode. The [user guide](../user-guide.md#security-warnings) describes the resulting execution and data-access boundary.
 
 ## Prerequisites and scope
 
-- Reuse the [shared CLI supervision and pipe](milestone-05-cli-connectors-architecture.md#processes-and-io). Qwen qualification can proceed as soon as the [tooling gate](milestone-11-qwen-acp-text-architecture.md#tooling-gate) is met, independently of Claude.
-- Verify a tool-free session, disabled MCP and hooks, and zero inference during startup before implementing the exchange. Text qualification uses an empty tool allowlist. [P1-M12](milestone-12-cli-tool-qualification-overview.md) owns tool activation, and [P1-M7](milestone-07-native-sessions-overview.md) owns optional capability qualification.
-- Use the [existing preflight result](evidence/qwen-code.md#preflight-review) as the baseline. If no tested CLI passes the tooling gate, record the missing proof for the owner. Qwen remains unavailable through `Connector::new()` while the gate is open.
+- Reuse the [shared CLI supervision and pipe](milestone-05-cli-connectors-architecture.md#processes-and-io). Verify startup identity and mode under the [stock ACP launch policy](milestone-11-qwen-acp-text-architecture.md#launch-and-tool-policy).
+- Require an empty Qwen profile allowlist and send no prompt during startup or readiness. Use stock CLI-managed tools and reject requests for client-side approvals. Optional capabilities remain subject to their own qualification.
+- Use the earlier preflight and direct ACP results as evidence. Register the route after the scripted and live text checks pass.
 
 ## Completion checklist
 
-- [x] Record the installed CLI's missing session tool inventory and the pre-prompt rejection.
-- [ ] Record sanitized candidate evidence proving the effective session tool inventory or enforced tool-free mode, MCP policy, disabled hooks, approval mode, model, and zero inference before the first poll. Include the CLI version and positive controls for the proof.
-- [ ] Pass scripted checks for fail-closed startup, ACP framing, first-poll dispatch, terminal correlation, cancellation, process cleanup, and initialization-only readiness. Verify rejection of unproven tools and optional capabilities.
-- [ ] Pass the live readiness, one-shot, streaming, cancellation, process cleanup, literal input, and tools-off checks through public request APIs with test-local registration.
-- [ ] Register the qualified route in `Connector::new()` and repeat the live suite through the built-in connector. Update public availability, support evidence, and phase status when the [standard Cargo gate](../contribution-guide.md#required-validation) passes.
+- [x] Record the previous preflight result and its missing session tool inventory.
+- [x] Reproduce the baseline launch and record candidate release and source findings. [Tooling gate review](evidence/qwen-code.md#p1-m11-tooling-gate-review).
+- [x] Verify that Qwen profiles with any allowed tool fail validation before launch and remove the Qwen-only command permission option. [Offline fixtures](evidence/offline-fixtures.md#p1-m11-qwen-profile-and-exchange).
+- [x] Record the stock ACP design decision and warn about CLI-managed tools in the user guide. [Phase changelog](changelog.md), [security warnings](../user-guide.md#security-warnings).
+- [x] Record the stock launch, session identity, approval mode, model, and CLI version. Confirm zero inference before sending the prompt in a loopback probe and zero prompt bytes before the exchange is polled in a scripted check. [Stock ACP qualification](evidence/qwen-code.md#p1-m11-stock-acp-qualification) · [Offline fixtures](evidence/offline-fixtures.md#p1-m11-qwen-profile-and-exchange).
+- [x] Pass scripted checks for fail-closed startup, ACP framing, first-poll dispatch, terminal correlation, cancellation, process cleanup, and initialization-only readiness. Verify client-side permission handling and rejection of leading slash commands, nonempty Qwen tool allowlists, and unqualified optional capabilities. [Offline fixtures](evidence/offline-fixtures.md#p1-m11-qwen-profile-and-exchange).
+- [x] Pass live readiness, one-shot text, streaming, cancellation, and process cleanup through the public API with test-local registration. Confirm literal prompt text and the effective mode in controlled loopback probes. [Stock ACP qualification](evidence/qwen-code.md#p1-m11-stock-acp-qualification).
+- [x] Register the qualified route in `Connector::new()` and repeat the live suite through the built-in connector. Update public availability, support evidence, and phase status. [Stock ACP qualification](evidence/qwen-code.md#p1-m11-stock-acp-qualification) · [Support matrix](evidence/README.md#built-in-connector-support).
+- [x] Pass the standard Cargo gate for the stock ACP implementation. [Validation record](evidence/qwen-code.md#p1-m11-stock-acp-qualification).
+
+## Review checklist
+
+- [x] Verify that startup responses, turn output, and cancellation results are correlated with complete ACP writes, including when frames share a read buffer or span multiple reads. [Offline fixtures](evidence/offline-fixtures.md#p1-m11-qwen-profile-and-exchange).
+- [x] Verify that malformed request IDs cannot turn peer requests into assistant text updates. [Offline fixtures](evidence/offline-fixtures.md#p1-m11-qwen-profile-and-exchange).
+- [x] Pass the standard Cargo gate for the fixes and record the results. [Review validation](evidence/qwen-code.md#p1-m11-review-validation).

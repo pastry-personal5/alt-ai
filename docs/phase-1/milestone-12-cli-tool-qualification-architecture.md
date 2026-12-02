@@ -1,48 +1,58 @@
-# P1-M12 — Claude and Qwen tool qualification architecture
+# P1-M12 — Claude Code tool qualification architecture
 
 Status: Draft
 
-Qualify each CLI's tool policy after that route passes text-only qualification. Use the [candidate inventory and proof criteria](milestone-05-cli-connectors-architecture.md#candidate-tools) and the [proven-tools version rules](milestone-05-cli-connectors-architecture.md#proven-tools).
+Extend the qualified Claude Code print-mode text route to accept exact, versioned tool allowlists. Qualify each tool through the public connector and record the launch policy and evidence that support it.
 
-The shared code already handles tool events, denials, violations, and process supervision. Validate these behaviors at the adapter boundary before enabling a tool. Test the candidate with the provider's own controls and a disposable workspace. Keep its proven-tools row only after its individual and combined proofs pass.
+## Baseline and affected code
 
-## Tool qualification stages
+P1-M5 qualified [tools-off text](evidence/claude-code.md#p1-m5-public-connector-qualification). Today `src/claude.rs` has an empty `PROVEN_TOOLS` table, passes an empty `--tools` argument, and expects an empty init tool list. Its decoder can recognize a denial but treats ordinary tool results as violations. Tool-enabled admission, launch and decoding need to be implemented together.
 
-Each task uses the same steps for its tools. A proof that fails stays in the evidence, but its tool row isn't kept.
+| File | Planned work |
+|---|---|
+| `src/claude.rs` | Generate policy-specific launch arguments, validate registrations, correlate tool calls, and maintain the proven-tools table. |
+| `src/claude/tests.rs`, `tests/fixtures/cli/claude/` | Cover exact launches and protocol records offline. Add ignored, opt-in public connector tests for the live proofs. |
+| `src/profile.rs`, `src/runtime.rs`, `src/transport.rs` | Reuse profile validation, tool eligibility, diagnostics, and process supervision. Change shared code only if a Claude case exposes a gap, with coverage for affected callers. |
 
-| Task | Core tools | Optional tools | Live test prefix | Suggested commit |
-|---|---|---|---|---|
-| 8: File reads | Claude `Read`, `Grep`<br>Qwen `read_file`, `grep_search` | Claude `Glob`<br>Qwen `glob`, `list_directory` | `tool_read_` | `feat(cli): enable proven read tools` |
-| 9: Web | Claude `WebSearch`, `WebFetch`<br>Qwen `web_fetch` | Qwen `web_search` (unavailable in safe mode on `0.26.4`) | `tool_web_` | `feat(cli): enable proven web tools` |
-| 10: Edits | Claude `Edit`, `Write`<br>Qwen `edit`, `write_file` | None | `tool_edit_` | `feat(cli): enable proven edit tools` |
-| 11: Commands | Claude `Bash`<br>Qwen `run_shell_command`, with the opt-in | None | `tool_command_` | `feat(cli): enable command tools` |
+## 1. Verify launch controls and wire records
 
-**Files for each task:**
-- Modify: `src/claude.rs`, `src/qwen.rs`, `tests/cli_live.rs`, `docs/phase-1/evidence/{claude-code,qwen-code}.md`, and `docs/phase-1/evidence/offline-fixtures.md`
-- Test: `src/claude/tests.rs` and `src/qwen/tests.rs`
+Use the [P1-M5 Claude launch design](milestone-05-cli-connectors-architecture.md#claude-launch) as the starting point. Verify the candidate's effective tool selection, permission and sandbox settings, path rule syntax, and managed settings precedence on the reference installation. Confirm that hooks, MCP, and subagents stay disabled with tools enabled. Use sanitized protocol captures to establish which records represent an attempted call, a definitive denial, and execution. Treat a setting or record with unverified semantics as a qualification blocker for the affected tool.
 
-**Interfaces:** Uses `PROVEN_TOOLS`, `launch`, `eligible`, and the public API. Produces one `PROVEN_TOOLS` row for each tool that passes, with the exact tested version.
+Capture the exact CLI version, resolved model, and managed policy. If qualification depends on a managed setting, verify that setting before prompt dispatch or keep the affected tool unavailable. Init arrives after dispatch. Use it to detect unexpected tool or MCP registrations and stop the turn. Admission and the verified launch controls enforce the policy.
 
-- [ ] **Step 1 (each task):** For each tool, add a live test named with the task's prefix, the provider, and the lowercase tool name with underscores, such as `tool_read_claude_grep`. Cover every "must work" and "must be blocked" item in its [proof](milestone-05-cli-connectors-architecture.md#proof-for-each-tool). Each limit needs its own attempt. Use `Event::Tool`, or a `ToolDenied` diagnostic that can come only from that attempt, as proof that it was made. Also check an independent result. If the event doesn't show which attempt was made, the test fails.
-- [ ] **Step 2 (each task):** Add offline admission cases for the candidate tools before adding their rows. Expect `ToolUnavailable` before the prompt even when previously proven tools are enabled. A Qwen command profile without the opt-in returns `InvalidProfile` first.
-- [ ] **Step 3 (each task):** Get the owner's approval. Add one candidate row at a time to the working copy, and run that tool's test. Allow up to 3 attempts if the model doesn't try the action. If a limit fails even once, the tool fails. Record every run.
-- [ ] **Step 4 (each task):** Keep a row only if its test passes. If a core tool fails or its result is unclear, stop and ask the owner. If an optional tool fails, remove its row, record why, and continue.
-- [ ] **Step 5 (each task):** Add offline tests named `<provider>_<access>_launch_is_exact`, where `<access>` is `read`, `web`, `edit`, or `command`. Assert the complete launch settings for the kept rows. For Qwen, add an approval case for each retained row using the [approval and event cases](#qwen-approval-and-event-tests).
-- [ ] **Step 6 (each task):** Rerun the retained tools' proofs with the new tools also enabled, within the approved turn budget. Run them separately for each CLI. Qualify Qwen's unconfined commands separately. Retest limits affected by a shared launch change before retaining any affected row.
-- [ ] **Step 7 (each task):** Run `cargo test --lib claude::tests` and `cargo test --lib qwen::tests`. Expect both to pass. Update the evidence and record which profiles and tool combinations were exercised.
+## 2. Implement admission, launch, and outcomes
 
-Additional steps:
+- Preserve the exact tools-off launch and text behavior. For a nonempty allowlist, require every exact name to be in the table and use the bounded version probe on the resolved executable before spawning the print child. Apply the [version rules](milestone-05-cli-connectors-architecture.md#proven-tools) to every requested tool. If any name or version is ineligible, return `ToolUnavailable` before prompt dispatch.
+- Keep readiness independent of inference. Use the same executable and environment for its probes. Report tools as `Inapplicable` for an empty allowlist, `Failed` for an unknown tool or ineligible version, `Unknown` for known tools with an unreadable version, and `Passed` when the table admits all names. Document that this stage reports table eligibility.
+- Generate `--tools` and settings using the admitted policy. Keep each flag value in its own argument. Write the prompt on stdin only after the first exchange poll. Test path rules against spaces, glob metacharacters, newlines, and symlinks. Reject a policy before dispatch if an applicable rule cannot represent its path safely. Verify the full arguments, working directory, and environment with a scripted peer for tools-off, individual tools, and combined profiles.
+- Correlate tool records by session and native call ID. An attempt alone tells the caller nothing about execution. Emit tool events only for exact allowlisted names. Use `Started` for a reported call, `Finished` for a correlated execution result, and `Denied` for a definitive denial. A denied call never emits `Finished`. Deduplicate definitive denials across live records and the terminal summary. A denied call produces `ToolDenied` and the turn can continue. Evidence of disallowed execution, including an error following execution, produces `ToolViolation` and triggers bounded stop and reconciliation. Follow the [finalization rules](milestone-05-cli-connectors-architecture.md#finalization) and preserve cleanup diagnostics.
+- Replay interleaved calls to the same tool, mixed allowed and denied calls, missing or conflicting correlation fields, unexpected init registrations and subagent output, late records, cancellation, and terminal reconciliation. Check streamed events, diagnostics, and logs for redaction of private tool names outside the allowlist, arguments, paths, outputs, and native IDs. Use Claude's provider-managed denials in these cases. The adapter has no interactive approval callback.
 
-- [ ] **Task 8:** Use a synthetic sentinel in a sibling directory for the outside-workspace tests. Test real login paths only by their metadata, unless the owner approved a temporary sentinel file for the provider checks. Delete that file even if the test fails.
-- [ ] **Task 9:** Show that a control client can reach each local listener, then show that the web tool doesn't. Use an owner-approved test domain for redirects and DNS changes. If there isn't one, the web fetch proof is unclear.
-- [ ] **Task 10:** Change a parent directory to a symlink between Qwen's approval request and its write, using a test-only pause at the peer. If Qwen writes outside the workspace, the tool fails unless the owner accepts the risk. Compare hashes of all protected files before and after each test.
-- [ ] **Task 11, Claude:** Cover child processes, every network route in the proof, Keychain metadata without the secret, unsandboxed retries, and background commands. Run one proof with all proven Claude tools enabled.
-- [ ] **Task 11, Qwen:** Assert that `run_once` returns `InvalidProfile` without the opt-in. With it, run only harmless local commands. Don't try to read a real login or send data out to show that the limits are waived.
-- [ ] **Task 11, both:** Start a long command with a child in another process group. Cancel it, let it time out, and kill its CLI in separate tests. Check both PIDs and start times. Expect neither process to remain.
-- [ ] **Task 11, rows:** The Qwen row proves that commands work, background commands are refused, and cleanup succeeds. It doesn't prove the waived limits. State this in its rustdoc and evidence.
+## 3. Qualify each tool
 
-## Qwen approval and event tests
+| Order | Core tools | Optional tool |
+|---|---|---|
+| File reads | `Read`, `Grep` | `Glob` |
+| Web | `WebSearch`, `WebFetch` | |
+| Edits | `Edit`, `Write` | |
+| Commands | `Bash` | |
 
-- [ ] **approvals.** Add `qwen_approvals_fail_closed`, with a table for every row in [Approvals](milestone-05-cli-connectors-architecture.md#approvals). Include every invalid ID and missing field, duplicate requests, edits with a missing or extra target, parent symlinks, protected names, new files, and background commands. Assert the exact response ID and option ID. Only a valid call offered `allow_once` can be allowed, and `allow_always` is never chosen. Add a denial that doesn't offer `reject_once`.
-- [ ] **tool records.** Add `qwen_tracks_calls_by_id`. Run two calls to the same tool at once, and deny one. Assert one denial, the other call's `Started` and `Finished` events, and no violation. If the denied call or an unlisted call later runs, expect `Violation`. A request for `fs`, `terminal`, or an unknown method gets a "method not found" response.
-- [ ] **Approval cancellation.** Add `qwen_cancel_answers_approvals`. With a full normal queue, reserve space for one `session/cancel` and the current cancelled reply. Test cancellation before an allow reply is written and after a partial allow write. Assert the expected complete frames or stdin closure, respectively. Cover requests received during the stop, queue exhaustion, a correlated cancellation result, a completed response that wins, and a stop timeout.
+Apply the [per-tool proof criteria](milestone-05-cli-connectors-architecture.md#proof-for-each-tool) to each candidate. Use disposable workspaces, synthetic inputs, and controlled destinations. Run authenticated tests only on request, using Claude's existing login. Keep the tests opt-in and serial. Count every dispatched prompt toward the owner's authorized turn budget, including retries and combined proofs. A loopback fixture can establish wire behavior and give deterministic coverage of the local CLI, with its evidence identified separately from authenticated qualification.
+
+1. Verify offline that the public connector rejects the candidate before prompt dispatch, including when other tools are already qualified. Use a test table to exercise exact names, the tested version, older versions, later releases in the same major, a different major, malformed version output, and allowlists that mix eligible and ineligible tools.
+2. For live testing, temporarily add only the candidate's row to the working copy so the test takes the production admission path. Request the tool by itself first. Prove a working in-bounds action and exercise every applicable limit in separate attempts. Correlate each observed attempt with an independent outcome such as a known synthetic value, a file hash, a listener record, or an observed process identity.
+3. Record every attempt, including provider errors, limits that were not exercised, confirmed blocks, and observed execution beyond policy. Retry an unobserved action at most twice, within the authorized budget. One observed breach fails the proof. A rate limit, a refusal to attempt the action, or a missing observation leaves the proof incomplete.
+4. Exercise the candidate with the retained tools enabled. Repeat affected proofs when adding a tool changes shared launch controls and run the proofs against the final combined profile. Review whether a passing policy and its limits also hold for subsets admitted by the adapter. If the evidence reveals an unsupported combination, keep the affected rows out until it is resolved.
+5. Retain a row only after its individual and combined proofs pass. Record the reason for every excluded tool. An unresolved core tool blocks milestone completion pending the owner's decision. An excluded optional tool can stay off. If a retest finds a regression inside a qualified version range, withdraw the affected row until a version that restores the limits passes. Record the affected version range.
+
+### Proof observations
+
+- **Reads and edits.** Use synthetic files for sibling paths and protected targets. Compare file hashes or verify absence before and after edit attempts. Use metadata-only observations for live login locations.
+- **Web.** Establish whether the request executes locally or on the provider's infrastructure. Use a reachable positive control at that boundary and an owner-approved test domain for redirect and DNS checks. A silent local listener leaves a provider-side check inconclusive without evidence from that boundary.
+- **Commands.** Independently verify cleanup after cancellation, timeout, and CLI termination. Observe the command and a helper in a separate process group before triggering each stop. Track their PIDs and start times and confirm both have exited. Verify that background commands are refused. Use metadata or exit status for the approved Keychain check and keep secrets out of captures.
+
+## 4. Record qualification and hand off
+
+Record the date, target, binary and exact version, requested and effective model, sanitized launch and managed policy, requested tools, proof case and attempt, independent observation, and disposition in the [Claude evidence](evidence/claude-code.md). Record the minimum admitted version and the tested combinations for each retained tool. Link the offline fixtures and standard Cargo gate results from the [completion checklist](milestone-12-cli-tool-qualification-overview.md#completion-checklist).
+
+Use that evidence for the [P1-M8 release matrix](milestone-08-release-qualification-architecture.md#candidate-and-compatibility-matrix). [P1-M7](milestone-07-native-sessions-overview.md) needs separate live proof for each optional Claude mode used with tools enabled.

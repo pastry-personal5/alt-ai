@@ -21,6 +21,9 @@ use tokio::{
 pub(crate) struct Records<R> {
     input: R,
     decoder: RecordDecoder,
+    buffered_bytes: usize,
+    chunk_checkpoint: usize,
+    record_checkpoint: usize,
 }
 
 impl<R: AsyncBufRead + Unpin> Records<R> {
@@ -28,10 +31,18 @@ impl<R: AsyncBufRead + Unpin> Records<R> {
         Self {
             input,
             decoder: RecordDecoder::new(record_limit, wire_limit),
+            buffered_bytes: 0,
+            chunk_checkpoint: 0,
+            record_checkpoint: 0,
         }
     }
 
+    #[cfg(test)]
     pub(crate) async fn next(&mut self) -> Result<Option<Vec<u8>>, Diagnostic> {
+        self.next_after(0).await
+    }
+
+    async fn next_after(&mut self, written_frames: usize) -> Result<Option<Vec<u8>>, Diagnostic> {
         loop {
             let current = self
                 .input
@@ -41,7 +52,14 @@ impl<R: AsyncBufRead + Unpin> Records<R> {
             if current.is_empty() {
                 return self.decoder.end().map(|()| None);
             }
+            if self.buffered_bytes == 0 {
+                self.chunk_checkpoint = written_frames;
+            }
+            if self.decoder.partial.is_empty() {
+                self.record_checkpoint = self.chunk_checkpoint;
+            }
             let (used, record) = self.decoder.feed(current)?;
+            self.buffered_bytes = current.len() - used;
             self.input.consume(used);
             if record.is_some() {
                 return Ok(record);
@@ -58,7 +76,11 @@ impl<R: AsyncRead + Unpin> Records<BufReader<R>> {
             if current.is_empty() {
                 return Ok(None);
             }
+            if self.decoder.partial.is_empty() {
+                self.record_checkpoint = self.chunk_checkpoint;
+            }
             let (used, record) = self.decoder.feed(current)?;
+            self.buffered_bytes = current.len() - used;
             self.input.consume(used);
             if record.is_some() {
                 return Ok(record);
@@ -634,6 +656,7 @@ pub(crate) struct CliPipe {
     queue: VecDeque<Frame>,
     /// Bytes of the first queued frame that were already written.
     written: usize,
+    written_frames: usize,
     closing: bool,
     observe_at: Instant,
 }
@@ -683,6 +706,7 @@ impl CliPipe {
             )),
             queue: VecDeque::new(),
             written: 0,
+            written_frames: 0,
             closing: false,
             observe_at: Instant::now(),
         }
@@ -760,14 +784,28 @@ impl CliPipe {
                         if count == pending.len() {
                             self.queue.pop_front();
                             self.written = 0;
+                            self.written_frames += 1;
                         }
                     }
                     // The CLI may have sent its result before closing input.
                     _ => self.drop_input(),
                 },
-                record = output.next() => return record,
+                record = output.next_after(self.written_frames) => return record,
             }
         }
+    }
+
+    /// Checkpoint for the frame just queued. A dropped input does not advance it.
+    pub(crate) fn write_checkpoint(&self) -> usize {
+        self.written_frames + self.queue.len()
+    }
+
+    /// Complete writes at the time the first byte of the last record was read.
+    /// Includes the original read when multiple records share a buffer.
+    pub(crate) fn last_record_checkpoint(&self) -> usize {
+        self.output
+            .as_ref()
+            .map_or(0, |output| output.record_checkpoint)
     }
 
     /// Returns a complete record that is already buffered, without reading more.

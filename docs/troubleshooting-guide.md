@@ -11,19 +11,19 @@ Start with `connector.check(&profile).await`. Read the stages separately. `Unkno
 | Symptom | What to check |
 |---|---|
 | `configuration: Failed` or `Error::InvalidProfile` | Confirm the profile has a nonempty ID and model and valid limits. For CLI profiles, check the executable, absolute search directories, readable workspace and login home, and permitted environment fields. Leave CLI `credential` unset. For Codex, use the typed `home` field. For Ollama, use a plain HTTP base URL without user information, a query, or a fragment. If credentials are configured, use a literal loopback IP. |
-| `transport: Failed` or `Unknown` | For Ollama, confirm the base URL reaches the expected server and serves `/api/version` under the configured base path. For Claude and Codex, confirm the binary and its dependencies are available under the captured search path and compare the CLI version with the [support matrix](phase-1/evidence/README.md). |
+| `transport: Failed` or `Unknown` | For Ollama, confirm the base URL reaches the expected server and serves `/api/version` under the configured base path. For Claude, Codex, and Qwen, confirm the binary and its dependencies are available under the captured search path and compare the CLI version with the [support matrix](phase-1/evidence/README.md). |
 | `authentication: Failed`, `AuthenticationFailed`, or `CredentialUnavailable` | For Claude or Codex, verify the CLI's login with the same configuration home. On macOS, confirm the Claude profile passes the short login name as `USER` and the process can access that account's Keychain. For credentialed Ollama, confirm the reference resolves through the connector's resolver and the loopback endpoint accepts the bearer credential. |
 | `model: Failed` or `ModelUnavailable` | Confirm the exact model name is available at the configured Ollama endpoint or to the selected CLI login. If the request overrides the model, check that model separately. |
 | `tools: Failed` or `Unknown` | Compare the exact tool names and CLI version with the [support matrix](phase-1/evidence/README.md#built-in-connector-support). The adapter also checks the effective policy when opening work. |
 | `Error::CapabilityUnavailable` or `CapabilityUnverified` | Check the exact model, CLI or server version, tools, image layout, and session mode against the [optional capability matrix](phase-1/evidence/README.md#optional-capability-evidence). |
 | `Error::SessionScopeMismatch` | Resume with the original connector or one of its clones and the same resolved profile and model. |
-| `Error::AdapterUnavailable` | Use an available route. In this checkout, valid Qwen Code text submissions return this error even if local configuration passes. |
+| Qwen Code `tools: Unknown` or `Error::InvalidProfile` | Leave the Qwen profile tool allowlist empty. ACP initialization leaves tool availability unknown. Qwen Code applies its own permissions. See the [user guide warning](user-guide.md#security-warnings). |
 
 ## Submission fails
 
 | Error | What to check |
 |---|---|
-| `InvalidRequest` | Check message roles and content, the request byte limit, matching `ProviderOptions`, and per-turn budgets. Claude and Codex require user-role text messages. Claude also rejects empty or whitespace-only text, a leading slash, any `@` character, or joined text over 10 MiB. |
+| `InvalidRequest` | Check message roles and content, the request byte limit, matching `ProviderOptions`, and per-turn budgets. Claude, Codex, and Qwen require user-role text messages. Qwen also rejects leading slash commands. Claude also rejects empty or whitespace-only text, a leading slash, any `@` character, or joined text over 10 MiB. |
 | `CapabilityUnavailable` or `SessionUnavailable` | Check the [optional capability matrix](phase-1/evidence/README.md#optional-capability-evidence). For application-managed history, use one-shot text and supply prior messages in the form the route accepts. |
 | `QueueFull` | Bound concurrent submissions and let outstanding work finish. Review the profile's `active` and `queued` settings against the backend's capacity. |
 
