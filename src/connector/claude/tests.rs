@@ -793,6 +793,169 @@ async fn claude_text_tools_off_live() {
     assert!(!outcome.text.trim().is_empty(), "{outcome:?}");
 }
 
+/// Descendants of `pid`, one `pid command` line each.
+fn descendants(pid: &str) -> Vec<String> {
+    let output = std::process::Command::new("pgrep")
+        .args(["-l", "-P", pid])
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .flat_map(|line| {
+            let child = line
+                .split_whitespace()
+                .next()
+                .unwrap_or_default()
+                .to_owned();
+            std::iter::once(line.to_owned()).chain(descendants(&child))
+        })
+        .collect()
+}
+
+#[tokio::test]
+#[ignore = "requires a logged-in Claude CLI, runs managed hooks, and uses live inference"]
+async fn claude_managed_tools_live() {
+    let client = Client::new();
+    let dirs = FixtureDirs::new();
+    let mut profile = crate::testing::live_profile("CLAUDE", crate::testing::claude, &dirs);
+    profile.limits.wall_time.default = Duration::from_secs(120);
+    let ConnectorConfig::Claude(config) = &mut profile.config else {
+        unreachable!()
+    };
+    config.managed_tools = true;
+    // The wrapper keeps its PID through `exec`, so it records the CLI's PID and argv.
+    let real = config.cli.executable.clone();
+    let log = dirs.root.join("launch.log");
+    config.cli.executable = executable(
+        &dirs,
+        &format!(
+            r#"printf 'pid %s\n' "$$" >> '{log}'; printf 'arg %s\n' "$@" >> '{log}'; exec '{real}' "$@""#,
+            log = log.display(),
+            real = real.display(),
+        ),
+    );
+    let evidence = |name: &str, text: &str| {
+        if let Some(dir) = std::env::var_os("ALT_AI_LIVE_EVIDENCE") {
+            fs::write(Path::new(&dir).join(name), text).unwrap();
+        }
+    };
+
+    let report = client.check(&profile).await;
+    assert_eq!(report.transport, StageStatus::Passed, "{report:?}");
+    assert_eq!(report.authentication, StageStatus::Passed, "{report:?}");
+    assert_eq!(report.tools, StageStatus::Unknown, "{report:?}");
+    evidence("check.txt", &format!("{report:?}"));
+
+    let sentinel = format!(
+        "ALT_AI_MANAGED_{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    );
+    fs::write(dirs.second.join("sentinel.txt"), &sentinel).unwrap();
+    fs::write(&log, "").unwrap();
+    let operation = client
+        .run(
+            profile.clone(),
+            Request::text(
+                "Use the Read tool to read sentinel.txt, then reply with only its contents.",
+            ),
+        )
+        .await
+        .unwrap();
+    let mut events = operation.events().unwrap();
+    let mut tool_events = Vec::new();
+    let mut streamed = String::new();
+    while let Some(event) = events.recv().await {
+        match event {
+            Event::Tool { name, status } => tool_events.push((name, status)),
+            Event::Text(text) => streamed.push_str(&text),
+            _ => {}
+        }
+    }
+    let outcome = operation.result().await;
+    let launch = fs::read_to_string(&log).unwrap();
+    evidence(
+        "run.txt",
+        &format!("{launch}\ntools {tool_events:?}\noutcome {outcome:?}"),
+    );
+    assert_eq!(outcome.status, FinalStatus::Completed, "{outcome:?}");
+    assert!(outcome.text.contains(&sentinel), "{outcome:?}");
+    assert!(streamed.contains(&sentinel), "{streamed:?}");
+    assert!(tool_events.contains(&("Read".into(), ToolStatus::Started)));
+    // Claude's tool_result omits `is_error` on success, so `succeeded` stays `None`.
+    assert!(
+        tool_events
+            .iter()
+            .any(|(name, status)| name == "Read" && matches!(status, ToolStatus::Finished { .. }))
+    );
+    for flag in ["arg --safe-mode", "arg --restricted", "arg dontAsk"] {
+        assert!(launch.lines().any(|line| line == flag), "{flag}");
+    }
+    assert!(!launch.lines().any(|line| line == "arg --tools"));
+
+    fs::write(&log, "").unwrap();
+    let operation = client
+        .run(
+            profile,
+            Request::text(
+                "Start immediately with a numbered list of 200 unique fictional sailboat names.",
+            ),
+        )
+        .await
+        .unwrap();
+    let mut events = operation.events().unwrap();
+    let first_text = async {
+        while let Some(event) = events.recv().await {
+            if let Event::Text(text) = event
+                && !text.is_empty()
+            {
+                return;
+            }
+        }
+        panic!("Claude returned no text before completion");
+    };
+    tokio::select! {
+        biased;
+        outcome = operation.result() => panic!("Claude finished before streaming: {outcome:?}"),
+        () = first_text => {}
+    }
+    let launch = fs::read_to_string(&log).unwrap();
+    let pid = launch
+        .lines()
+        .find_map(|line| line.strip_prefix("pid "))
+        .unwrap()
+        .to_owned();
+    let before = descendants(&pid);
+    let report = operation.cancel().await;
+    let outcome = operation.result().await;
+    // Orphans move to launchd, so check each PID seen before cancellation.
+    let alive = |pid: &str| {
+        std::process::Command::new("kill")
+            .args(["-0", pid])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .unwrap()
+            .success()
+    };
+    let survivors = before
+        .iter()
+        .filter(|line| alive(line.split_whitespace().next().unwrap_or_default()))
+        .collect::<Vec<_>>();
+    let cli_alive = alive(&pid);
+    evidence(
+        "cancel.txt",
+        &format!(
+            "before {before:?}\nsurvivors {survivors:?}\ncli alive {cli_alive}\nreport {report:?}\noutcome {outcome:?}"
+        ),
+    );
+    assert_eq!(report.status, FinalStatus::Cancelled, "{outcome:?}");
+    assert_eq!(outcome.provider_status, Some(FinalStatus::Cancelled));
+    assert!(outcome.diagnostics.is_empty(), "{outcome:?}");
+    assert!(!cli_alive && survivors.is_empty(), "{survivors:?}");
+}
+
 #[tokio::test]
 async fn waits_for_first_poll_before_sending_prompt() {
     let dirs = FixtureDirs::new();

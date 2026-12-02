@@ -159,3 +159,51 @@ fixture's version probe. Increasing the fixture startup budget from 500 ms
 to 2 s preserved the stalled-auth check and gave the version subprocess
 more time to finish under parallel load. The full Cargo gate then passed
 with the same test counts.
+
+## P1-M14 managed-tools qualification
+
+On 2026-12-02 the owner approved running the managed hook and a budget of at most 10 authenticated Sonnet 4.6 prompts. [Changelog](../changelog.md). The reference host was the same macOS 27.2.1 arm64 Mac. `~/.local/bin/claude` reported `2.1.334 (Claude Code)`. Every run requested `claude-sonnet-4-6`, and init and the outcome reported it as the effective model. Runs used the existing login, a cleared environment (`HOME`, `USER`, `PATH`, `DISABLE_AUTOUPDATER=1`), and a disposable workspace outside the login home.
+
+**Opt-in launch.** A wrapper executable logged argv and then `exec`ed the CLI. It recorded the tools-off argument list without `--tools`: `--print --verbose --input-format text --output-format stream-json --include-partial-messages --no-session-persistence --safe-mode --restricted --setting-sources "" --strict-mcp-config --disable-slash-commands --permission-mode dontAsk --permission-prompts none --model=claude-sonnet-4-6 --settings {"permissions":{"blockReadsOutsideWorkingDirectories":true}}`.
+
+**Configuration sources.** These records describe the host's own managed setup, not Claude Code defaults.
+- `managed-settings.json` is empty. The drop-in `managed-settings.d/50-test-runner.json` sets `BASH_MAX_TIMEOUT_MS` and one `PreToolUse` command hook with matcher `Bash|Agent|Task`.
+- The debug log (`--debug hooks`) showed safe mode skipping user-installed plugins and their hooks. Seven built-in plugins loaded their hook modules. "Registered 0 hooks from 7 plugins". MCP config came only from `--strict-mcp-config`. Project settings were not read.
+- The CLI still watches the user `settings.json` for changes, and it scanned the user skills directory. Init reported `skills: []` and `slash_commands: []`.
+
+**Tool inventory and permissions.** Init reported 25 tools:
+- `Task`, `CronDelete`, `CronList`, `DesignSync`, `Edit`, `EnterWorktree`, `ExitWorktree`, `Glob`, `Grep`, `ListAgents`, `McpTaskCheck`, `NotebookEdit`, `PushNotification`, `Read`, `ReportFindings`, `ScheduleWakeup`, `SendMessage`, `TaskCreate`, `TaskGet`, `TaskList`, `TaskStop`, `TaskUpdate`, `ToolSearch`, `WebSearch`, and `Write`.
+- `--restricted` removed `Bash` and `WebFetch`. `mcp_servers` was empty. The registered agents were `claude`, `Explore`, `general-purpose`, `Plan`, and `web-fetch`. `permissionMode` was `dontAsk`.
+- Claude used `Read` on a workspace file without any allow rule, and the call returned the sentinel.
+
+**Hooks.** Raw CLI captures with `--include-hook-events` and `--debug hooks` observed the hook outside the connector.
+- On a `Read`-only turn the managed command hook didn't run, because its matcher doesn't cover `Read`, and the stream carried no hook records. The built-in `cc-plugin-sec-default` module's in-process `classic.PreToolUse` hook did run on that call, according to the debug log.
+- A turn that delegated to the `Explore` agent called the tool as `Agent`, although init lists it as `Task`. That call ran `require-test-runner.sh`. The debug log recorded `PreToolUse:Agent … finished with status 0`. The stream carried a top-level `hook_started` and a `hook_response`. `hook_response` had `output`, `stdout`, `stderr`, `exit_code`, and `outcome` fields.
+- Both hook records arrived between init and the result. None arrived before init or after the result, which matches the scripted coverage.
+- `task_started`, `task_progress`, `task_updated`, and `task_notification` followed, along with records where `parent_tool_use_id` was set. The connector treats these as violations, so the opt-in qualifies only turns that don't delegate to subagents.
+- The connector doesn't pass `--include-hook-events`. Its decoder drops hook payloads if they arrive. `managed_tools_omit_the_tool_list_and_report_inventory_events` asserts that a `hook_response` `output` never reaches the outcome or events.
+
+**Public API (`claude_managed_tools_live`).**
+- `check()` reported configuration, transport, and authentication `Passed`, and tools `Unknown`, without sending a prompt.
+- A streamed `Read` turn emitted `Event::Tool` `Read` `Started` and then `Finished { succeeded: None }`. Claude's success `tool_result` omits `is_error`. The turn streamed and returned the sentinel and completed with `Completed` and no diagnostics.
+- Cancelling after the first streamed text gave `Cancelled`, with provider status `Cancelled` and no diagnostics. The CLI had no descendant processes before cancellation, and it had exited by the time the result returned. No tool or hook process was running during that turn, so cancellation while a tool runs is unobserved.
+- The first attempt failed only on the test's own `succeeded: Some(true)` assertion, so its cancellation step never ran. The test now accepts any `Finished` and was rerun.
+
+**Tools-off baseline.** On the same executable, `claude_text_live` and `claude_text_tools_off_live` passed.
+
+**Bounds and redaction.** These rely on the shared transport and the scripted Claude tests: record, stderr, and cleanup bounds in `transport::tests`, and the redaction assertion above. The live outcomes carried no tool content in diagnostics.
+
+**Prompt tally.** 9 authenticated prompts of the 10 approved:
+- 2 raw captures
+- 1 failed managed attempt
+- 2 for the managed rerun
+- 4 for the tools-off baseline (3 in `claude_text_live`, 1 in `claude_text_tools_off_live`)
+
+```sh
+ALT_AI_LIVE_CLAUDE="$(command -v claude)" ALT_AI_LIVE_CLAUDE_MODEL=claude-sonnet-4-6 \
+  cargo test --lib connector::claude::tests::claude_managed_tools_live -- --ignored --exact --test-threads=1
+ALT_AI_LIVE_CLAUDE="$(command -v claude)" ALT_AI_LIVE_CLAUDE_MODEL=claude-sonnet-4-6 \
+  cargo test --lib connector::claude::tests::claude_text_ -- --ignored --test-threads=1
+```
+
+On this host, run these through the `test-runner` subagent: the managed hook blocks direct `cargo test` calls from the main Claude Code conversation.

@@ -16,8 +16,13 @@ This index records the current support of built-in connectors and links to the v
 Qwen Code owns permissions for its built-in tools. Qwen profiles with any alt-ai allowed tool fail configuration validation. A successful `Connector::check` verifies ACP initialization and leaves authentication, model, inference, tools, and optional capabilities unknown. See the [user guide warning](../../user-guide.md#security-warnings).
 
 Claude Code profiles require an empty `allowed_tools` set. The project owner
-deferred all Claude tools for 1.0.0 after the P1-M12 managed-hook investigation.
+deferred all alt-ai-selected Claude tools for 1.0.0 after the P1-M12 managed-hook investigation.
 [P1-M12 disposition](../milestone-12-cli-tool-qualification-overview.md).
+The `managed_tools` opt-in delegates tools to Claude's managed policy, and `check()` reports `tools: Unknown`.
+Its live evidence is Claude Code `2.1.334` with `claude-sonnet-4-6`, under the reference host's managed policy.
+That covers one workspace `Read`, streaming, and cancellation with no tool running. Subagent delegation ends with `ToolViolation`.
+`prompt_commands` has no live evidence.
+[P1-M14 evidence](claude-code.md#p1-m14-managed-tools-qualification).
 
 ## Optional capability evidence
 

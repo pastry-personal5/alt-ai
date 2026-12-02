@@ -121,7 +121,7 @@ Two opt-ins exist; read the [security warnings](#security-warnings) first.
 - **`ClaudeConfig::managed_tools`** lets Claude's managed policy choose the tools and run its hooks. User, project, and MCP configuration stay suppressed. `allowed_tools` must stay empty, and the workspace must not contain or sit inside the Claude login directory. `Event::Tool` reports the tools Claude registered. `check()` reports `tools: Unknown`.
 - **`ClaudeConfig::prompt_commands`** requires `managed_tools`. It sends prompts with `@` file mentions and leading slash commands to Claude instead of returning `InvalidRequest`. Empty prompts are still rejected.
 
-Both opt-ins are scripted-tested only. Live qualification is pending under [P1-M14](phase-1/milestone-14-claude-managed-tools-overview.md).
+`managed_tools` live evidence is limited to Claude Code 2.1.334 under the reference host's managed policy, covering one `Read` call, streaming, and cancellation of a turn with no tool running. Other registered tools, and cancellation while a tool runs, are unobserved. A turn in which Claude delegates to a subagent ends with `ToolViolation`. `prompt_commands` is scripted-tested only. [P1-M14 handoff](phase-1/milestone-14-claude-managed-tools-overview.md#release-handoff).
 
 ## Configure Qwen Code
 
