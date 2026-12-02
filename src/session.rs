@@ -9,6 +9,7 @@ use std::{
     time::Duration,
 };
 use tokio::sync::Semaphore;
+use tokio::time::Instant;
 
 /// Opaque, in-memory reference bound to its client, profile, and model.
 #[derive(Clone, Eq, PartialEq)]
@@ -103,18 +104,20 @@ impl Session {
     ///
     /// Some connectors create the provider conversation on the first send.
     pub async fn run(&self, request: Request) -> Result<Operation, Error> {
+        let received = Instant::now();
         self.client
-            .submit(self.profile.clone(), request, Some(self), false)
+            .submit(self.profile.clone(), request, Some(self), false, received)
             .await
     }
 
     /// Attempts native compaction and reports its final correlated outcome.
     pub async fn compact(&self, options: CompactOptions) -> Result<CompactOutcome, Error> {
+        let received = Instant::now();
         let mut request = Request::default();
         request.limits.wall_time = options.wall_time;
         let operation = self
             .client
-            .submit(self.profile.clone(), request, Some(self), true)
+            .submit(self.profile.clone(), request, Some(self), true, received)
             .await?;
         Ok(CompactOutcome {
             outcome: operation.result().await,

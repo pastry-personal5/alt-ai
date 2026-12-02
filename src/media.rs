@@ -1,4 +1,4 @@
-//! Inline binary encoding for verified image routes.
+//! Inline binary encoding for connectors with verified image input.
 
 pub(crate) fn is_png(media_type: &str, bytes: &[u8]) -> bool {
     let Some(mut chunks) = bytes.strip_prefix(b"\x89PNG\r\n\x1a\n") else {

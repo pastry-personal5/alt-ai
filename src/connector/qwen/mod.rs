@@ -1,6 +1,6 @@
 //! Stock Qwen Code ACP text over stdio.
 
-use super::cli::{ProfileRules, login_paths, resolve_cli, restrict_cli};
+use super::cli::{ProfileRules, resolve_cli, restrict_cli};
 use crate::CliConfig;
 use crate::{
     CheckReport, ConnectorConfig, ConnectorId, Diagnostic, Error, FinalStatus, StageStatus,
@@ -14,7 +14,6 @@ use crate::{
     transport::{CliPipe, ProcessLaunch, probe},
 };
 use serde_json::{Value, json};
-use std::path::PathBuf;
 use std::{ffi::OsString, path::Path, time::Duration};
 
 pub(crate) struct Qwen;
@@ -461,10 +460,6 @@ const PROFILE_RULES: ProfileRules = ProfileRules {
 pub(super) fn resolve_config(config: &mut CliConfig) -> Result<(), Error> {
     resolve_cli(config)?;
     restrict_cli(config, &PROFILE_RULES)
-}
-
-pub(super) fn protected_paths(config: &CliConfig) -> Vec<PathBuf> {
-    login_paths(config, &PROFILE_RULES)
 }
 
 pub(super) fn launch<'a>(

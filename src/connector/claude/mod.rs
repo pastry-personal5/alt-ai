@@ -1,8 +1,6 @@
 //! Claude Code print mode over stdio.
 
-use super::cli::{
-    ProfileRules, join_prompt, login_paths, overlaps_login, resolve_cli, restrict_cli,
-};
+use super::cli::{ProfileRules, join_prompt, overlaps_login, resolve_cli, restrict_cli};
 use crate::ClaudeConfig;
 use crate::{
     CheckReport, ConnectorId, Diagnostic, Error, FinalStatus, OutputMode, Part, StageStatus,
@@ -17,7 +15,6 @@ use crate::{
     transport::{CliPipe, ProcessLaunch, probe},
 };
 use serde_json::{Value, json};
-use std::path::PathBuf;
 use std::{
     collections::{BTreeSet, HashMap, VecDeque},
     ffi::OsString,
@@ -261,6 +258,8 @@ struct ClaudeExchange {
     violation: bool,
     /// Claude's managed policy chooses the registered inventory.
     managed: bool,
+    slash_prompt: bool,
+    unavailable_command: Option<String>,
 }
 
 const MAX_TOOL_CALLS: usize = 4096;
@@ -300,6 +299,8 @@ fn unavailable_tool(block: &Value) -> Option<(&str, &str)> {
 
 impl ClaudeExchange {
     fn new(pipe: CliPipe, turn: Turn, prompt: String, cleanup: Duration) -> Self {
+        let config = config(&turn.profile);
+        let slash_prompt = config.prompt_commands && prompt_start(&prompt).starts_with('/');
         Self {
             pipe,
             prompt: Some(prompt.into_bytes()),
@@ -321,7 +322,9 @@ impl ClaudeExchange {
             registered_tools: BTreeSet::new(),
             calls: HashMap::new(),
             violation: false,
-            managed: config(&turn.profile).managed_tools,
+            managed: config.managed_tools,
+            slash_prompt,
+            unavailable_command: None,
         }
     }
 
@@ -599,6 +602,26 @@ impl ClaudeExchange {
         if !matches_session {
             return Ok(ConnectorEventKind::Other);
         }
+        if self.slash_prompt
+            && kind == "assistant"
+            && frame["local_command_outcome"]["kind"] == "unavailable_headless"
+        {
+            let Some([block]) = blocks.map(Vec::as_slice) else {
+                return Err(Diagnostic::InvalidTerminal);
+            };
+            if self.terminal.is_some()
+                || self.unavailable_command.is_some()
+                || block["type"] != "text"
+            {
+                return Err(Diagnostic::InvalidTerminal);
+            }
+            let message = block["text"]
+                .as_str()
+                .filter(|text| !text.is_empty())
+                .ok_or(Diagnostic::InvalidTerminal)?;
+            self.unavailable_command = Some(message.to_owned());
+            return Ok(ConnectorEventKind::Progress);
+        }
         if denial {
             return Ok(self.reported_denial(frame));
         }
@@ -644,6 +667,27 @@ impl ClaudeExchange {
     }
 
     fn result(&mut self, frame: &Value) -> Result<ConnectorEventKind, Diagnostic> {
+        if let Some(message) = self.unavailable_command.take() {
+            if !self.streamed_text
+                && self.calls.is_empty()
+                && frame.get("terminal_reason").is_none()
+                && frame["subtype"] == "success"
+                && frame["is_error"] == false
+                && frame["num_turns"].as_u64() == Some(0)
+                && frame["duration_api_ms"].as_u64() == Some(0)
+                && frame["permission_denials"]
+                    .as_array()
+                    .is_some_and(Vec::is_empty)
+                && frame["result"] == message
+            {
+                self.terminal = Some((
+                    FinalStatus::Rejected,
+                    Some(Diagnostic::PromptCommandUnavailable),
+                ));
+                return Ok(ConnectorEventKind::Progress);
+            }
+            return Err(Diagnostic::InvalidTerminal);
+        }
         let is_error = frame["is_error"]
             .as_bool()
             .ok_or(Diagnostic::InvalidTerminal)?;
@@ -715,6 +759,9 @@ impl ClaudeExchange {
                 .map_err(|_| Diagnostic::InvalidTerminal)?;
             if status == FinalStatus::Completed && !exit.success() {
                 diagnostic = Some(Diagnostic::TransportFailed);
+            }
+            if diagnostic == Some(Diagnostic::PromptCommandUnavailable) && !exit.success() {
+                return Err(Diagnostic::InvalidTerminal);
             }
             self.ended = true;
             Ok(Some(ConnectorEvent {
@@ -788,10 +835,6 @@ pub(super) fn resolve_config(config: &mut ClaudeConfig) -> Result<(), Error> {
         return Err(Error::InvalidProfile);
     }
     Ok(())
-}
-
-pub(super) fn protected_paths(config: &ClaudeConfig) -> Vec<PathBuf> {
-    login_paths(&config.cli, &PROFILE_RULES)
 }
 
 pub(super) fn launch<'a>(

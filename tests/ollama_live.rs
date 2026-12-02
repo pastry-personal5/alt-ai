@@ -94,7 +94,6 @@ async fn probe() {
 #[tokio::test]
 #[ignore = "requires the reference Ollama endpoint and model"]
 async fn reference_ollama_connector() {
-    probe().await;
     let client = Client::new();
     let profile = profile();
     let report = client.check(&profile).await;
@@ -123,57 +122,18 @@ async fn reference_ollama_connector() {
         .unwrap();
     let outcome = operation.result().await;
     assert_eq!(outcome.status, FinalStatus::Completed, "{outcome:?}");
+    assert_eq!(outcome.connector, alt_ai::ConnectorId::OllamaChat);
+    assert_eq!(outcome.profile_revision, profile.revision);
+    assert_eq!(outcome.effective_model.as_deref(), Some(MODEL));
+    assert_eq!(outcome.provider_status, Some(FinalStatus::Completed));
+    assert!(outcome.provider_timings.is_some());
+    assert!(outcome.timings.turn.is_some());
+    assert!(outcome.timings.finalization.is_some());
+    assert!(outcome.timings.cleanup.is_some());
     assert!(outcome.text.contains("READY"));
-    println!(
-        "one-shot time to first text {:?}",
-        outcome.timings.first_text.unwrap()
-    );
+    println!("one-shot {outcome:?}");
 
-    for think in [Some(false), None] {
-        let prompt = if think.is_some() {
-            "Start with READY on its own line, then list the integers 1 through 20 separated by commas."
-        } else {
-            "Reply with exactly the word READY."
-        };
-        let operation = client
-            .run(profile.clone(), request(prompt, think, 512))
-            .await
-            .unwrap();
-        let mut events = operation.events().unwrap();
-        let delivery = async {
-            let mut text = String::new();
-            let mut thinking_progress = false;
-            while let Some(event) = events.recv().await {
-                match event {
-                    Event::Text(delta) => {
-                        if think.is_some() && text.is_empty() {
-                            let mut result = std::pin::pin!(operation.result());
-                            let provisional =
-                                poll_fn(|cx| Poll::Ready(result.as_mut().poll(cx).is_pending()))
-                                    .await;
-                            assert!(provisional, "the first text must precede the final outcome");
-                        }
-                        text.push_str(&delta);
-                    }
-                    Event::Progress => thinking_progress = true,
-                    Event::Tool { .. } => panic!("unexpected tool event"),
-                    _ => {}
-                }
-            }
-            (text, thinking_progress)
-        };
-        let ((text, thinking_progress), outcome) =
-            tokio::join!(biased; delivery, operation.result());
-        assert_eq!(outcome.status, FinalStatus::Completed, "{outcome:?}");
-        assert!(!outcome.diagnostics.contains(&Diagnostic::EventOverflow));
-        assert_eq!(text, outcome.text);
-        assert!(text.contains("READY"));
-        assert!(!text.contains("<think>"));
-        println!(
-            "stream think={think:?}, progress={thinking_progress}, time to first text {:?}",
-            outcome.timings.first_text.unwrap()
-        );
-    }
+    check_stream(&client, &profile, Some(false)).await;
 
     let long = client
         .run(
@@ -207,13 +167,65 @@ async fn reference_ollama_connector() {
     .unwrap();
     let (cancelled, survivor) = tokio::join!(long.cancel(), short.result());
     assert_eq!(cancelled.status, FinalStatus::Uncertain);
-    assert!(long.result().await.provider_status.is_none());
+    let stopped = long.result().await;
+    assert!(stopped.provider_status.is_none());
+    assert!(stopped.timings.cleanup.is_some());
+    assert!(stopped.timings.turn.is_none());
+    assert!(stopped.provider_timings.is_none());
     assert_eq!(survivor.status, FinalStatus::Completed, "{survivor:?}");
     assert!(survivor.text.contains("READY"));
-    println!(
-        "concurrent cancellation {:?}, other stream {:?}",
-        cancelled.status, survivor.status
-    );
+    println!("concurrent cancellation {stopped:?}, other stream {survivor:?}");
+}
+
+async fn check_stream(client: &Client, profile: &Profile, think: Option<bool>) {
+    let prompt = if think.is_some() {
+        "Start with READY on its own line, then list the integers 1 through 20 separated by commas."
+    } else {
+        "Reply with exactly the word READY."
+    };
+    let operation = client
+        .run(profile.clone(), request(prompt, think, 512))
+        .await
+        .unwrap();
+    let mut events = operation.events().unwrap();
+    let delivery = async {
+        let mut text = String::new();
+        let mut thinking_progress = false;
+        while let Some(event) = events.recv().await {
+            match event {
+                Event::Text(delta) => {
+                    if think.is_some() && text.is_empty() {
+                        let mut result = std::pin::pin!(operation.result());
+                        let provisional =
+                            poll_fn(|cx| Poll::Ready(result.as_mut().poll(cx).is_pending())).await;
+                        assert!(provisional, "the first text must precede the final outcome");
+                    }
+                    text.push_str(&delta);
+                }
+                Event::Progress => thinking_progress = true,
+                Event::Tool { .. } => panic!("unexpected tool event"),
+                _ => {}
+            }
+        }
+        (text, thinking_progress)
+    };
+    let ((text, thinking_progress), outcome) = tokio::join!(biased; delivery, operation.result());
+    assert_eq!(outcome.status, FinalStatus::Completed, "{outcome:?}");
+    assert_eq!(outcome.provider_status, Some(FinalStatus::Completed));
+    assert!(!outcome.diagnostics.contains(&Diagnostic::EventOverflow));
+    assert_eq!(text, outcome.text);
+    assert!(text.contains("READY"));
+    assert!(!text.contains("<think>"));
+    println!("stream think={think:?}, progress={thinking_progress}, {outcome:?}");
+}
+
+#[tokio::test]
+#[ignore = "requires the reference Ollama endpoint and model"]
+async fn reference_ollama_additional_checks() {
+    probe().await;
+    let client = Client::new();
+    let profile = profile();
+    check_stream(&client, &profile, None).await;
 
     let limited = client
         .run(

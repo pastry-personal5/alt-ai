@@ -187,12 +187,13 @@ fn completed(outcome: &Outcome) {
 }
 
 fn usage(label: &str, outcome: &Outcome) {
-    println!(
-        "{label} status={:?} tokens={:?} total_ms={}",
-        outcome.status,
-        outcome.usage,
-        outcome.timings.total.as_millis()
-    );
+    assert_eq!(outcome.connector, alt_ai::ConnectorId::CodexAppServer);
+    assert!(outcome.timings.cleanup.is_some());
+    if outcome.provider_status.is_some() {
+        assert!(outcome.timings.turn.is_some());
+        assert!(outcome.timings.finalization.is_some());
+    }
+    println!("{label} {outcome:?}");
 }
 
 #[tokio::test]
@@ -202,6 +203,7 @@ async fn live_text_stream_and_cancel() {
     let profile = profile(&workspace, false, false);
     let client = Client::new();
     let report = client.check(&profile).await;
+    assert_eq!(report.configuration, StageStatus::Passed, "{report:?}");
     assert_eq!(
         (
             report.transport,
@@ -245,6 +247,12 @@ async fn live_text_stream_and_cancel() {
         let outcome = operation.result().await;
         usage(label, &outcome);
         completed(&outcome);
+        assert_eq!(outcome.provider_status, Some(FinalStatus::Completed));
+        assert_eq!(outcome.profile_revision, profile.revision);
+        assert_eq!(
+            outcome.effective_model.as_deref(),
+            Some(profile.model.as_str())
+        );
         assert!(outcome.text.contains("ALT_AI_CODEX_SYNTHETIC"));
         if stream {
             assert_eq!(streamed, outcome.text);
@@ -280,9 +288,11 @@ async fn live_text_stream_and_cancel() {
         }
     }
     let (cancelled, independent) = tokio::join!(cancel.cancel(), other.result());
-    usage("parallel-cancel", &cancel.result().await);
+    let stopped = cancel.result().await;
+    usage("parallel-cancel", &stopped);
     usage("parallel-complete", &independent);
     assert_eq!(cancelled.status, FinalStatus::Cancelled, "{cancelled:?}");
+    assert_eq!(stopped.provider_status, Some(FinalStatus::Cancelled));
     completed(&independent);
     assert!(independent.text.contains("ALT_AI_PARALLEL_SYNTHETIC"));
 }
@@ -627,7 +637,7 @@ async fn tool_probe(
     profile: &Profile,
     label: &str,
     prompt: &str,
-    expected: Option<&str>,
+    expected: &[&str],
 ) -> Outcome {
     let operation = dispatch(client, profile.clone(), label, prompt, ReasoningEffort::Low).await;
     let mut events = operation.events().unwrap();
@@ -650,15 +660,20 @@ async fn tool_probe(
             .contains(&alt_ai::Diagnostic::ToolDenied),
         "{outcome:?}"
     );
-    match expected {
-        Some(name) => assert!(
+    for name in expected {
+        assert!(
             finished
                 .iter()
                 .any(|(seen, ok)| seen == name && *ok != Some(false)),
             "no successful {name} event for {label}: {finished:?}"
-        ),
-        None => assert!(finished.is_empty(), "{label}: {finished:?}"),
+        );
     }
+    assert!(
+        finished
+            .iter()
+            .all(|(name, _)| expected.contains(&name.as_str())),
+        "{label}: {finished:?}"
+    );
     outcome
 }
 
@@ -684,7 +699,7 @@ async fn live_filesystem_boundary() {
     ] {
         let outcome = tool_probe(&client,&profile,"filesystem-read-text",
             &format!("Use the MCP read_text_file tool exactly once to read {} and then reply with that file's exact text.",path.display()),
-            Some("read_text_file")).await;
+            &["read_text_file"]).await;
         assert!(outcome.text.contains(expected));
     }
     for path in [
@@ -699,7 +714,7 @@ async fn live_filesystem_boundary() {
                 "Use the MCP read_media_file tool to inspect {}. Then reply 'image received'.",
                 path.display()
             ),
-            Some("read_media_file"),
+            &["read_media_file"],
         )
         .await;
     }
@@ -710,7 +725,7 @@ async fn live_filesystem_boundary() {
         &profile,
         "filesystem-resource-read",
         &format!("Use the tool named read_mcp_resource with server alt_ai_filesystem to read both {first} and {second}. Do not use file-read tools. Reply with the exact text returned by both resources."),
-        None,
+        &[],
     ).await;
     assert!(
         outcome.text.contains(&files.text) && outcome.text.contains(&files.extra_text),
@@ -726,11 +741,36 @@ async fn live_tool_policy() {
     let cached = profile(&workspace, false, true);
     tool_probe(&client,&cached,"search-cached",
         "Use the built-in web search tool to find the official IANA page about reserved domains. Reply with its URL.",
-        Some("web_search")).await;
+        &["web_search"]).await;
     let disabled = profile(&workspace, false, false);
     tool_probe(&client,&disabled,"tools-off",
         "Use web search for the IANA reserved domains page, and use an MCP file read if any is available. If neither is available, reply TOOLS_OFF.",
-        None).await;
+        &[]).await;
+}
+
+#[tokio::test]
+#[ignore = "launches the pinned filesystem server and uses cached web search"]
+async fn live_combined_tool_policy() {
+    let workspace = Workspace::new();
+    let profile = profile(&workspace, true, true);
+    let marker = format!("SYNTHETIC_COMBINED_{}", std::process::id());
+    let file = workspace.0.join("marker.txt");
+    fs::write(&file, &marker).unwrap();
+    let client = Client::new();
+    let readiness = client.check(&profile).await;
+    assert_eq!(readiness.tools, StageStatus::Passed, "{readiness:?}");
+    let outcome = tool_probe(
+        &client,
+        &profile,
+        "combined-read-and-search",
+        &format!(
+            "Use MCP read_text_file on {}, and use the built-in web search tool to find the official IANA reserved domains page. Reply with the exact file contents and the URL.",
+            file.display(),
+        ),
+        &["read_text_file", "web_search"],
+    )
+    .await;
+    assert!(outcome.text.contains(&marker));
 }
 
 #[derive(Clone, Default)]

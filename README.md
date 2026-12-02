@@ -12,6 +12,8 @@ Run `cargo test` for offline tests. The live suites are opt-in. See the [connect
 
 Create a `Client` and submit a `Request` with `Client::run`. The returned `Operation` exposes provisional events and the final `Outcome`.
 
+The outcome reports library timings for admission, startup, streaming, reconciliation, and cleanup. Ollama terminal records can also supply provider timings. [Timing diagnostics](docs/troubleshooting-guide.md#timing-diagnostics).
+
 Start with the [user guide](docs/user-guide.md) for setup, examples, and security warnings. See the [troubleshooting guide](docs/troubleshooting-guide.md) for readiness checks and request failures, or browse the [documentation index](docs/README.md). See the [API migration table](docs/user-guide.md#api-migration) for renamed types and methods.
 
 ## License

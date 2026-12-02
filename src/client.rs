@@ -8,7 +8,7 @@ use crate::{
     session::{Session, SessionHandle, SessionIdentity, SessionOptions},
 };
 use std::sync::{Arc, atomic::Ordering};
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout};
 
 /// Application entry point for readiness checks, one-shot requests, and sessions.
 ///
@@ -94,8 +94,15 @@ impl Client {
 
     /// Submits a one-shot request and returns its single operation handle.
     pub async fn run(&self, profile: Profile, request: Request) -> Result<Operation, Error> {
-        self.submit(ResolvedProfile::resolve(&profile)?, request, None, false)
-            .await
+        let received = Instant::now();
+        self.submit(
+            ResolvedProfile::resolve(&profile)?,
+            request,
+            None,
+            false,
+            received,
+        )
+        .await
     }
 
     /// Opens a fresh native session where the profile has qualifying evidence.

@@ -1,7 +1,7 @@
 use crate::{
     Capability, CapabilityStatus, CheckReport, ConnectorConfig, ConnectorId, CredentialResolver,
-    Diagnostic, Error, FinalStatus, OllamaConfig, OutputMode, Part, ProviderOptions, Role,
-    StageStatus, Usage,
+    Diagnostic, Error, FinalStatus, OllamaConfig, OutputMode, Part, ProviderOptions,
+    ProviderTimings, Role, StageStatus, Usage,
     connector::{
         Connector, ConnectorCheck, ConnectorEvent, ConnectorEventKind, Exchange, SessionSetup,
         Task, Turn,
@@ -456,6 +456,16 @@ impl OllamaExchange {
                 let diagnostic = self
                     .model_unverified
                     .then_some(Diagnostic::ModelUnavailable);
+                let duration = |name| frame[name].as_u64().map(Duration::from_nanos);
+                let timings = ProviderTimings {
+                    total: duration("total_duration"),
+                    model_load: duration("load_duration"),
+                    prompt_evaluation: duration("prompt_eval_duration"),
+                    generation: duration("eval_duration"),
+                };
+                if timings != ProviderTimings::default() {
+                    records.push(ConnectorEventKind::ProviderTimings(timings));
+                }
                 records.push(self.terminal(status, diagnostic, model.map(str::to_owned)));
             }
             if records.is_empty() {

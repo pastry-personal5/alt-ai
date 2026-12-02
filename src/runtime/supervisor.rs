@@ -10,7 +10,7 @@ use crate::{
     profile::ResolvedProfile,
 };
 use serde_json::Value;
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 use tokio::{
     sync::watch,
     time::{Instant, timeout, timeout_at},
@@ -44,12 +44,15 @@ impl Drop for Publication {
 }
 
 pub(super) struct Supervisor {
+    runtime_id: u64,
     delivery: Arc<Delivery>,
     profile: ResolvedProfile,
     prepared: Prepared,
     submitted: Instant,
     received: Instant,
     dispatched: Option<Instant>,
+    terminal_at: Option<Instant>,
+    last_progress: Option<(Instant, TurnStage)>,
     pub(super) outcome: Outcome,
     wire: usize,
     accepted: bool,
@@ -62,6 +65,7 @@ pub(super) struct Supervisor {
 
 impl Supervisor {
     pub(super) fn new(
+        runtime_id: u64,
         work: &Turn,
         prepared: Prepared,
         delivery: Arc<Delivery>,
@@ -70,12 +74,15 @@ impl Supervisor {
     ) -> Self {
         let profile = &work.profile.profile;
         Self {
+            runtime_id,
             delivery,
             profile: work.profile.clone(),
             prepared,
             submitted,
             received,
             dispatched: None,
+            terminal_at: None,
+            last_progress: None,
             outcome: Outcome {
                 operation_id: work.operation_id,
                 provider: profile.config.provider(),
@@ -93,6 +100,7 @@ impl Supervisor {
                     preparation: submitted.duration_since(received),
                     ..Timings::default()
                 },
+                provider_timings: None,
             },
             wire: 0,
             accepted: false,
@@ -191,12 +199,16 @@ impl Supervisor {
                     break true;
                 }
                 () = wait_until(wall.min(progress)) => {
-                    self.diagnostic(if wall <= progress { Diagnostic::WallDeadline } else { Diagnostic::NoProgressDeadline });
+                    let diagnostic = if wall <= progress { Diagnostic::WallDeadline } else { Diagnostic::NoProgressDeadline };
+                    self.trace_deadline(diagnostic);
+                    self.diagnostic(diagnostic);
                     break true;
                 }
                 next = async {
                     if self.dispatched.is_none() {
-                        self.dispatched = Some(Instant::now());
+                        let now = Instant::now();
+                        self.dispatched = Some(now);
+                        self.last_progress = Some((now, TurnStage::Dispatch));
                         self.outcome.status = FinalStatus::Uncertain;
                     }
                     exchange.next().await
@@ -218,15 +230,20 @@ impl Supervisor {
             };
             match self.consume(record, false) {
                 Flow::Continue => {}
-                Flow::Progress => progress = Instant::now() + limits.no_progress,
+                Flow::Progress(stage) => {
+                    let now = self.progress(stage);
+                    progress = now + limits.no_progress;
+                }
                 Flow::Approval(allow) => {
                     exchange.approval(allow);
-                    progress = Instant::now() + limits.no_progress;
+                    let now = self.progress(TurnStage::Tool);
+                    progress = now + limits.no_progress;
                 }
                 Flow::Stop | Flow::Violation => break true,
             }
             tokio::task::consume_budget().await;
         };
+        self.observe_wait(Instant::now());
 
         if must_stop && self.dispatched.is_some() && !self.invalid_terminal {
             let start = Instant::now();
@@ -248,7 +265,7 @@ impl Supervisor {
                         Flow::Stop => break,
                         Flow::Violation => {}
                         Flow::Approval(_) => exchange.approval(false),
-                        Flow::Continue | Flow::Progress => {}
+                        Flow::Continue | Flow::Progress(_) => {}
                     }
                     tokio::task::consume_budget().await;
                 }
@@ -291,7 +308,7 @@ impl Supervisor {
         match record.kind {
             ConnectorEventKind::Accepted if !self.terminal_seen => {
                 self.accepted = true;
-                Flow::Progress
+                Flow::Progress(TurnStage::Accepted)
             }
             ConnectorEventKind::Other => Flow::Continue,
             ConnectorEventKind::Usage(usage) => {
@@ -307,9 +324,13 @@ impl Supervisor {
                 self.outcome.usage = usage;
                 Flow::Continue
             }
+            ConnectorEventKind::ProviderTimings(timings) if !self.terminal_seen => {
+                self.outcome.provider_timings = Some(timings);
+                Flow::Continue
+            }
             ConnectorEventKind::Progress if !self.terminal_seen => {
                 self.event(Event::Progress);
-                Flow::Progress
+                Flow::Progress(TurnStage::Protocol)
             }
             ConnectorEventKind::Text(text) if !self.terminal_seen => {
                 if self.outcome.diagnostics.contains(&Diagnostic::ResultLimit) {
@@ -326,7 +347,7 @@ impl Supervisor {
                         .get_or_insert_with(|| self.dispatched.unwrap_or(self.submitted).elapsed());
                     self.outcome.text.push_str(&text);
                     self.event(Event::Text(text));
-                    return Flow::Progress;
+                    return Flow::Progress(TurnStage::Text);
                 }
                 Flow::Continue
             }
@@ -351,11 +372,11 @@ impl Supervisor {
                 if self.tool_visible(&name) {
                     self.event(Event::Tool { name, status });
                 }
-                Flow::Progress
+                Flow::Progress(TurnStage::Tool)
             }
             ConnectorEventKind::Denied { tool } if !self.terminal_seen => {
                 self.tool_denied(tool.filter(|name| self.tool_visible(name)));
-                Flow::Progress
+                Flow::Progress(TurnStage::Tool)
             }
             ConnectorEventKind::Violation => {
                 self.diagnostic(Diagnostic::ToolViolation);
@@ -373,6 +394,9 @@ impl Supervisor {
                 ..
             } if !self.terminal_seen => {
                 self.terminal_seen = true;
+                let now = Instant::now();
+                self.terminal_at = Some(now);
+                self.outcome.timings.turn = self.dispatched.map(|start| now - start);
                 self.outcome.provider_status = Some(status);
                 self.outcome.effective_model = effective_model;
                 self.outcome.status = status;
@@ -382,7 +406,7 @@ impl Supervisor {
                         self.outcome.status = FinalStatus::Failed;
                     }
                 }
-                Flow::Progress
+                Flow::Progress(TurnStage::Terminal)
             }
             _ => {
                 self.invalid_terminal = true;
@@ -390,6 +414,39 @@ impl Supervisor {
                 self.diagnostic(Diagnostic::InvalidTerminal);
                 Flow::Stop
             }
+        }
+    }
+
+    fn progress(&mut self, stage: TurnStage) -> Instant {
+        let now = Instant::now();
+        self.observe_wait(now);
+        self.last_progress = Some((now, stage));
+        now
+    }
+
+    fn observe_wait(&mut self, now: Instant) {
+        let Some((start, since)) = self.last_progress else {
+            return;
+        };
+        let elapsed = now - start;
+        let longest = &mut self.outcome.timings.longest_wait;
+        if elapsed > longest.map_or(Duration::ZERO, |wait| wait.elapsed) {
+            *longest = Some(ProgressWait { elapsed, since });
+        }
+    }
+
+    fn trace_deadline(&self, diagnostic: Diagnostic) {
+        if let Some((start, stage)) = self.last_progress {
+            tracing::debug!(
+                runtime_id = self.runtime_id,
+                operation_id = self.outcome.operation_id,
+                attempt_id = 1_u64,
+                connector = ?self.outcome.connector,
+                stage = ?stage,
+                wait_ms = millis(start.elapsed()),
+                diagnostic = ?diagnostic,
+                "connector progress wait ended at deadline"
+            );
         }
     }
 
@@ -473,14 +530,41 @@ impl Supervisor {
         {
             self.outcome.status = FinalStatus::Failed;
         }
-        self.outcome.timings.total = self.received.elapsed();
+        let now = Instant::now();
+        self.outcome.timings.total = now - self.received;
+        self.outcome.timings.finalization = self.terminal_at.map(|terminal| now - terminal);
+        let timings = &self.outcome.timings;
+        let provider = self.outcome.provider_timings.unwrap_or_default();
         tracing::debug!(
+            runtime_id = self.runtime_id,
             operation_id = self.outcome.operation_id,
+            attempt_id = self.dispatched.map(|_| 1_u64),
             connector = ?self.outcome.connector,
             provider = ?self.outcome.provider,
+            transport = match self.outcome.connector {
+                ConnectorId::OllamaChat => "http",
+                #[cfg(test)]
+                ConnectorId::Echo => "in-process",
+                _ => "stdio",
+            },
             status = ?self.outcome.status,
             accepted = self.accepted,
-            timings = ?self.outcome.timings,
+            library_total_ms = millis(timings.total),
+            preparation_ms = millis(timings.preparation),
+            queue_ms = millis(timings.queue),
+            startup_ms = timings.startup.map(millis),
+            first_protocol_event_ms = timings.first_protocol_event.map(millis),
+            first_text_ms = timings.first_text.map(millis),
+            turn_ms = timings.turn.map(millis),
+            finalization_ms = timings.finalization.map(millis),
+            reconciliation_ms = timings.reconciliation.map(millis),
+            cleanup_ms = timings.cleanup.map(millis),
+            longest_wait_ms = timings.longest_wait.map(|wait| millis(wait.elapsed)),
+            longest_wait_since = timings.longest_wait.map(|wait| tracing::field::debug(wait.since)),
+            provider_total_ms = provider.total.map(millis),
+            provider_model_load_ms = provider.model_load.map(millis),
+            provider_prompt_evaluation_ms = provider.prompt_evaluation.map(millis),
+            provider_generation_ms = provider.generation.map(millis),
             diagnostics = ?self.outcome.diagnostics,
             "connector operation finalized"
         );
@@ -490,10 +574,14 @@ impl Supervisor {
 
 enum Flow {
     Continue,
-    Progress,
+    Progress(TurnStage),
     Approval(bool),
     Stop,
     Violation,
+}
+
+fn millis(duration: Duration) -> u64 {
+    duration.as_millis().try_into().unwrap_or(u64::MAX)
 }
 
 async fn wait_until(deadline: Instant) {

@@ -4,24 +4,26 @@ Status: Active
 
 This index records the current support of built-in connectors and links to the versioned, sanitized evidence from the reference host. The [product scope](../../product-scope.md) defines the 1.0.0 target.
 
+See [P1-M8 release qualification](../milestone-08-release-qualification-overview.md) for the 1.0.0 candidate and GU handoff.
+
 ## Built-in connector support
 
 | Provider | Connector protocol | Public client qualification | Cancellation |
 |---|---|---|---|
-| [Ollama](ollama.md#p1-m4-connector-verification) | Native HTTP chat | Readiness, one-shot text, and streaming | Local abort. Provider outcome remains uncertain without a terminal. |
-| [Codex](codex.md#p1-m6-connector-qualification) | App Server over stdio | Readiness, one-shot text, streaming, cached web search, and opt-in read-only filesystem MCP | Provider-confirmed in the live checks. |
-| [Claude Code](claude-code.md#p1-m5-public-connector-qualification) | Print-mode stream JSON | Claude Code `2.1.333` with `claude-sonnet-5-5`. Readiness, one-shot text, and streaming with tools off. | Provider-confirmed in the live text check. |
+| [Ollama](ollama.md#p1-m4-connector-verification) | Native HTTP chat | Ollama `0.40.3`, reference loopback endpoint, `qwen3.6:35b-a3b`. Readiness, one-shot text, and streaming. | Local abort. Provider outcome remains uncertain without a terminal. |
+| [Codex](codex.md#p1-m6-connector-qualification) | App Server over stdio | Codex `0.172.0` with `gpt-5.6-luna`. Readiness, one-shot text, streaming, cached web search, and opt-in read-only filesystem MCP. | Provider-confirmed in the live checks. |
+| [Claude Code](claude-code.md#p1-m14-managed-tools-qualification) | Print-mode stream JSON | Claude Code `2.1.334` with `claude-sonnet-4-6`. Readiness, one-shot text, and streaming with tools off. | Provider-confirmed in the live text check. |
 | [Qwen Code](qwen-code.md#qwen-code-0284-requalification) | Stock ACP over stdio | Qwen Code `0.28.4` with `qwen3.6:35b-a3b`. Readiness, one-shot text, and streaming under Qwen’s default tool policy. | Provider-confirmed through the built-in connector. |
 
-Qwen Code owns permissions for its built-in tools. Qwen profiles with any alt-ai allowed tool fail configuration validation. A successful `Connector::check` verifies ACP initialization and leaves authentication, model, inference, tools, and optional capabilities unknown. See the [user guide warning](../../user-guide.md#security-warnings).
+Qwen Code owns permissions for its built-in tools. Qwen profiles with any alt-ai allowed tool fail configuration validation. A successful `Client::check` verifies ACP initialization and leaves authentication, model, inference, tools, and optional capabilities unknown. See the [user guide warning](../../user-guide.md#security-warnings).
 
 Claude Code profiles require an empty `allowed_tools` set. The project owner
 deferred all alt-ai-selected Claude tools for 1.0.0 after the P1-M12 managed-hook investigation.
 [P1-M12 disposition](../milestone-12-cli-tool-qualification-overview.md).
 The `managed_tools` opt-in delegates tools to Claude's managed policy, and `check()` reports `tools: Unknown`.
 Its live evidence is Claude Code `2.1.334` with `claude-sonnet-4-6`, under the reference host's managed policy.
-That covers one workspace `Read`, streaming, and cancellation with no tool running. Subagent delegation ends with `ToolViolation`.
-`prompt_commands` has no live evidence.
+That covers workspace `Read`, text delivery, and cancellation with no tool running. Subagent delegation ends with `ToolViolation`.
+The [release qualification](../milestone-08-release-qualification-overview.md) records the tested `prompt_commands` cases. Claude decides which slash commands are available in print mode.
 [P1-M14 evidence](claude-code.md#p1-m14-managed-tools-qualification).
 
 ## Optional capability evidence

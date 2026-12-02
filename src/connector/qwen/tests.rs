@@ -728,13 +728,13 @@ async fn timed_out_or_dropped_readiness_cleans_up_the_process_group() {
     for dropped in [false, true] {
         let dirs = FixtureDirs::new();
         let script = r#"
-            IFS= read -r request
             printf '%s\n' "$$" >> process-ids
+            IFS= read -r request
             sleep 10
         "#;
         let mut profile = profile(&dirs, ConnectorConfig::Qwen, &executable(&dirs, script));
         if !dropped {
-            profile.limits.startup = Duration::from_millis(250);
+            profile.limits.startup = Duration::from_secs(1);
         }
         let client = Client::test_connector(Qwen);
         if dropped {
@@ -770,7 +770,7 @@ async fn timed_out_or_dropped_readiness_cleans_up_the_process_group() {
         })
         .await
         .unwrap();
-        assert_process_groups_cleaned(&dirs);
+        crate::testing::assert_live_process_groups_cleaned(&dirs);
     }
 }
 
@@ -779,34 +779,8 @@ fn live_profile(dirs: &FixtureDirs) -> crate::Profile {
     let ConnectorConfig::Qwen(cli) = &mut profile.config else {
         unreachable!();
     };
-    cli.environment.insert(
-        "ALT_AI_TEST_EXECUTABLE".into(),
-        cli.executable.clone().into_os_string(),
-    );
-    cli.executable = executable(
-        dirs,
-        r#"
-        printf '%s\n' "$$" >> process-ids
-        exec "$ALT_AI_TEST_EXECUTABLE" "$@"
-        "#,
-    );
+    crate::testing::record_live_processes(dirs, cli);
     profile
-}
-
-fn assert_process_groups_cleaned(dirs: &FixtureDirs) {
-    let pids = fs::read_to_string(dirs.second.join("process-ids")).unwrap();
-    assert!(!pids.is_empty());
-    for pid in pids
-        .lines()
-        .map(|line| line.parse::<libc::pid_t>().unwrap())
-    {
-        // Signal zero checks for group existence without affecting the processes.
-        assert_eq!(unsafe { libc::kill(-pid, 0) }, -1, "process group {pid}");
-        assert_eq!(
-            std::io::Error::last_os_error().raw_os_error(),
-            Some(libc::ESRCH)
-        );
-    }
 }
 
 #[tokio::test]
@@ -815,7 +789,7 @@ async fn qwen_text_live() {
     let dirs = FixtureDirs::new();
     let profile = live_profile(&dirs);
     crate::testing::live_text(&Client::new(), &profile).await;
-    assert_process_groups_cleaned(&dirs);
+    crate::testing::assert_live_process_groups_cleaned(&dirs);
 }
 
 #[tokio::test]
@@ -826,7 +800,7 @@ async fn qwen_text_live_cancellation() {
     let client = Client::new();
     let operation = client
         .run(
-            profile,
+            profile.clone(),
             Request::text(
                 "Print a numbered list counting from 1 to 500, one number per line. Use text only.",
             ),
@@ -834,10 +808,20 @@ async fn qwen_text_live_cancellation() {
         .await
         .unwrap();
     let mut events = operation.events().unwrap();
-    while !matches!(events.recv().await.expect("first text"), Event::Text(_)) {}
+    loop {
+        match events.recv().await {
+            Some(Event::Text(text)) if !text.is_empty() => break,
+            Some(_) => {}
+            None => panic!(
+                "Qwen ended before visible text: {:?}",
+                operation.result().await
+            ),
+        }
+    }
     operation.cancel().await;
     let outcome = operation.result().await;
+    crate::testing::live_outcome("cancel", &profile, &outcome);
     assert_eq!(outcome.status, FinalStatus::Cancelled, "{outcome:?}");
     assert_eq!(outcome.provider_status, Some(FinalStatus::Cancelled));
-    assert_process_groups_cleaned(&dirs);
+    crate::testing::assert_live_process_groups_cleaned(&dirs);
 }

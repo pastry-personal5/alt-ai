@@ -37,14 +37,19 @@ Once `run()` returns an operation, await `result()`. Start with `Outcome::status
 | `RateLimited` | Check provider quota and request frequency. The caller schedules any retry. |
 | `QueueDeadline` | Check queue timing and active work. Reduce concurrent submissions or review `Limits::queue_wait`. This request expired before dispatch. |
 | `StartupDeadline` | Check endpoint reachability or CLI and helper startup. Review `Limits::startup` if an otherwise healthy connector needs longer to initialize. |
-| `WallDeadline` or `NoProgressDeadline` | Compare the wall budget with the model's generation time and inspect the first protocol and first text timings. Check for model loading or a stalled provider. Reduce the workload or tune the relevant budget. |
+| `WallDeadline` or `NoProgressDeadline` | Inspect the first protocol and first text timings and the stage recorded in `longest_wait`. Compare the observed wait with the relevant budget. |
 | `WireLimit`, `RecordLimit`, or `ResultLimit` | Check whether the provider reply can fit the configured byte limits. Try a smaller output request or adjust the affected limit from observed response sizes. |
 | `TransportFailed` or `InvalidTerminal` | Check for a disconnected HTTP stream, a CLI exit, or incompatible protocol output. Try a short synthetic prompt and compare the provider and CLI versions with known-good evidence. |
+| `PromptCommandUnavailable` | Claude received a slash command that its print mode cannot run. Send ordinary prompt text or choose a command available in the installed CLI's print mode. |
 | `ToolUnavailable` | The prompt was withheld because policy could not be verified. Use an empty `allowed_tools` set for Claude, including with `managed_tools`. For Codex, check allowed names, version, filesystem helper launch, and remote control status. Codex must report remote control as `disabled`, including on text-only profiles. |
 | `ToolDenied` | An approval or tool call was denied. Review whether the task needs that tool and whether the returned answer has enough information. The turn can still complete. |
 | `ToolViolation` on a Claude `managed_tools` turn | Claude probably delegated to a subagent (`Agent`/`Task`). The connector rejects subagent records, and that path isn't qualified. Ask for the work without delegation, or use the tools-off profile. [P1-M14 evidence](phase-1/evidence/claude-code.md#p1-m14-managed-tools-qualification). |
 | `ToolViolation` or `CleanupFailed` | Inspect local CLI and helper state before retrying. For a violation, review the effective policy and any tool, hook, or MCP effects. For cleanup failures, verify whether owned processes remain. |
 | Cancellation returns `Completed` or `Uncertain` | Completion can win the stop race. With Ollama, a local HTTP abort can leave provider execution unresolved. Read the final outcome and check provider state before retrying. |
+
+### Timing diagnostics
+
+`Outcome::timings` measures the library's work, including the longest observed interval without progress and the stage that began it. On a progress deadline, the trace also records the interval that expired. Missing observations are absent. A cancelled request that never dispatched has queue timing and no turn timing. For Ollama, compare `Outcome::provider_timings`, when reported, with the library's timings to see how much time the provider reported for loading and generation.
 
 ## Stream is missing or ends early
 

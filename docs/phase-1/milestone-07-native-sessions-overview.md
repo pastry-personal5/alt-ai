@@ -22,7 +22,7 @@ Qualify native session continuation, confirmed compaction, structured output, an
 1. Record the session decisions and candidate dispositions. Probe the selected wire paths with scripted peers and sanitized fixtures. Shape one-shot schema and image work independently of session decisions.
 2. Extend shared admission and terminal handling for the selected modes. Start with Codex and Claude and add Qwen ACP after its baseline qualifies. Keep evidence scoped to each mode and policy.
 3. Run live checks through the public API before enabling any optional capability. Re-run affected text and policy regressions after enabling it.
-4. Publish the supported scope and send the qualification matrix to [P1-M8](milestone-08-release-qualification-architecture.md#candidate-and-compatibility-matrix).
+4. Publish the supported scope and send the qualification matrix to [P1-M8](milestone-08-release-qualification-architecture.md#candidate-and-evidence).
 
 ## Qualification record
 

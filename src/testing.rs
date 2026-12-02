@@ -77,13 +77,17 @@ pub(crate) async fn live_text(client: &crate::Client, profile: &Profile) {
     use crate::{CapabilityStatus, Event, FinalStatus, Provider, Request, StageStatus};
 
     let report = client.check(profile).await;
+    assert_eq!(report.configuration, StageStatus::Passed, "{report:?}");
     assert_eq!(report.transport, StageStatus::Passed, "{report:?}");
+    assert_eq!(report.inference, StageStatus::Unknown, "{report:?}");
     let claude = profile.config.provider() == Provider::Claude;
     if claude {
         assert_eq!(report.tools, StageStatus::Inapplicable);
         assert_eq!(report.authentication, StageStatus::Passed, "{report:?}");
     } else {
         assert_eq!(report.tools, StageStatus::Unknown);
+        assert_eq!(report.authentication, StageStatus::Unknown);
+        assert_eq!(report.model, StageStatus::Unknown);
     }
     assert!(
         report
@@ -121,7 +125,9 @@ pub(crate) async fn live_text(client: &crate::Client, profile: &Profile) {
         }
     }
     let outcome = operation.result().await;
+    live_outcome("stream", profile, &outcome);
     assert_eq!(outcome.status, FinalStatus::Completed, "{outcome:?}");
+    assert_eq!(outcome.provider_status, Some(FinalStatus::Completed));
     check_text(&text);
     assert_eq!(text, outcome.text);
 
@@ -131,9 +137,51 @@ pub(crate) async fn live_text(client: &crate::Client, profile: &Profile) {
         .unwrap()
         .result()
         .await;
+    live_outcome("one-shot", profile, &outcome);
     assert_eq!(outcome.status, FinalStatus::Completed, "{outcome:?}");
+    assert_eq!(outcome.provider_status, Some(FinalStatus::Completed));
     check_text(&outcome.text);
     assert!(outcome.effective_model.is_some());
+}
+
+pub(crate) fn live_outcome(label: &str, profile: &Profile, outcome: &crate::Outcome) {
+    assert_eq!(outcome.connector, profile.config.connector());
+    assert_eq!(outcome.profile_revision, profile.revision);
+    assert_eq!(outcome.requested_model, profile.model);
+    assert!(outcome.timings.cleanup.is_some());
+    assert!(outcome.timings.first_protocol_event.is_some());
+    if outcome.provider_status.is_some() {
+        assert!(outcome.timings.turn.is_some());
+        assert!(outcome.timings.finalization.is_some());
+    }
+    println!("{label} {outcome:?}");
+}
+
+pub(crate) fn record_live_processes(dirs: &FixtureDirs, cli: &mut CliConfig) {
+    cli.environment.insert(
+        "ALT_AI_TEST_EXECUTABLE".into(),
+        cli.executable.clone().into_os_string(),
+    );
+    cli.executable = executable(
+        dirs,
+        r#"
+        printf '%s\n' "$$" >> process-ids
+        exec "$ALT_AI_TEST_EXECUTABLE" "$@"
+        "#,
+    );
+}
+
+pub(crate) fn assert_live_process_groups_cleaned(dirs: &FixtureDirs) {
+    let pids = fs::read_to_string(dirs.second.join("process-ids")).unwrap();
+    assert!(!pids.is_empty());
+    for pid in pids
+        .lines()
+        .map(|line| line.parse::<libc::pid_t>().unwrap())
+    {
+        // Signal zero checks for group existence without affecting the processes.
+        assert_eq!(unsafe { libc::kill(-pid, 0) }, -1, "process group {pid}");
+        assert_eq!(io::Error::last_os_error().raw_os_error(), Some(libc::ESRCH));
+    }
 }
 
 pub(crate) struct FixtureDirs {

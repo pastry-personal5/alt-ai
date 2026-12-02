@@ -58,12 +58,6 @@ impl ResolvedProfile {
         crate::connector::policy(&self.profile.config)
     }
 
-    /// Login and configuration paths for Claude or Qwen. Empty for other providers.
-    #[cfg_attr(not(test), allow(dead_code))] // Reserved for P1-M5 tool policies.
-    pub(crate) fn protected_paths(&self) -> Vec<PathBuf> {
-        crate::connector::protected_paths(&self.profile.config)
-    }
-
     pub(crate) fn endpoint_scope(&self) -> Option<String> {
         crate::connector::endpoint_scope(&self.profile.config)
     }
@@ -342,21 +336,12 @@ mod tests {
         // Only `.claude.json` overlaps here, because the config directory is elsewhere.
         check(&dirs.first, config, true);
 
-        // A Qwen profile still records a symlinked default configuration path.
-        let target = dirs.root.join("target");
-        std::fs::create_dir(&target).unwrap();
-        symlink(&target, dirs.first.join(".qwen")).unwrap();
-        let profile = resolve_cli_profile(&dirs, Provider::Qwen, |_| {}).unwrap();
-        assert!(
-            profile
-                .protected_paths()
-                .contains(&target.canonicalize().unwrap())
-        );
+        // Codex has no login-overlap rule.
         let codex = resolve_cli_profile(&dirs, Provider::Codex, |cli| {
             cli.workspace = dirs.first.clone();
             cli.policy = tools(&["tool"]);
         });
-        assert!(codex.unwrap().protected_paths().is_empty());
+        assert!(codex.is_ok());
     }
 
     #[test]

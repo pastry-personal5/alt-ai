@@ -10,7 +10,7 @@ Configure alt-ai in a Rust application, submit a text request, and handle stream
 |---|---|
 | Ollama | Native HTTP chat with one-shot text and streaming. Pass conversation history as ordered system, user, and assistant messages. |
 | Codex | App Server with one-shot text and streaming. Use user-role text messages. Cached web search and read-only filesystem access are opt-in. |
-| Claude Code | Print mode with one-shot text, streaming, and best-effort cancellation. Use user-role text messages and keep `allowed_tools` empty. |
+| Claude Code | Print mode with one-shot text, streaming, and cancellation that Claude confirms through its interrupt result. Use user-role text messages and keep `allowed_tools` empty. |
 | Qwen Code | Stock ACP with one-shot text, streaming, and cancellation. Use user-role text messages and an empty alt-ai `allowed_tools` set. Qwen Code applies its own tool permissions. |
 
 See the [support matrix](phase-1/evidence/README.md) for qualification and tested versions and the [product scope](product-scope.md) for the reference platform.
@@ -119,9 +119,9 @@ Claude suppresses user and workspace customizations for this launch. Treat admin
 Two opt-ins exist; read the [security warnings](#security-warnings) first.
 
 - **`ClaudeConfig::managed_tools`** lets Claude's managed policy choose the tools and run its hooks. User, project, and MCP configuration stay suppressed. `allowed_tools` must stay empty, and the workspace must not contain or sit inside the Claude login directory. `Event::Tool` reports the tools Claude registered. `check()` reports `tools: Unknown`.
-- **`ClaudeConfig::prompt_commands`** requires `managed_tools`. It sends prompts with `@` file mentions and leading slash commands to Claude instead of returning `InvalidRequest`. Empty prompts are still rejected.
+- **`ClaudeConfig::prompt_commands`** requires `managed_tools`. It forwards `@` file mentions and leading slash commands to Claude. Empty prompts are still rejected. If Claude reports that a command is unavailable in print mode, the operation returns `Rejected` with `PromptCommandUnavailable`.
 
-`managed_tools` live evidence is limited to Claude Code 2.1.334 under the reference host's managed policy, covering one `Read` call, streaming, and cancellation of a turn with no tool running. Other registered tools, and cancellation while a tool runs, are unobserved. A turn in which Claude delegates to a subagent ends with `ToolViolation`. `prompt_commands` is scripted-tested only. [P1-M14 handoff](phase-1/milestone-14-claude-managed-tools-overview.md#release-handoff).
+`managed_tools` qualification covers the workspace `Read` tool, text delivery, and cancellation of a turn with no tool running on Claude Code 2.1.334 under the reference host's managed policy. Other registered tools and cancellation while a tool runs remain unqualified. A turn in which Claude delegates to a subagent ends with `ToolViolation`. The CLI determines how to interpret forwarded `@` mentions and slash input. [P1-M14 handoff](phase-1/milestone-14-claude-managed-tools-overview.md#release-handoff) · [Release qualification](phase-1/milestone-08-release-qualification-overview.md).
 
 ## Configure Qwen Code
 
@@ -151,11 +151,11 @@ Streamed text is provisional. Reconcile any displayed text with the final status
 
 For a stop button, keep the operation handle and call `operation.cancel().await`. It waits for reconciliation. Completion may win the race. Claude Code reports `Cancelled` when it confirms the interrupt. A stop without a qualifying terminal can remain `Uncertain`, including after a local Ollama HTTP abort. Fetch the final outcome for diagnostics and provider status. Dropping the stream only detaches provisional delivery.
 
-Claude Code requires a matching result, a complete stream, and a zero exit code to report `Completed`. An unexpected tool result triggers `ToolViolation` unless the CLI confirms that the tool was unavailable. A reported denial adds `ToolDenied`. The current Claude Code connector runs with tools off and rejects a nonempty alt-ai `allowed_tools` set with `ToolUnavailable` before Claude receives the prompt. [P1-M12 disposition](phase-1/milestone-12-cli-tool-qualification-overview.md).
+Claude Code requires a matching result, a complete stream, and a zero exit code to report `Completed`. An unexpected tool result triggers `ToolViolation` unless the CLI confirms that the tool was unavailable. A reported denial adds `ToolDenied`. Both the tools-off and managed-tools profiles reject a nonempty alt-ai `allowed_tools` set with `ToolUnavailable` before Claude receives the prompt. [Claude profile support](phase-1/evidence/README.md#built-in-connector-support).
 
 ## Optional capabilities
 
-Use `Client::check` and the [support matrix](phase-1/evidence/README.md#optional-capability-evidence) to select a qualified profile. Submission checks the specific combination of model, optional features, and session mode.
+Use `Client::check` and the [support matrix](phase-1/evidence/README.md#optional-capability-evidence) to select a qualified profile. Submission checks the specific combination of model, optional features, and session mode. `check()` runs no live cancellation probe, so it reports `Capability::Cancellation` as `Unknown` on every connector. See the [Cancellation column](phase-1/evidence/README.md#built-in-connector-support) for live evidence.
 
 - **Schema output.** Set `Request::output` to `OutputMode::JsonSchema`. Read `Outcome::structured` after completion. A missing or invalid final value fails the output contract, even when the provider reports completion.
 - **PNG input.** Add caller-owned bytes in `Part::Image` with `media_type` set to `image/png`. On the reference Ollama endpoint, supply one user message with text followed by one image. Codex carries an inline image part in message order. The connector checks the PNG container and encoded request size before dispatch.

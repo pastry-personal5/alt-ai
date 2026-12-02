@@ -90,6 +90,8 @@ pub enum Diagnostic {
     SchemaInvalid,
     /// The optional request mode could no longer be verified before dispatch.
     CapabilityUnverified,
+    /// Claude reported that the requested slash command is unavailable in print mode.
+    PromptCommandUnavailable,
     /// The CLI or the runtime denied a tool call. The operation continues and
     /// can still complete, but its result might be missing information.
     ToolDenied,
@@ -109,7 +111,7 @@ pub enum Diagnostic {
 /// Library-observed timing for an operation.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Timings {
-    /// Time from submission to finalization.
+    /// Time from request receipt to final outcome publication.
     pub total: Duration,
     /// Time spent preparing the request before admission.
     pub preparation: Duration,
@@ -121,10 +123,56 @@ pub struct Timings {
     pub first_protocol_event: Option<Duration>,
     /// Time until the first text delta, when observed.
     pub first_text: Option<Duration>,
+    /// Time from dispatch to the first correlated provider terminal, when observed.
+    pub turn: Option<Duration>,
+    /// Time from the correlated terminal through final validation and cleanup.
+    pub finalization: Option<Duration>,
+    /// Longest observed interval without progress during the turn.
+    pub longest_wait: Option<ProgressWait>,
     /// Time spent reconciling a stop, when attempted.
     pub reconciliation: Option<Duration>,
     /// Time spent on local cleanup, when attempted.
     pub cleanup: Option<Duration>,
+}
+
+/// An interval without observable progress during the active exchange.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ProgressWait {
+    /// Elapsed time without progress.
+    pub elapsed: Duration,
+    /// Last known stage when the interval began.
+    pub since: TurnStage,
+}
+
+/// An observed stage of a dispatched turn.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum TurnStage {
+    /// The connector started dispatch.
+    Dispatch,
+    /// The provider acknowledged the request.
+    Accepted,
+    /// A protocol event indicated progress.
+    Protocol,
+    /// The connector received visible assistant text.
+    Text,
+    /// The connector observed tool or approval activity.
+    Tool,
+    /// The connector received a correlated terminal.
+    Terminal,
+}
+
+/// Timings measured and reported by the provider, currently on Ollama chat terminals.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct ProviderTimings {
+    /// Total duration reported by the provider.
+    pub total: Option<Duration>,
+    /// Time the provider spent loading the model.
+    pub model_load: Option<Duration>,
+    /// Time the provider spent evaluating the prompt.
+    pub prompt_evaluation: Option<Duration>,
+    /// Time the provider spent generating the response.
+    pub generation: Option<Duration>,
 }
 
 /// Usage reported by the provider for the active operation.
@@ -165,6 +213,8 @@ pub struct Outcome {
     pub diagnostics: Vec<Diagnostic>,
     /// Observed library timing.
     pub timings: Timings,
+    /// Provider-reported timings, when present on a terminal record.
+    pub provider_timings: Option<ProviderTimings>,
 }
 
 /// Result of reconciling a cancellation request.
@@ -202,6 +252,7 @@ impl fmt::Debug for Outcome {
             .field("provider_status", &self.provider_status)
             .field("diagnostics", &self.diagnostics)
             .field("timings", &self.timings)
+            .field("provider_timings", &self.provider_timings)
             .finish_non_exhaustive()
     }
 }

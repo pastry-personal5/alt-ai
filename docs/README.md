@@ -17,7 +17,7 @@ Find current support, architecture, and implementation plans here. See [AGENTS.m
 |---|---|
 | [Glossary](glossary.md) | Terminology for alt-ai code and documentation. |
 | [Product scope](product-scope.md) | Owner decisions on the target platform, 1.0.0 scope, and tool policy. |
-| [architecture.md](architecture.md) | Consolidated 1.0.0 software architecture, public contract, adapter boundaries, lifecycle, security, and evidence strategy. |
+| [architecture.md](architecture.md) | Consolidated 1.0.0 software architecture, public contract, connector boundaries, lifecycle, security, and evidence strategy. |
 | [roadmap.md](roadmap.md) | Phase order and status. |
 | [Phase 1 plan](phase-1/phase-1.md) | Milestone order, status, prerequisites, and exit gates. |
 | [Development process](development-process.md) | Phase and milestone status, plan formats, and completion criteria. |
@@ -34,7 +34,7 @@ Find current support, architecture, and implementation plans here. See [AGENTS.m
 | [Claude Code evidence](phase-1/evidence/claude-code.md) | Claude print-mode probes and capability scope. |
 | [Codex evidence](phase-1/evidence/codex.md) | Codex App Server probes and capability scope. |
 | [P1-M7 optional capability evidence](phase-1/evidence/optional-capabilities.md) | Qualified schema, PNG, and retained-session scopes and disabled candidates. |
-| [Offline fixture inventory](phase-1/evidence/offline-fixtures.md) | Deterministic tests and sanitized fixtures for the runtime and adapters. |
+| [Offline fixture inventory](phase-1/evidence/offline-fixtures.md) | Deterministic tests and sanitized fixtures for the runtime and connectors. |
 
 ## Phase 1 milestone plans
 
@@ -46,14 +46,14 @@ Find current support, architecture, and implementation plans here. See [AGENTS.m
 | [P1-M2 architecture plan](phase-1/milestone-02-architecture-architecture.md) | Selected transports, terminal evidence, dependency candidates, and the scaffolding handoff. |
 | [P1-M3 scaffolding overview](phase-1/milestone-03-scaffolding-overview.md) | Scope, sequence, and completion checklist for the Rust scaffold. |
 | [P1-M3 scaffolding architecture plan](phase-1/milestone-03-scaffolding-architecture.md) | Crate, runtime, offline verification, and the Ollama handoff. |
-| [P1-M4 Ollama overview](phase-1/milestone-04-ollama-overview.md) | Scope, sequence, and completion checklist for the first production adapter. |
+| [P1-M4 Ollama overview](phase-1/milestone-04-ollama-overview.md) | Scope, sequence, and completion checklist for the first production connector. |
 | [P1-M4 Ollama architecture plan](phase-1/milestone-04-ollama-architecture.md) | Ollama exchange, HTTP and credential rules, outcome mapping, and verification. |
 | [P1-M6 Codex overview](phase-1/milestone-06-codex-app-server-overview.md) | Scope, prerequisites, sequence, and completion checklist for the Codex connector. |
-| [P1-M6 Codex architecture plan](phase-1/milestone-06-codex-app-server-architecture.md) | Codex adapter, warm pool, tool policy, and implementation tasks. |
+| [P1-M6 Codex architecture plan](phase-1/milestone-06-codex-app-server-architecture.md) | Codex connector, warm pool, tool policy, and implementation tasks. |
 | [P1-M5 CLI connectors overview](phase-1/milestone-05-cli-connectors-overview.md) | Shared CLI supervision and independent Claude Code text qualification. |
 | [P1-M5 CLI connectors architecture plan](phase-1/milestone-05-cli-connectors-architecture.md) | Shared CLI supervision, provider launch and outcomes, and tool-policy proof criteria. |
 | [P1-M7 native sessions overview](phase-1/milestone-07-native-sessions-overview.md) | Scope, prerequisites, and completion checklist for native sessions and verified optional capabilities. |
-| [P1-M7 native sessions architecture plan](phase-1/milestone-07-native-sessions-architecture.md) | Route candidates, session lifecycle, structured output, image input, and live qualification. |
+| [P1-M7 native sessions architecture plan](phase-1/milestone-07-native-sessions-architecture.md) | Connector candidates, session lifecycle, structured output, image input, and live qualification. |
 | [P1-M11 Qwen ACP text overview](phase-1/milestone-11-qwen-acp-text-overview.md) | Stock ACP text scope and independent qualification checklist. |
 | [P1-M11 Qwen ACP text architecture](phase-1/milestone-11-qwen-acp-text-architecture.md) | Launch policy, client permission handling, ACP exchange, and text verification. |
 | [P1-M12 Claude Code text-only disposition](phase-1/milestone-12-cli-tool-qualification-overview.md) | Tool deferral, completion checklist, and release handoff. |

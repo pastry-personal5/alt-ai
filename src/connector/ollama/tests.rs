@@ -291,13 +291,23 @@ async fn handles_all_ollama_frame_types_without_partial_malformed_records() {
         "\"message\":null,\"prompt_eval_count\":null,\"eval_count\":null}\n",
         "{\"error\":null,\"message\":{\"content\":null,\"thinking\":null},\"done\":false}\n",
         "{\"message\":{\"thinking\":\"hidden\",\"content\":\"public\"},\"prompt_eval_count\":4,",
-        "\"eval_count\":2,\"done\":true,\"done_reason\":\"length\",\"model\":\"effective\"}\n"
+        "\"eval_count\":2,\"done\":true,\"done_reason\":\"length\",\"model\":\"effective\",",
+        "\"total_duration\":2300,\"load_duration\":400,\"prompt_eval_duration\":500,\"eval_duration\":600}\n"
     );
     let outcome = stream_result(combined).await;
     assert_eq!(outcome.status, FinalStatus::Incomplete);
     assert_eq!(outcome.provider_status, Some(FinalStatus::Incomplete));
     assert_eq!(outcome.effective_model.as_deref(), Some("effective"));
     assert_eq!(outcome.text, "public");
+    assert_eq!(
+        outcome.provider_timings,
+        Some(ProviderTimings {
+            total: Some(Duration::from_nanos(2300)),
+            model_load: Some(Duration::from_nanos(400)),
+            prompt_evaluation: Some(Duration::from_nanos(500)),
+            generation: Some(Duration::from_nanos(600)),
+        })
+    );
     assert_eq!(
         outcome.usage,
         Usage {
@@ -316,6 +326,7 @@ async fn handles_all_ollama_frame_types_without_partial_malformed_records() {
         assert_eq!(outcome.effective_model.as_deref(), Some("effective"));
         assert!(outcome.text.is_empty());
         assert_eq!(outcome.usage, Usage::default());
+        assert_eq!(outcome.provider_timings, None);
         assert!(outcome.diagnostics.is_empty());
     }
 

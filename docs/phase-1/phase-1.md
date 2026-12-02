@@ -23,7 +23,7 @@ All listed milestones are complete. Milestones from P1-M3 onward meet the [stand
 | P1-M12 | Claude Code text-only disposition ([overview](milestone-12-cli-tool-qualification-overview.md)) | Done | [Standard gate, qualified text route, and tool deferral](milestone-12-cli-tool-qualification-overview.md#completion-checklist) |
 | P1-M13 | Refactoring ([overview](milestone-13-refactoring-overview.md), [architecture plan](milestone-13-refactoring-architecture.md)) | Done | [Standard gate, connector extension proof, and verified API documentation and handoffs](milestone-13-refactoring-overview.md#completion-evidence) |
 | P1-M14 | Opt-in Claude Code tools and hooks ([overview](milestone-14-claude-managed-tools-overview.md), [architecture plan](milestone-14-claude-managed-tools-architecture.md)) | Done | [Standard gate, default tools-off behavior, and live evidence for the opt-in profile](milestone-14-claude-managed-tools-overview.md#completion-checklist) |
-| P1-M8 | 1.0.0 release qualification ([overview](milestone-08-release-qualification-overview.md), [architecture plan](milestone-08-release-qualification-architecture.md)) | Planned | Standard, package consumer check, and live connector matrix |
+| P1-M8 | 1.0.0 release qualification ([overview](milestone-08-release-qualification-overview.md), [architecture plan](milestone-08-release-qualification-architecture.md)) | Active | [Standard gate, live connector and timing evidence, verified package, and GU handoff](milestone-08-release-qualification-overview.md#completion-checklist) |
 | P1-M9 | GU parity and cutover | Planned | Standard |
 | P1-M10 | BU Ollama migration | Planned | Standard |
 

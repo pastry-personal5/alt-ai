@@ -662,6 +662,10 @@ async fn claude_text_live() {
     let client = Client::new();
     let dirs = FixtureDirs::new();
     let mut profile = crate::testing::live_profile("CLAUDE", crate::testing::claude, &dirs);
+    let ConnectorConfig::Claude(ClaudeConfig { cli, .. }) = &mut profile.config else {
+        unreachable!()
+    };
+    crate::testing::record_live_processes(&dirs, cli);
     crate::testing::live_text(&client, &profile).await;
     let ConnectorConfig::Claude(ClaudeConfig { cli, .. }) = &mut profile.config else {
         unreachable!()
@@ -677,7 +681,7 @@ async fn claude_text_live() {
     }
     let operation = client
         .run(
-            profile,
+            profile.clone(),
             Request::text(
                 "Start immediately with a numbered list of 200 unique fictional sailboat names.",
             ),
@@ -702,9 +706,11 @@ async fn claude_text_live() {
     }
     let report = operation.cancel().await;
     let outcome = operation.result().await;
+    crate::testing::live_outcome("cancel", &profile, &outcome);
     assert_eq!(report.status, FinalStatus::Cancelled, "{outcome:?}");
     assert_eq!(outcome.provider_status, Some(FinalStatus::Cancelled));
     assert!(outcome.diagnostics.is_empty(), "{outcome:?}");
+    crate::testing::assert_live_process_groups_cleaned(&dirs);
 }
 
 #[tokio::test]
@@ -882,7 +888,8 @@ async fn claude_managed_tools_live() {
     );
     assert_eq!(outcome.status, FinalStatus::Completed, "{outcome:?}");
     assert!(outcome.text.contains(&sentinel), "{outcome:?}");
-    assert!(streamed.contains(&sentinel), "{streamed:?}");
+    assert_eq!(streamed, outcome.text);
+    crate::testing::live_outcome("managed stream", &profile, &outcome);
     assert!(tool_events.contains(&("Read".into(), ToolStatus::Started)));
     // Claude's tool_result omits `is_error` on success, so `succeeded` stays `None`.
     assert!(
@@ -895,10 +902,26 @@ async fn claude_managed_tools_live() {
     }
     assert!(!launch.lines().any(|line| line == "arg --tools"));
 
+    let one_shot = client
+        .run(
+            profile.clone(),
+            Request::text(
+                "Use the Read tool to read sentinel.txt, then reply with only its contents.",
+            ),
+        )
+        .await
+        .unwrap()
+        .result()
+        .await;
+    crate::testing::live_outcome("managed one-shot", &profile, &one_shot);
+    assert_eq!(one_shot.status, FinalStatus::Completed, "{one_shot:?}");
+    assert_eq!(one_shot.provider_status, Some(FinalStatus::Completed));
+    assert!(one_shot.text.contains(&sentinel));
+
     fs::write(&log, "").unwrap();
     let operation = client
         .run(
-            profile,
+            profile.clone(),
             Request::text(
                 "Start immediately with a numbered list of 200 unique fictional sailboat names.",
             ),
@@ -930,6 +953,7 @@ async fn claude_managed_tools_live() {
     let before = descendants(&pid);
     let report = operation.cancel().await;
     let outcome = operation.result().await;
+    crate::testing::live_outcome("managed cancel", &profile, &outcome);
     // Orphans move to launchd, so check each PID seen before cancellation.
     let alive = |pid: &str| {
         std::process::Command::new("kill")
@@ -954,6 +978,52 @@ async fn claude_managed_tools_live() {
     assert_eq!(outcome.provider_status, Some(FinalStatus::Cancelled));
     assert!(outcome.diagnostics.is_empty(), "{outcome:?}");
     assert!(!cli_alive && survivors.is_empty(), "{survivors:?}");
+}
+
+#[tokio::test]
+#[ignore = "requires a logged-in Claude CLI, runs managed hooks, and uses live inference"]
+async fn claude_prompt_commands_live() {
+    let client = Client::new();
+    let dirs = FixtureDirs::new();
+    let mut profile = crate::testing::live_profile("CLAUDE", crate::testing::claude, &dirs);
+    let ConnectorConfig::Claude(config) = &mut profile.config else {
+        unreachable!()
+    };
+    config.managed_tools = true;
+    config.prompt_commands = true;
+    crate::testing::record_live_processes(&dirs, &mut config.cli);
+    let sentinel = format!("ALT_AI_MENTION_{}", std::process::id());
+    fs::write(dirs.second.join("mention.txt"), &sentinel).unwrap();
+
+    let readiness = client.check(&profile).await;
+    assert_eq!(readiness.transport, StageStatus::Passed, "{readiness:?}");
+    assert_eq!(readiness.tools, StageStatus::Unknown, "{readiness:?}");
+    for (label, prompt, expected) in [
+        (
+            "file mention",
+            "Reply only with the contents of @mention.txt, a synthetic workspace file.",
+            Some(&sentinel),
+        ),
+        ("slash input", "/help", None),
+    ] {
+        let outcome = client
+            .run(profile.clone(), Request::text(prompt))
+            .await
+            .unwrap()
+            .result()
+            .await;
+        crate::testing::live_outcome(label, &profile, &outcome);
+        if let Some(marker) = expected {
+            assert_eq!(outcome.status, FinalStatus::Completed, "{outcome:?}");
+            assert_eq!(outcome.provider_status, Some(FinalStatus::Completed));
+            assert!(outcome.text.contains(marker), "{outcome:?}");
+        } else {
+            assert_eq!(outcome.status, FinalStatus::Rejected, "{outcome:?}");
+            assert_eq!(outcome.provider_status, Some(FinalStatus::Rejected));
+            assert_eq!(outcome.diagnostics, [Diagnostic::PromptCommandUnavailable]);
+        }
+    }
+    crate::testing::assert_live_process_groups_cleaned(&dirs);
 }
 
 #[tokio::test]
@@ -1789,4 +1859,31 @@ async fn prompt_commands_are_a_separate_opt_in() {
     }
     let (_dirs, result) = managed_run(&[INIT, SUCCESS], true, " \n").await;
     assert_eq!(result.err(), Some(Error::InvalidRequest));
+}
+
+#[tokio::test]
+async fn reconciles_correlated_headless_command_rejection() {
+    const LOCAL: &str = r#"{"type":"assistant","session_id":"session","parent_tool_use_id":null,"local_command_outcome":{"kind":"unavailable_headless"},"message":{"content":[{"type":"text","text":"synthetic local command unavailable"}]}}"#;
+    const RESULT: &str = r#"{"type":"result","subtype":"success","session_id":"session","is_error":false,"num_turns":0,"duration_api_ms":0,"permission_denials":[],"result":"synthetic local command unavailable"}"#;
+    let (_dirs, result) = managed_run(&[INIT, LOCAL, RESULT], true, " \n/help").await;
+    let (outcome, events) = result.unwrap();
+    assert_eq!(outcome.status, FinalStatus::Rejected);
+    assert_eq!(outcome.provider_status, Some(FinalStatus::Rejected));
+    assert_eq!(outcome.diagnostics, [Diagnostic::PromptCommandUnavailable]);
+    assert!(outcome.text.is_empty());
+    assert!(events.iter().all(|event| !matches!(event, Event::Text(_))));
+
+    let mismatched = RESULT.replace("synthetic local command unavailable", "other output");
+    let unrelated = LOCAL.replace("\"session\"", "\"another-session\"");
+    for (records, prompt) in [
+        ([INIT, LOCAL, RESULT], "plain text"),
+        ([INIT, LOCAL, mismatched.as_str()], "/help"),
+        ([INIT, unrelated.as_str(), RESULT], "/help"),
+    ] {
+        let (_dirs, result) = managed_run(&records, true, prompt).await;
+        let outcome = result.unwrap().0;
+        assert_eq!(outcome.status, FinalStatus::Uncertain);
+        assert_eq!(outcome.provider_status, None);
+        assert_eq!(outcome.diagnostics, [Diagnostic::InvalidTerminal]);
+    }
 }

@@ -63,22 +63,18 @@ pub(crate) struct Turn {
     pub(crate) request: Request,
     pub(crate) model: String,
     pub(crate) operation_id: u64,
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) native_session: Option<SessionIdentity>,
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) compact: bool,
 }
 
 /// Reuse identity for connector-owned workers.
 #[derive(Clone, Eq, Hash, PartialEq)]
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) struct WorkerKey {
     scope: Scope,
     model: String,
     stderr_bytes: usize,
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 impl Turn {
     pub(crate) fn worker_key(&self) -> WorkerKey {
         WorkerKey {
@@ -89,7 +85,6 @@ impl Turn {
     }
 }
 
-#[cfg_attr(not(test), allow(dead_code))] // Consumed by connector implementations.
 pub(crate) struct SessionSetup {
     pub(crate) profile: ResolvedProfile,
     pub(crate) reference: Option<String>,
@@ -107,6 +102,7 @@ pub(crate) enum ConnectorEventKind {
     Text(String),
     Structured(Value),
     Usage(Usage),
+    ProviderTimings(ProviderTimings),
     /// Replaces the cumulative snapshot from a single provider turn.
     UsageSnapshot(Usage),
     Terminal {
@@ -115,23 +111,19 @@ pub(crate) enum ConnectorEventKind {
         effective_model: Option<String>,
         diagnostic: Option<Diagnostic>,
     },
-    #[cfg_attr(not(test), allow(dead_code))]
     Approval {
         /// The connector recognizes the method and confirmed the call's limits.
         eligible: bool,
         tool: String,
     },
-    #[cfg_attr(not(test), allow(dead_code))]
     Tool {
         name: String,
         status: ToolStatus,
     },
     /// A call the CLI denied itself. `None` hides an unlisted name.
-    #[cfg_attr(not(test), allow(dead_code))]
     Denied {
         tool: Option<String>,
     },
-    #[cfg_attr(not(test), allow(dead_code))]
     Violation,
     Other,
 }
@@ -156,17 +148,6 @@ pub(crate) fn policy(config: &ConnectorConfig) -> Option<&CliPolicy> {
         ConnectorConfig::Ollama(_) => None,
         #[cfg(test)]
         ConnectorConfig::Echo => None,
-    }
-}
-
-#[cfg_attr(not(test), allow(dead_code))]
-pub(crate) fn protected_paths(config: &ConnectorConfig) -> Vec<PathBuf> {
-    match config {
-        ConnectorConfig::Claude(config) => claude::protected_paths(config),
-        ConnectorConfig::Qwen(cli) => qwen::protected_paths(cli),
-        ConnectorConfig::Codex(_) | ConnectorConfig::Ollama(_) => Vec::new(),
-        #[cfg(test)]
-        ConnectorConfig::Echo => Vec::new(),
     }
 }
 

@@ -1021,9 +1021,48 @@ async fn cancels_before_dispatch() {
     let first = run(&client, profile.clone()).await;
     first.events().unwrap().recv().await.unwrap();
     let queued = run(&client, profile).await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
     assert_eq!(queued.cancel().await.status, FinalStatus::Cancelled);
+    let timings = queued.result().await.timings;
+    assert_eq!(timings.queue, Duration::from_secs(2));
+    assert_eq!(timings.total, Duration::from_secs(2));
+    assert_eq!(timings.startup, None);
+    assert_eq!(timings.turn, None);
+    assert_eq!(timings.longest_wait, None);
     assert_eq!(peer.dispatches.load(Ordering::Relaxed), 1);
     assert_eq!(first.cancel().await.status, FinalStatus::Completed);
+}
+
+#[tokio::test(start_paused = true)]
+async fn measures_turn_wait_and_finalization_at_their_observed_boundaries() {
+    let (client, _) = client(
+        vec![Script {
+            main: vec![
+                Frame::Wait(Duration::from_secs(3)),
+                text("answer"),
+                Frame::Wait(Duration::from_secs(1)),
+                completed(),
+                Frame::Wait(Duration::from_secs(2)),
+            ],
+            cleanup: Duration::from_secs(1),
+            stop: Duration::ZERO,
+        }],
+        None,
+    );
+    let timings = run(&client, profile()).await.result().await.timings;
+    assert_eq!(timings.first_protocol_event, Some(Duration::ZERO));
+    assert_eq!(timings.first_text, Some(Duration::from_secs(3)));
+    assert_eq!(timings.turn, Some(Duration::from_secs(4)));
+    assert_eq!(timings.finalization, Some(Duration::from_secs(3)));
+    assert_eq!(timings.cleanup, Some(Duration::from_secs(1)));
+    assert_eq!(timings.total, Duration::from_secs(7));
+    assert_eq!(
+        timings.longest_wait,
+        Some(ProgressWait {
+            elapsed: Duration::from_secs(3),
+            since: TurnStage::Accepted,
+        }),
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -1776,7 +1815,7 @@ fn redacts_private_diagnostic_fields() {
     run_isolated_test("runtime::tests::capture_private_diagnostic_fields", &[]);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 #[ignore = "run in isolation by redacts_private_diagnostic_fields"]
 async fn capture_private_diagnostic_fields() {
     let output = capture_logs();
@@ -1789,6 +1828,7 @@ async fn capture_private_diagnostic_fields() {
                 Frame::ConnectorEvent(1, tool("PRIVATE_TOOL", ToolStatus::Started)),
                 Frame::Denied(Some("PRIVATE_TOOL")),
             ]),
+            Script::new(vec![Frame::Wait(Duration::from_secs(10))]),
         ],
         Some(ConnectorId::CodexAppServer),
     );
@@ -1801,6 +1841,7 @@ async fn capture_private_diagnostic_fields() {
         .environment
         .insert("PRIVATE_SECRET".into(), "PRIVATE_SECRET".into());
     profile.model = "PRIVATE_ACCOUNT".into();
+    profile.limits.no_progress = Duration::from_secs(3);
     for expected in [FinalStatus::Completed, FinalStatus::Uncertain] {
         let operation = client
             .run(profile.clone(), Request::text("PRIVATE_PROMPT"))
@@ -1810,9 +1851,34 @@ async fn capture_private_diagnostic_fields() {
         assert_eq!(outcome.status, expected);
         assert!(!format!("{outcome:?} {events:?}").contains("PRIVATE_TOOL"));
     }
+    let no_text = client
+        .run(profile, Request::text("PRIVATE_PROMPT"))
+        .await
+        .unwrap()
+        .result()
+        .await;
+    assert!(
+        no_text
+            .diagnostics
+            .contains(&Diagnostic::NoProgressDeadline)
+    );
+    assert_eq!(no_text.timings.first_text, None);
+    assert_eq!(no_text.timings.turn, None);
+    assert_eq!(no_text.timings.finalization, None);
+    assert_eq!(
+        no_text.timings.longest_wait,
+        Some(ProgressWait {
+            elapsed: Duration::from_secs(3),
+            since: TurnStage::Accepted,
+        })
+    );
     let output = output.lock().unwrap();
     assert!(output.contains("Completed"), "captured fields: {output:?}");
     assert!(output.contains("ToolDenied"), "captured fields: {output:?}");
+    assert!(output.contains("stage=Accepted\nwait_ms=3000"));
+    assert!(output.contains("attempt_id=1\n"));
+    assert!(output.contains("longest_wait_ms=3000\n"));
+    assert!(!output.contains("provider_total_ms="));
     for sentinel in [
         "PRIVATE_PROMPT",
         "PRIVATE_OUTPUT",

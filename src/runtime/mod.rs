@@ -31,8 +31,8 @@ impl Client {
         request: Request,
         session: Option<&Session>,
         compact: bool,
+        received: Instant,
     ) -> Result<Operation, Error> {
-        let received = Instant::now();
         let mut prepared = Prepared::new(&profile, &request, compact)?;
         if session.is_some()
             && (prepared.model != profile.profile.model
@@ -79,8 +79,14 @@ impl Client {
             native_session: session.map(|session| session.identity.clone()),
             compact,
         };
-        let mut supervisor =
-            Supervisor::new(&work, prepared, Arc::clone(&delivery), received, submitted);
+        let mut supervisor = Supervisor::new(
+            self.inner.handle_owner,
+            &work,
+            prepared,
+            Arc::clone(&delivery),
+            received,
+            submitted,
+        );
         let mut fallback = supervisor.outcome.clone();
         fallback.status = FinalStatus::Uncertain;
         fallback.diagnostics.push(Diagnostic::TransportFailed);

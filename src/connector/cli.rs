@@ -172,7 +172,7 @@ pub(super) fn overlaps_login(cli: &CliConfig, rules: &ProfileRules) -> bool {
 }
 
 /// Returns each login and configuration path, along with its target if it's a symlink.
-pub(super) fn login_paths(cli: &CliConfig, rules: &ProfileRules) -> Vec<PathBuf> {
+fn login_paths(cli: &CliConfig, rules: &ProfileRules) -> Vec<PathBuf> {
     let (variable, default) = (rules.config_variable, rules.default_dir);
     let mut paths = vec![match cli.environment.get(OsStr::new(variable)) {
         Some(path) => PathBuf::from(path),
