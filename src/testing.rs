@@ -11,14 +11,14 @@ use std::{
 
 pub(crate) fn cli_profile(
     dirs: &FixtureDirs,
-    route: fn(CliConfig) -> ConnectorConfig,
+    config: fn(CliConfig) -> ConnectorConfig,
     executable: &Path,
 ) -> Profile {
     Profile {
         id: "cli-fixture".into(),
         revision: 0,
         model: "fixture-model".into(),
-        config: route(CliConfig {
+        config: config(CliConfig {
             executable: executable.into(),
             search_path: vec!["/bin".into(), "/usr/bin".into()],
             workspace: dirs.second.clone(),
@@ -40,7 +40,7 @@ pub(crate) fn executable(dirs: &FixtureDirs, script: &str) -> std::path::PathBuf
 
 pub(crate) fn live_profile(
     provider: &str,
-    route: fn(crate::CliConfig) -> crate::ConnectorConfig,
+    config: fn(crate::CliConfig) -> crate::ConnectorConfig,
     workspace: &FixtureDirs,
 ) -> Profile {
     use std::path::PathBuf;
@@ -50,7 +50,7 @@ pub(crate) fn live_profile(
     let executable = std::env::var_os(&executable_key)
         .map(PathBuf::from)
         .unwrap_or_else(|| panic!("set {executable_key} to the CLI executable"));
-    let mut profile = cli_profile(workspace, route, &executable);
+    let mut profile = cli_profile(workspace, config, &executable);
     profile.model = std::env::var(&model_key).unwrap_or_else(|_| panic!("set {model_key}"));
     let (crate::ConnectorConfig::Claude(cli) | crate::ConnectorConfig::Qwen(cli)) =
         &mut profile.config

@@ -97,7 +97,7 @@ impl ChildPeer {
         self.inspector.signal(pid, libc::SIGINT)
     }
 
-    /// WireRecords visible descendants and forgets processes confirmed gone.
+    /// Records visible descendants and forgets processes confirmed gone.
     pub(crate) fn observe(&mut self) {
         let mut parents = Vec::new();
         if self.exit.is_none() {

@@ -66,14 +66,14 @@ struct Peer {
     next_session_result: Mutex<Option<Result<String, Error>>>,
     scope: Mutex<Option<Scope>>,
     checks: AtomicUsize,
-    route: Option<ConnectorId>,
+    id: Option<ConnectorId>,
     workers: Mutex<HashMap<WorkerKey, usize>>,
     approvals: Arc<Mutex<Vec<bool>>>,
 }
 
 impl Connector for Peer {
     fn id(&self) -> ConnectorId {
-        self.route.unwrap_or(ConnectorId::OllamaChat)
+        self.id.unwrap_or(ConnectorId::OllamaChat)
     }
 
     fn check<'a>(&'a self, profile: &'a ResolvedProfile) -> Task<'a, ConnectorCheck> {
@@ -290,10 +290,10 @@ fn terminal(
     }
 }
 
-fn connector(scripts: Vec<Script>, route: Option<ConnectorId>) -> (Client, Arc<Peer>) {
+fn connector(scripts: Vec<Script>, id: Option<ConnectorId>) -> (Client, Arc<Peer>) {
     let peer = Arc::new(Peer {
         scripts: Mutex::new(scripts.into()),
-        route,
+        id,
         ..Peer::default()
     });
     (

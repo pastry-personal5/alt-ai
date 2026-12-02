@@ -75,7 +75,7 @@ pub struct CompactOptions {
 /// Result of a native compaction attempt.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CompactOutcome {
-    /// CapabilityEvidence for the compaction operation.
+    /// Final outcome of the compaction operation.
     pub outcome: Outcome,
 }
 
