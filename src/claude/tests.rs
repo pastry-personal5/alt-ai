@@ -130,8 +130,7 @@ async fn runs_exact_text_launch_through_connector() {
         "none",
         "--tools",
         "",
-        "--model",
-        "fixture-model",
+        "--model=fixture-model",
         "--settings",
         r#"{"permissions":{"blockReadsOutsideWorkingDirectories":true}}"#,
     ];
@@ -283,6 +282,23 @@ async fn unproven_tools_are_rejected_before_prompt() {
 }
 
 #[tokio::test]
+async fn stalled_auth_probe_keeps_transport_result() {
+    let dirs = FixtureDirs::new();
+    let script = r#"
+        case "$*" in
+            --version) printf '%s\n' '2.1.333 (Claude Code)' ;;
+            'auth status') sleep 30 ;;
+        esac
+    "#;
+    let mut profile = profile(&dirs, ProfileConfig::Claude, &executable(&dirs, script));
+    profile.limits.startup = std::time::Duration::from_millis(500);
+    let report = Connector::new().check(&profile).await;
+    assert_eq!(report.transport, StageStatus::Passed);
+    assert_eq!(report.authentication, StageStatus::Unknown);
+    assert_eq!(report.provider_version.as_deref(), Some("2.1.333"));
+}
+
+#[tokio::test]
 async fn bounds_readiness_and_distinguishes_invalid_auth_output() {
     let dirs = FixtureDirs::new();
     for (version, auth, transport, authentication) in [
@@ -421,6 +437,15 @@ async fn correlates_results_and_requires_clean_exit() {
             1 << 8,
             false,
             Ok((FinalStatus::Refused, None)),
+        ),
+        (
+            format!(
+                r#"{INIT}
+{{"type":"result","session_id":"session","terminal_reason":"api_error","stop_reason":"refusal","is_error":true,"api_error_status":529}}"#
+            ),
+            1 << 8,
+            false,
+            Ok((FinalStatus::Failed, None)),
         ),
         (
             include_str!("../../tests/fixtures/cli/claude/local-interrupt.ndjson")
@@ -850,6 +875,8 @@ async fn tool_attempts_stay_private_and_execution_is_a_violation() {
     const FAILED_EXECUTION: &str = r#"{"type":"user","session_id":"session","message":{"content":[{"type":"tool_result","tool_use_id":"call2","is_error":true,"content":"PRIVATE_OUTPUT"}]},"tool_use_result":"PRIVATE_OUTPUT"}"#;
     const UNAVAILABLE: &str =
         include_str!("../../tests/fixtures/cli/claude/unavailable-tool.ndjson");
+    const BATCHED: &str = r#"{"type":"user","session_id":"session","message":{"content":[{"type":"tool_result","content":"<tool_use_error>Error: No such tool available: PRIVATE_A</tool_use_error>","is_error":true,"tool_use_id":"call"},{"type":"tool_result","content":"<tool_use_error>Error: No such tool available: PRIVATE_B</tool_use_error>","is_error":true,"tool_use_id":"call2"}]},"tool_use_result":"Error: No such tool available: PRIVATE_A"}"#;
+    const BATCHED_MISMATCH: &str = r#"{"type":"user","session_id":"session","message":{"content":[{"type":"tool_result","content":"<tool_use_error>Error: No such tool available: PRIVATE_A</tool_use_error>","is_error":true,"tool_use_id":"call"},{"type":"tool_result","content":"<tool_use_error>Error: No such tool available: PRIVATE_B</tool_use_error>","is_error":true,"tool_use_id":"call2"}]},"tool_use_result":"PRIVATE_OUTPUT"}"#;
     const SUBAGENT: &str =
         r#"{"type":"assistant","session_id":"session","parent_tool_use_id":"call"}"#;
     let success = SUCCESS.replace(
@@ -870,6 +897,18 @@ async fn tool_attempts_stay_private_and_execution_is_a_violation() {
             SUCCESS,
             FinalStatus::Completed,
             vec![Diagnostic::ToolDenied],
+        ),
+        (
+            BATCHED,
+            SUCCESS,
+            FinalStatus::Completed,
+            vec![Diagnostic::ToolDenied],
+        ),
+        (
+            BATCHED_MISMATCH,
+            SUCCESS,
+            FinalStatus::Failed,
+            vec![Diagnostic::ToolViolation],
         ),
         (
             EXECUTION,

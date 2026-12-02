@@ -236,7 +236,7 @@ claude --print --verbose --input-format text --output-format stream-json
   --include-partial-messages --no-session-persistence --safe-mode --restricted
   --setting-sources "" --strict-mcp-config --disable-slash-commands
   --permission-mode dontAsk --permission-prompts none
-  --tools <comma-separated allowed_tools, or ""> --model <model>
+  --tools <comma-separated allowed_tools, or ""> --model=<model>
   --settings <generated JSON>
 ```
 
@@ -323,7 +323,7 @@ The result must have the same session ID as the init record. A pre-init failure 
 | Successful result, then a non-zero exit or a signal | `Failed` with `TransportFailed` and provider status `Completed` |
 | Interrupt result after `stop()`, with the confirmed interrupt fields | `Cancelled` |
 | Interrupt result when `stop()` wasn't called | `Failed` |
-| Error result with `terminal_reason: api_error` and `stop_reason: refusal`, absent a recognized HTTP status | `Refused` |
+| Error result with `terminal_reason: api_error` and `stop_reason: refusal`, with no HTTP status | `Refused` |
 | Structured API status `429` | `Failed` with `RateLimited` |
 | Structured API status `401` or `403` | `Failed` with `AuthenticationFailed` |
 | Any other error result | `Failed` |

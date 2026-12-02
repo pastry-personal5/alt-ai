@@ -24,6 +24,8 @@ fn environment() -> Vec<(OsString, OsString)> {
 
 fn arguments(model: &str) -> Vec<OsString> {
     let settings = json!({"permissions":{"blockReadsOutsideWorkingDirectories":true}}).to_string();
+    // One token keeps a model ID that starts with `-` from parsing as a flag.
+    let model_arg = format!("--model={model}");
     [
         "--print",
         "--verbose",
@@ -45,8 +47,7 @@ fn arguments(model: &str) -> Vec<OsString> {
         "none",
         "--tools",
         "",
-        "--model",
-        model,
+        &model_arg,
         "--settings",
         &settings,
     ]
@@ -87,6 +88,7 @@ impl Adapter for Claude {
 
     fn check<'a>(&'a self, profile: &'a ResolvedProfile) -> Task<'a, AdapterCheck> {
         Box::pin(async move {
+            let started = std::time::Instant::now();
             let version = version(profile).await;
             let mut report = CheckReport {
                 transport: if version.is_some() {
@@ -103,7 +105,16 @@ impl Adapter for Claude {
                 ..CheckReport::default()
             };
             if report.transport == StageStatus::Passed {
-                report.authentication = authentication(profile).await;
+                // Finish before the caller's startup timeout so a stalled probe keeps the report.
+                let budget = profile
+                    .profile
+                    .limits
+                    .startup
+                    .saturating_sub(started.elapsed())
+                    / 2;
+                report.authentication = tokio::time::timeout(budget, authentication(profile))
+                    .await
+                    .unwrap_or(StageStatus::Unknown);
             }
             AdapterCheck {
                 report,
@@ -200,7 +211,19 @@ impl ClaudeExchange {
         let Some(blocks) = frame["message"]["content"].as_array() else {
             return RecordKind::Other;
         };
-        for block in blocks.iter().filter(|block| block["type"] == "tool_result") {
+        let results: Vec<_> = blocks
+            .iter()
+            .filter(|block| block["type"] == "tool_result")
+            .collect();
+        // The frame-level copy names one message even when results are batched.
+        let summary_matches = results.iter().any(|block| {
+            block["content"].as_str().and_then(|content| {
+                content
+                    .strip_prefix("<tool_use_error>")?
+                    .strip_suffix("</tool_use_error>")
+            }) == frame["tool_use_result"].as_str()
+        });
+        for block in results {
             let id = &block["tool_use_id"];
             // An executed tool can also fail. Trust only the CLI's verified
             // unavailable-tool record as proof that the tool did not run.
@@ -215,7 +238,7 @@ impl ClaudeExchange {
                     message
                         .strip_prefix("Error: No such tool available: ")
                         .is_some_and(|name| !name.is_empty())
-                        && frame["tool_use_result"] == message
+                        && summary_matches
                 });
             if !unavailable {
                 return RecordKind::Violation;
@@ -313,7 +336,7 @@ impl ClaudeExchange {
             (true, "api_error") => match frame["api_error_status"].as_u64() {
                 Some(429) => (FinalStatus::Failed, Some(Diagnostic::RateLimited)),
                 Some(401 | 403) => (FinalStatus::Failed, Some(Diagnostic::AuthenticationFailed)),
-                _ if frame["stop_reason"] == "refusal" => (FinalStatus::Refused, None),
+                None if frame["stop_reason"] == "refusal" => (FinalStatus::Refused, None),
                 _ => (FinalStatus::Failed, None),
             },
             (true, _) => (FinalStatus::Failed, None),
