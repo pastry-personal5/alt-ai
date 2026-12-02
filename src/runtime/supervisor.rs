@@ -348,13 +348,13 @@ impl Supervisor {
                 Flow::Approval(allow)
             }
             ConnectorEventKind::Tool { name, status } if !self.terminal_seen => {
-                if self.tool_allowed(&name) {
+                if self.tool_visible(&name) {
                     self.event(Event::Tool { name, status });
                 }
                 Flow::Progress
             }
             ConnectorEventKind::Denied { tool } if !self.terminal_seen => {
-                self.tool_denied(tool.filter(|name| self.tool_allowed(name)));
+                self.tool_denied(tool.filter(|name| self.tool_visible(name)));
                 Flow::Progress
             }
             ConnectorEventKind::Violation => {
@@ -397,6 +397,11 @@ impl Supervisor {
         self.profile
             .policy()
             .is_some_and(|policy| policy.allowed_tools.contains(name))
+    }
+
+    /// Managed connectors only name tools from the CLI's registered inventory.
+    fn tool_visible(&self, name: &str) -> bool {
+        crate::connector::managed_tools(&self.profile.profile.config) || self.tool_allowed(name)
     }
 
     fn tool_denied(&mut self, name: Option<String>) {

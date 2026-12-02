@@ -1,7 +1,9 @@
 //! Claude Code print mode over stdio.
 
-use super::cli::{ProfileRules, login_paths, resolve_cli, restrict_cli};
-use crate::CliConfig;
+use super::cli::{
+    ProfileRules, join_prompt, login_paths, overlaps_login, resolve_cli, restrict_cli,
+};
+use crate::ClaudeConfig;
 use crate::{
     CheckReport, ConnectorId, Diagnostic, Error, FinalStatus, OutputMode, Part, StageStatus,
     ToolStatus,
@@ -34,8 +36,11 @@ fn environment() -> Vec<(OsString, OsString)> {
         .collect()
 }
 
-fn arguments(model: &str, tools: &BTreeSet<String>, settings: &Value) -> Vec<OsString> {
-    let tools = tools
+fn arguments(model: &str, config: &ClaudeConfig, settings: &Value) -> Vec<OsString> {
+    let tools = config
+        .cli
+        .policy
+        .allowed_tools
         .iter()
         .map(String::as_str)
         .collect::<Vec<_>>()
@@ -43,7 +48,7 @@ fn arguments(model: &str, tools: &BTreeSet<String>, settings: &Value) -> Vec<OsS
     let settings = settings.to_string();
     // One token keeps a model ID that starts with `-` from parsing as a flag.
     let model_arg = format!("--model={model}");
-    [
+    let mut arguments = vec![
         "--print",
         "--verbose",
         "--input-format",
@@ -62,15 +67,23 @@ fn arguments(model: &str, tools: &BTreeSet<String>, settings: &Value) -> Vec<OsS
         "dontAsk",
         "--permission-prompts",
         "none",
-        "--tools",
-        &tools,
-        &model_arg,
-        "--settings",
-        &settings,
-    ]
-    .into_iter()
-    .map(Into::into)
-    .collect()
+    ];
+    if config.prompt_commands {
+        arguments.retain(|argument| *argument != "--disable-slash-commands");
+    }
+    // Without `--tools`, managed policy chooses the inventory.
+    if !config.managed_tools {
+        arguments.extend(["--tools", &tools]);
+    }
+    arguments.extend([model_arg.as_str(), "--settings", &settings]);
+    arguments.into_iter().map(Into::into).collect()
+}
+
+fn config(profile: &ResolvedProfile) -> &ClaudeConfig {
+    let crate::ConnectorConfig::Claude(config) = &profile.profile.config else {
+        unreachable!("runtime selected the Claude connector");
+    };
+    config
 }
 
 async fn version(profile: &ResolvedProfile) -> Option<(String, Version)> {
@@ -149,11 +162,23 @@ async fn check_profile(profile: &ResolvedProfile, proven: &ProvenTools) -> Conne
         } else {
             StageStatus::Failed
         },
-        tools: tool_stage(
-            profile.policy().expect("CLI policy"),
-            version.as_ref().map(|(_, version)| *version),
-            proven,
-        ),
+        // Managed tools are live, but their policy can't be proven before dispatch.
+        // A nonempty `allowed_tools` is always withheld, so it falls through to `Failed`.
+        tools: if config(profile).managed_tools
+            && profile
+                .policy()
+                .expect("CLI policy")
+                .allowed_tools
+                .is_empty()
+        {
+            StageStatus::Unknown
+        } else {
+            tool_stage(
+                profile.policy().expect("CLI policy"),
+                version.as_ref().map(|(_, version)| *version),
+                proven,
+            )
+        },
         provider_version: version.map(|(number, _)| number),
         ..CheckReport::default()
     };
@@ -201,18 +226,18 @@ fn open_print(turn: Turn, settings: &Value) -> Result<Box<dyn Exchange>, Diagnos
     {
         return Err(Diagnostic::TransportFailed);
     }
-    let prompt =
-        prompt(&turn.request, limits.request_bytes).map_err(|_| Diagnostic::TransportFailed)?;
+    let config = config(&turn.profile);
+    let prompt = prompt(config, &turn.request, limits.request_bytes)
+        .map_err(|_| Diagnostic::TransportFailed)?;
     let cleanup = limits
         .cleanup
         .choose(turn.request.limits.cleanup)
         .map_err(|_| Diagnostic::TransportFailed)?
         * 3
         / 4;
-    let tools = &turn.profile.policy().expect("CLI policy").allowed_tools;
     let pipe = CliPipe::spawn(
         launch(&turn.profile, &environment()),
-        &arguments(&turn.model, tools, settings),
+        &arguments(&turn.model, config, settings),
     )
     .map_err(|_| Diagnostic::TransportFailed)?;
     Ok(Box::new(ClaudeExchange::new(pipe, turn, prompt, cleanup)))
@@ -234,6 +259,8 @@ struct ClaudeExchange {
     registered_tools: BTreeSet<String>,
     calls: HashMap<String, ToolCall>,
     violation: bool,
+    /// Claude's managed policy chooses the registered inventory.
+    managed: bool,
 }
 
 const MAX_TOOL_CALLS: usize = 4096;
@@ -294,6 +321,7 @@ impl ClaudeExchange {
             registered_tools: BTreeSet::new(),
             calls: HashMap::new(),
             violation: false,
+            managed: config(&turn.profile).managed_tools,
         }
     }
 
@@ -496,15 +524,29 @@ impl ClaudeExchange {
                 return Ok(ConnectorEventKind::Violation);
             }
             for name in tools {
-                let Some(name) = name
-                    .as_str()
-                    .filter(|name| self.allowed_tools.contains(*name))
+                let Some(name) = tool_field(name)
+                    .filter(|name| self.managed || self.allowed_tools.contains(*name))
                 else {
                     return Ok(ConnectorEventKind::Violation);
                 };
                 self.registered_tools.insert(name.to_owned());
             }
+            if self.managed {
+                // Reconcile completion against the inventory Claude registered.
+                self.allowed_tools = self.registered_tools.clone();
+            }
             return Ok(ConnectorEventKind::Accepted);
+        }
+        if self.managed
+            && kind == "system"
+            && matches!(
+                frame["subtype"].as_str(),
+                Some("hook_started" | "hook_progress" | "hook_response")
+            )
+            && frame["parent_tool_use_id"].is_null()
+        {
+            // Hook payloads can hold command output, so only their activity is reported.
+            return Ok(ConnectorEventKind::Progress);
         }
         if !frame["parent_tool_use_id"].is_null()
             || (kind == "system"
@@ -735,44 +777,55 @@ const PROFILE_RULES: ProfileRules = ProfileRules {
     unset_default: true,
 };
 
-pub(super) fn resolve_config(config: &mut CliConfig) -> Result<(), Error> {
-    resolve_cli(config)?;
-    restrict_cli(config, &PROFILE_RULES)
+pub(super) fn resolve_config(config: &mut ClaudeConfig) -> Result<(), Error> {
+    if config.prompt_commands && !config.managed_tools {
+        return Err(Error::InvalidProfile);
+    }
+    resolve_cli(&mut config.cli)?;
+    restrict_cli(&mut config.cli, &PROFILE_RULES)?;
+    // Managed tools can read the workspace even though `allowed_tools` is empty.
+    if config.managed_tools && overlaps_login(&config.cli, &PROFILE_RULES) {
+        return Err(Error::InvalidProfile);
+    }
+    Ok(())
 }
 
-pub(super) fn protected_paths(config: &CliConfig) -> Vec<PathBuf> {
-    login_paths(config, &PROFILE_RULES)
+pub(super) fn protected_paths(config: &ClaudeConfig) -> Vec<PathBuf> {
+    login_paths(&config.cli, &PROFILE_RULES)
 }
 
 pub(super) fn launch<'a>(
     profile: &'a ResolvedProfile,
     overlay: &'a [(OsString, OsString)],
 ) -> ProcessLaunch<'a> {
-    let crate::ConnectorConfig::Claude(cli) = &profile.profile.config else {
-        unreachable!("runtime selected the Claude connector");
-    };
     ProcessLaunch {
-        cli,
+        cli: &config(profile).cli,
         limits: &profile.profile.limits,
         overlay,
         final_variable: None,
     }
 }
 
-fn prompt(request: &crate::Request, limit: usize) -> Result<String, Error> {
-    let prompt = joined_prompt(request, limit.min(10 * 1024 * 1024))?;
+fn prompt(config: &ClaudeConfig, request: &crate::Request, limit: usize) -> Result<String, Error> {
+    let limit = limit.min(10 * 1024 * 1024);
+    let prompt = if config.prompt_commands {
+        join_prompt(request, limit)?
+    } else {
+        joined_prompt(request, limit)?
+    };
     // Print mode exits before init on empty input, which would surface as Uncertain.
-    if prompt_start(&prompt).is_empty() || prompt.contains('@') {
+    if prompt_start(&prompt).is_empty() || (!config.prompt_commands && prompt.contains('@')) {
         return Err(Error::InvalidRequest);
     }
     Ok(prompt)
 }
 
 pub(super) fn validate_request(
+    config: &ClaudeConfig,
     request: &crate::Request,
     size: usize,
     limit: usize,
 ) -> Result<usize, Error> {
-    prompt(request, limit)?;
+    prompt(config, request, limit)?;
     account_prompt(request, size, limit)
 }

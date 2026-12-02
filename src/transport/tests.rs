@@ -839,7 +839,7 @@ fn claude_profile(dirs: &FixtureDirs, environment: &[(&str, &str)]) -> ResolvedP
         .iter()
         .map(|(name, value)| (name.into(), value.into()))
         .collect();
-    profile.config = ConnectorConfig::Claude(cli);
+    profile.config = ConnectorConfig::Claude(cli.into());
     ResolvedProfile::resolve(&profile).unwrap()
 }
 

@@ -12,6 +12,7 @@ Defines terms used in alt-ai code, rustdoc, and documentation.
 | Transport | The I/O layer or the readiness stage that checks transport compatibility. |
 | Profile and scope | Caller configuration for a connector, and the identity derived from its resolution for evidence, sessions, and worker reuse. |
 | Request, operation, and turn | Caller input, the in-flight handle, and a provider-side prompt-and-response cycle, respectively. |
+| Managed tools and prompt commands | Claude profile opt-ins. With managed tools, Claude Code's administrator policy chooses tools and hooks; with prompt commands, prompts can include `@` mentions and slash commands. Tools-off is the default. |
 | Exchange and wire record | Connector conversation with the provider and a bounded protocol unit handled by the transport. Keep provider-defined framing and field names in protocol descriptions. |
 | Connector event and event | A connector's report to the runtime and the public update delivered by `EventStream`, respectively. |
 | Outcome and diagnostic | The final operation report and a sanitized typed reason attached to it. `Operation::result` returns an `Outcome`. |

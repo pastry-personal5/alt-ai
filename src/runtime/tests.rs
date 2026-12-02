@@ -389,7 +389,7 @@ fn request_byte_boundaries_include_cli_separators_and_schema() {
         ),
         (
             Profile {
-                config: ConnectorConfig::Claude(config.cli.clone()),
+                config: ConnectorConfig::Claude(config.cli.clone().into()),
                 ..codex.clone()
             },
             6,
@@ -1454,7 +1454,7 @@ async fn limits_cli_messages_before_admission() {
     // No CLI connector is registered, so a valid request gets `ConnectorUnavailable`.
     let (client, _) = client(Vec::new(), None);
     let dirs = crate::testing::FixtureDirs::new();
-    let profiles = [ConnectorConfig::Claude, ConnectorConfig::Qwen].map(|config| {
+    let profiles = [crate::testing::claude, ConnectorConfig::Qwen].map(|config| {
         let ConnectorConfig::Codex(codex) = cli_profile().config else {
             unreachable!()
         };

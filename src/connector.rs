@@ -150,7 +150,8 @@ pub(crate) fn resolve_config(config: &mut ConnectorConfig) -> Result<Option<Path
 
 pub(crate) fn policy(config: &ConnectorConfig) -> Option<&CliPolicy> {
     match config {
-        ConnectorConfig::Claude(cli) | ConnectorConfig::Qwen(cli) => Some(&cli.policy),
+        ConnectorConfig::Claude(claude) => Some(&claude.cli.policy),
+        ConnectorConfig::Qwen(cli) => Some(&cli.policy),
         ConnectorConfig::Codex(codex) => Some(&codex.cli.policy),
         ConnectorConfig::Ollama(_) => None,
         #[cfg(test)]
@@ -161,7 +162,7 @@ pub(crate) fn policy(config: &ConnectorConfig) -> Option<&CliPolicy> {
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn protected_paths(config: &ConnectorConfig) -> Vec<PathBuf> {
     match config {
-        ConnectorConfig::Claude(cli) => claude::protected_paths(cli),
+        ConnectorConfig::Claude(config) => claude::protected_paths(config),
         ConnectorConfig::Qwen(cli) => qwen::protected_paths(cli),
         ConnectorConfig::Codex(_) | ConnectorConfig::Ollama(_) => Vec::new(),
         #[cfg(test)]
@@ -209,12 +210,17 @@ pub(crate) fn validate_request(
     limit: usize,
 ) -> Result<usize, Error> {
     match config {
-        ConnectorConfig::Claude(_) => claude::validate_request(request, size, limit),
+        ConnectorConfig::Claude(config) => claude::validate_request(config, request, size, limit),
         ConnectorConfig::Qwen(_) => qwen::validate_request(request, size, limit),
         ConnectorConfig::Codex(_) | ConnectorConfig::Ollama(_) => Ok(size),
         #[cfg(test)]
         ConnectorConfig::Echo => Ok(size),
     }
+}
+
+/// Whether the CLI's own policy chooses the tools whose events reach the caller.
+pub(crate) fn managed_tools(config: &ConnectorConfig) -> bool {
+    matches!(config, ConnectorConfig::Claude(claude) if claude.managed_tools)
 }
 
 pub(crate) fn requires_terminal_on_stop_timeout(config: &ConnectorConfig) -> bool {

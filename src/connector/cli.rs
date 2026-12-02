@@ -7,6 +7,15 @@ use std::{
 };
 
 pub(crate) fn joined_prompt(request: &Request, limit: usize) -> Result<String, Error> {
+    let prompt = join_prompt(request, limit)?;
+    if prompt_start(&prompt).starts_with('/') {
+        return Err(Error::InvalidRequest);
+    }
+    Ok(prompt)
+}
+
+/// Joins user-role text without rejecting a leading slash command.
+pub(super) fn join_prompt(request: &Request, limit: usize) -> Result<String, Error> {
     let mut prompt = String::new();
     for (index, message) in request.messages.iter().enumerate() {
         if message.role != Role::User {
@@ -20,9 +29,6 @@ pub(crate) fn joined_prompt(request: &Request, limit: usize) -> Result<String, E
                 append(&mut prompt, text, limit)?;
             }
         }
-    }
-    if prompt_start(&prompt).starts_with('/') {
-        return Err(Error::InvalidRequest);
     }
     Ok(prompt)
 }
@@ -152,12 +158,17 @@ pub(super) fn restrict_cli(cli: &mut CliConfig, rules: &ProfileRules) -> Result<
             *value = path.into_os_string();
         }
     }
-    let overlaps =
-        |path: &PathBuf| cli.workspace.starts_with(path) || path.starts_with(&cli.workspace);
-    if !cli.policy.allowed_tools.is_empty() && login_paths(cli, rules).iter().any(overlaps) {
+    if !cli.policy.allowed_tools.is_empty() && overlaps_login(cli, rules) {
         return Err(Error::InvalidProfile);
     }
     Ok(())
+}
+
+/// Whether the workspace contains, or lies within, a login or configuration path.
+pub(super) fn overlaps_login(cli: &CliConfig, rules: &ProfileRules) -> bool {
+    login_paths(cli, rules)
+        .iter()
+        .any(|path| cli.workspace.starts_with(path) || path.starts_with(&cli.workspace))
 }
 
 /// Returns each login and configuration path, along with its target if it's a symlink.

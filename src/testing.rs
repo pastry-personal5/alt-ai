@@ -9,6 +9,11 @@ use std::{
     },
 };
 
+/// Tools-off Claude settings for fixtures.
+pub(crate) fn claude(cli: CliConfig) -> ConnectorConfig {
+    ConnectorConfig::Claude(cli.into())
+}
+
 pub(crate) fn cli_profile(
     dirs: &FixtureDirs,
     config: fn(CliConfig) -> ConnectorConfig,
@@ -52,8 +57,8 @@ pub(crate) fn live_profile(
         .unwrap_or_else(|| panic!("set {executable_key} to the CLI executable"));
     let mut profile = cli_profile(workspace, config, &executable);
     profile.model = std::env::var(&model_key).unwrap_or_else(|_| panic!("set {model_key}"));
-    let (crate::ConnectorConfig::Claude(cli) | crate::ConnectorConfig::Qwen(cli)) =
-        &mut profile.config
+    let (crate::ConnectorConfig::Claude(crate::ClaudeConfig { cli, .. })
+    | crate::ConnectorConfig::Qwen(cli)) = &mut profile.config
     else {
         unreachable!();
     };

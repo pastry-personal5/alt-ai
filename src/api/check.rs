@@ -55,6 +55,9 @@ pub struct CheckReport {
     /// Whether each allowed tool is proven for the observed CLI version.
     ///
     /// CLI connectors separately check the effective policy before dispatch.
+    /// A Claude profile with `managed_tools` and an empty `allowed_tools`
+    /// reports `Unknown`: its tools are live, but Claude's policy can't be
+    /// proven before dispatch.
     pub tools: StageStatus,
     /// Provider version observed during the connector check.
     pub provider_version: Option<String>,

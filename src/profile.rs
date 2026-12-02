@@ -114,7 +114,7 @@ mod tests {
             revision: 1,
             model: "model".into(),
             config: match provider {
-                Provider::Claude => ConnectorConfig::Claude(cli),
+                Provider::Claude => ConnectorConfig::Claude(cli.into()),
                 Provider::Qwen => ConnectorConfig::Qwen(cli),
                 _ => ConnectorConfig::Codex(CodexConfig {
                     cli,
@@ -133,7 +133,8 @@ mod tests {
 
     fn environment(profile: &ResolvedProfile) -> &BTreeMap<OsString, OsString> {
         match &profile.profile.config {
-            ConnectorConfig::Claude(cli) | ConnectorConfig::Qwen(cli) => &cli.environment,
+            ConnectorConfig::Claude(crate::ClaudeConfig { cli, .. })
+            | ConnectorConfig::Qwen(cli) => &cli.environment,
             _ => unreachable!(),
         }
     }

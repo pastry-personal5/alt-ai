@@ -44,6 +44,37 @@ pub struct CliPolicy {
     pub allow_persistence: bool,
 }
 
+/// Claude Code print-mode settings.
+///
+/// The default for both opt-ins is `false`, which keeps the tools-off text launch.
+#[derive(Clone, Eq, Hash, PartialEq)]
+pub struct ClaudeConfig {
+    /// Common CLI launch configuration. Keep `policy.allowed_tools` empty;
+    /// otherwise the prompt is withheld with `ToolUnavailable`.
+    pub cli: CliConfig,
+    /// Opts in to tools and hooks chosen by Claude Code's managed policy.
+    ///
+    /// Claude decides which tools run and which hooks execute. They can read
+    /// or edit files, reach the network, and run commands with the launching
+    /// account's access. The workspace must not overlap Claude's login paths.
+    /// See the user guide's security warnings before enabling this.
+    pub managed_tools: bool,
+    /// Passes `@` file mentions and leading slash commands to Claude instead of
+    /// rejecting the request. Requires `managed_tools`.
+    pub prompt_commands: bool,
+}
+
+impl From<CliConfig> for ClaudeConfig {
+    /// Tools-off settings with both opt-ins disabled.
+    fn from(cli: CliConfig) -> Self {
+        Self {
+            cli,
+            managed_tools: false,
+            prompt_commands: false,
+        }
+    }
+}
+
 /// Settings for launching Codex App Server for one-shot text.
 ///
 /// A connector can reuse a process for the same resolved profile and model.
@@ -95,7 +126,7 @@ pub enum ConnectorConfig {
     /// Qwen Code ACP profile.
     Qwen(CliConfig),
     /// Claude Code print-mode profile.
-    Claude(CliConfig),
+    Claude(ClaudeConfig),
     /// Codex App Server profile.
     Codex(CodexConfig),
     /// Ollama native chat profile.

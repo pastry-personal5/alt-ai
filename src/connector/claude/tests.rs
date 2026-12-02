@@ -38,13 +38,13 @@ async fn runs_exact_text_launch_through_connector() {
         printf '%s\n' '{INIT}' '{DELTA}' '{SUCCESS}'
     "#
     );
-    let mut profile = profile(&dirs, ConnectorConfig::Claude, &executable(&dirs, &script));
+    let mut profile = profile(&dirs, crate::testing::claude, &executable(&dirs, &script));
     let client = Client::new();
     assert_eq!(
         client.check(&profile).await.authentication,
         StageStatus::Failed
     );
-    let ConnectorConfig::Claude(cli) = &mut profile.config else {
+    let ConnectorConfig::Claude(ClaudeConfig { cli, .. }) = &mut profile.config else {
         unreachable!();
     };
     cli.environment
@@ -166,11 +166,11 @@ async fn rejects_credentials_and_reserved_environment_before_spawn() {
 
     let dirs = FixtureDirs::new();
     let script = "touch launched";
-    let profile = profile(&dirs, ConnectorConfig::Claude, &executable(&dirs, script));
+    let profile = profile(&dirs, crate::testing::claude, &executable(&dirs, script));
     let client = Client::with_credentials(std::sync::Arc::new(UnusedResolver));
     for key in [None, Some("ANTHROPIC_BASE_URL"), Some("NODE_OPTIONS")] {
         let mut profile = profile.clone();
-        let ConnectorConfig::Claude(cli) = &mut profile.config else {
+        let ConnectorConfig::Claude(ClaudeConfig { cli, .. }) = &mut profile.config else {
             unreachable!()
         };
         if let Some(key) = key {
@@ -196,7 +196,7 @@ async fn distinguishes_failed_spawn_from_unconfirmed_dispatch() {
     let dirs = FixtureDirs::new();
     let cli = executable(&dirs, "cat > prompt");
     fs::write(&cli, "#!/nonexistent-alt-ai-fixture-interpreter\n").unwrap();
-    let profile = profile(&dirs, ConnectorConfig::Claude, &cli);
+    let profile = profile(&dirs, crate::testing::claude, &cli);
     let rejected = client
         .run(profile.clone(), Request::text("fixture"))
         .await
@@ -230,7 +230,7 @@ async fn streams_before_the_cli_writes_its_result() {
         printf '%s\n' '{SUCCESS}'
         "#
     );
-    let profile = profile(&dirs, ConnectorConfig::Claude, &executable(&dirs, &script));
+    let profile = profile(&dirs, crate::testing::claude, &executable(&dirs, &script));
     let operation = Client::test_connector(Claude)
         .run(profile, Request::text("fixture"))
         .await
@@ -258,7 +258,7 @@ async fn unproven_tools_are_rejected_before_prompt() {
             *) touch launched; exit 1 ;;
         esac
     "#;
-    let mut profile = profile(&dirs, ConnectorConfig::Claude, &executable(&dirs, script));
+    let mut profile = profile(&dirs, crate::testing::claude, &executable(&dirs, script));
     for tool in [
         "Read",
         "Grep",
@@ -295,7 +295,7 @@ async fn stalled_auth_probe_keeps_transport_result() {
             'auth status') sleep 30 ;;
         esac
     "#;
-    let mut profile = profile(&dirs, ConnectorConfig::Claude, &executable(&dirs, script));
+    let mut profile = profile(&dirs, crate::testing::claude, &executable(&dirs, script));
     // Leave room for the version probe to finish under parallel test load.
     profile.limits.startup = Duration::from_secs(2);
     let report = Client::new().check(&profile).await;
@@ -336,7 +336,7 @@ async fn bounds_readiness_and_distinguishes_invalid_auth_output() {
             esac
         "#
         );
-        let mut profile = profile(&dirs, ConnectorConfig::Claude, &executable(&dirs, &script));
+        let mut profile = profile(&dirs, crate::testing::claude, &executable(&dirs, &script));
         profile.limits.record_bytes = 32;
         let report = Client::new().check(&profile).await;
         assert_eq!(report.transport, transport);
@@ -356,7 +356,7 @@ async fn correlates_results_and_requires_clean_exit() {
     let dirs = FixtureDirs::new();
     let profile = ResolvedProfile::resolve(&profile(
         &dirs,
-        ConnectorConfig::Claude,
+        crate::testing::claude,
         Path::new("/bin/sh"),
     ))
     .unwrap();
@@ -543,7 +543,7 @@ async fn invalid_frames_cannot_be_rescued_by_a_later_terminal() {
         format!("'{INIT}' '{SUCCESS}' '{DELTA}'"),
     ] {
         let script = format!("cat > /dev/null\nprintf '%s\\n' {records}");
-        let profile = profile(&dirs, ConnectorConfig::Claude, &executable(&dirs, &script));
+        let profile = profile(&dirs, crate::testing::claude, &executable(&dirs, &script));
         let outcome = Client::new()
             .run(profile, Request::text("fixture"))
             .await
@@ -560,7 +560,7 @@ async fn invalid_frames_cannot_be_rescued_by_a_later_terminal() {
 async fn preserves_provider_status_when_the_cli_exits_unsuccessfully() {
     let dirs = FixtureDirs::new();
     let script = format!("cat > /dev/null\nprintf '%s\\n' '{INIT}' '{SUCCESS}'\nexit 1");
-    let profile = profile(&dirs, ConnectorConfig::Claude, &executable(&dirs, &script));
+    let profile = profile(&dirs, crate::testing::claude, &executable(&dirs, &script));
     let outcome = Client::new()
         .run(profile, Request::text("fixture"))
         .await
@@ -578,7 +578,7 @@ async fn candidate_success_requires_exit_before_the_stop_deadline() {
     let script = format!(
         "cat > /dev/null\nprintf '%s\\n' '{INIT}' '{SUCCESS}'\nexec 1>&-\nexec /bin/sleep 30"
     );
-    let mut profile = profile(&dirs, ConnectorConfig::Claude, &executable(&dirs, &script));
+    let mut profile = profile(&dirs, crate::testing::claude, &executable(&dirs, &script));
     profile.limits.no_progress = Duration::from_millis(250);
     profile.limits.stop_wait.default = Duration::from_millis(100);
     profile.limits.cleanup.default = Duration::from_millis(500);
@@ -635,7 +635,7 @@ async fn cancel_reconciles_matching_results_and_times_out_without_one() {
             ' '{INIT}' '{DELTA}' '{terminal}'
             "#
         );
-        let mut profile = profile(&dirs, ConnectorConfig::Claude, &executable(&dirs, &script));
+        let mut profile = profile(&dirs, crate::testing::claude, &executable(&dirs, &script));
         profile.limits.stop_wait.default = Duration::from_millis(250);
         profile.limits.cleanup.default = Duration::from_millis(500);
         let operation = Client::new()
@@ -661,9 +661,9 @@ async fn cancel_reconciles_matching_results_and_times_out_without_one() {
 async fn claude_text_live() {
     let client = Client::new();
     let dirs = FixtureDirs::new();
-    let mut profile = crate::testing::live_profile("CLAUDE", ConnectorConfig::Claude, &dirs);
+    let mut profile = crate::testing::live_profile("CLAUDE", crate::testing::claude, &dirs);
     crate::testing::live_text(&client, &profile).await;
-    let ConnectorConfig::Claude(cli) = &mut profile.config else {
+    let ConnectorConfig::Claude(ClaudeConfig { cli, .. }) = &mut profile.config else {
         unreachable!()
     };
     let default_config = cli.login_home.join(".claude");
@@ -712,7 +712,7 @@ async fn claude_text_live() {
 async fn claude_text_tools_off_live() {
     let client = Client::new();
     let dirs = FixtureDirs::new();
-    let mut profile = crate::testing::live_profile("CLAUDE", ConnectorConfig::Claude, &dirs);
+    let mut profile = crate::testing::live_profile("CLAUDE", crate::testing::claude, &dirs);
     profile.limits.no_progress = Duration::from_secs(20);
     profile.limits.wall_time.default = Duration::from_secs(45);
     for prompt in ["/help", " \n/help", "@synthetic.txt", "read @synthetic.txt"] {
@@ -805,7 +805,7 @@ async fn waits_for_first_poll_before_sending_prompt() {
     );
     let profile = ResolvedProfile::resolve(&profile(
         &dirs,
-        ConnectorConfig::Claude,
+        crate::testing::claude,
         &executable(&dirs, &script),
     ))
     .unwrap();
@@ -854,7 +854,7 @@ async fn unexpected_init_registrations_are_violations() {
             printf '%s\n' '{init}' '{SUCCESS}'
         "#
         );
-        let profile = profile(&dirs, ConnectorConfig::Claude, &executable(&dirs, &script));
+        let profile = profile(&dirs, crate::testing::claude, &executable(&dirs, &script));
         let client = Client::test_connector(Claude);
         let outcome = client
             .run(profile, Request::text("fixture"))
@@ -941,7 +941,7 @@ async fn tool_attempts_stay_private_and_execution_is_a_violation() {
              if [ -n '{record}' ]; then printf '%s\\n' '{record}'; fi;\n\
              printf '%s\\n' '{terminal}'"
         );
-        let profile = profile(&dirs, ConnectorConfig::Claude, &executable(&dirs, &script));
+        let profile = profile(&dirs, crate::testing::claude, &executable(&dirs, &script));
         let operation = Client::new()
             .run(profile, Request::text("fixture"))
             .await
@@ -987,7 +987,7 @@ impl Connector for ScriptedClaude {
 }
 
 fn set_tools(profile: &mut crate::Profile, tools: &[&str]) {
-    let ConnectorConfig::Claude(cli) = &mut profile.config else {
+    let ConnectorConfig::Claude(ClaudeConfig { cli, .. }) = &mut profile.config else {
         unreachable!();
     };
     cli.policy.allowed_tools = tools.iter().map(|&name| name.to_owned()).collect();
@@ -1011,7 +1011,7 @@ async fn scripted_tool_run(records: &[&str], tools: &[&str]) -> (crate::Outcome,
         "#,
         shell_records(records),
     );
-    let mut profile = profile(&dirs, ConnectorConfig::Claude, &executable(&dirs, &script));
+    let mut profile = profile(&dirs, crate::testing::claude, &executable(&dirs, &script));
     set_tools(&mut profile, tools);
     let op = Client::test_connector(ScriptedClaude)
         .run(profile, Request::text("fixture"))
@@ -1225,7 +1225,7 @@ async fn scripted_tool_admission_uses_the_resolved_launch_context() {
             printf '%s\n' '{INIT}' '{SUCCESS}'
             "#
         );
-        let mut profile = profile(&dirs, ConnectorConfig::Claude, &executable(&dirs, &script));
+        let mut profile = profile(&dirs, crate::testing::claude, &executable(&dirs, &script));
         set_tools(&mut profile, tools);
         let client = Client::test_connector(ScriptedClaude);
         assert_eq!(client.check(&profile).await.tools, stage);
@@ -1308,7 +1308,7 @@ async fn reconciles_cancellation_during_tool_call() {
         ' '{init}' '{proposal}' '{CANCELLED}'
         "#
     );
-    let mut profile = profile(&dirs, ConnectorConfig::Claude, &executable(&dirs, &script));
+    let mut profile = profile(&dirs, crate::testing::claude, &executable(&dirs, &script));
     set_tools(&mut profile, &["Read"]);
     let operation = Client::test_connector(ScriptedClaude)
         .run(profile, Request::text("fixture"))
@@ -1338,7 +1338,7 @@ async fn stalled_tool_version_probe_rejects_before_print() {
         touch launched
         cat > prompt
     "#;
-    let mut profile = profile(&dirs, ConnectorConfig::Claude, &executable(&dirs, script));
+    let mut profile = profile(&dirs, crate::testing::claude, &executable(&dirs, script));
     profile.limits.startup = Duration::from_millis(500);
     set_tools(&mut profile, &["Read"]);
     let client = Client::test_connector(ScriptedClaude);
@@ -1372,7 +1372,7 @@ async fn late_tool_activity_interrupts_and_reconciles_the_child() {
         ' '{INIT}' '{SUCCESS}' '{LATE_TOOL}'
         "#
     );
-    let mut profile = profile(&dirs, ConnectorConfig::Claude, &executable(&dirs, &script));
+    let mut profile = profile(&dirs, crate::testing::claude, &executable(&dirs, &script));
     profile.limits.stop_wait.default = Duration::from_secs(1);
     set_tools(&mut profile, &["Read"]);
     let outcome = Client::test_connector(ScriptedClaude)
@@ -1385,4 +1385,245 @@ async fn late_tool_activity_interrupts_and_reconciles_the_child() {
     assert_eq!(outcome.status, FinalStatus::Failed);
     assert_eq!(outcome.provider_status, Some(FinalStatus::Completed));
     assert_eq!(outcome.diagnostics, [Diagnostic::ToolViolation]);
+}
+
+fn opt_in(profile: &mut crate::Profile, prompt_commands: bool) {
+    let ConnectorConfig::Claude(config) = &mut profile.config else {
+        unreachable!();
+    };
+    config.managed_tools = true;
+    config.prompt_commands = prompt_commands;
+}
+
+/// The exact opt-in launch: the tools-off list without `--tools`, and
+/// without `--disable-slash-commands` when prompt commands are on.
+fn managed_arguments(prompt_commands: bool) -> Vec<&'static str> {
+    let mut arguments = vec![
+        "--print",
+        "--verbose",
+        "--input-format",
+        "text",
+        "--output-format",
+        "stream-json",
+        "--include-partial-messages",
+        "--no-session-persistence",
+        "--safe-mode",
+        "--restricted",
+        "--setting-sources",
+        "",
+        "--strict-mcp-config",
+        "--disable-slash-commands",
+        "--permission-mode",
+        "dontAsk",
+        "--permission-prompts",
+        "none",
+        "--model=fixture-model",
+        "--settings",
+        r#"{"permissions":{"blockReadsOutsideWorkingDirectories":true}}"#,
+    ];
+    if prompt_commands {
+        arguments.retain(|argument| *argument != "--disable-slash-commands");
+    }
+    arguments
+}
+
+const MANAGED_INIT: &str = r#"{"type":"system","subtype":"init","session_id":"session","model":"fixture-model","tools":["Read","Bash"],"mcp_servers":[]}"#;
+const HOOK: &str =
+    r#"{"type":"system","subtype":"hook_response","session_id":"session","output":"PRIVATE_HOOK"}"#;
+const READ_CALL: &str = r#"{"type":"assistant","session_id":"session","message":{"content":[{"type":"tool_use","id":"call","name":"Read"}]}}"#;
+const READ_RESULT: &str = r#"{"type":"user","session_id":"session","message":{"content":[{"type":"tool_result","tool_use_id":"call","is_error":false,"content":"PRIVATE_OUTPUT"}]}}"#;
+
+async fn managed_run(
+    records: &[&str],
+    prompt_commands: bool,
+    prompt: &str,
+) -> (FixtureDirs, Result<(crate::Outcome, Vec<Event>), Error>) {
+    let dirs = FixtureDirs::new();
+    let script = format!(
+        "printf '%s\\n' \"$@\" > arguments\ncat > prompt\nprintf '%s\\n' {}",
+        shell_records(records)
+    );
+    let mut profile = profile(&dirs, crate::testing::claude, &executable(&dirs, &script));
+    opt_in(&mut profile, prompt_commands);
+    let result = match Client::test_connector(Claude)
+        .run(profile, Request::text(prompt))
+        .await
+    {
+        Ok(operation) => {
+            let mut stream = operation.events().unwrap();
+            let mut events = Vec::new();
+            while let Some(event) = stream.recv().await {
+                events.push(event);
+            }
+            Ok((operation.result().await, events))
+        }
+        Err(error) => Err(error),
+    };
+    (dirs, result)
+}
+
+#[tokio::test]
+async fn managed_tools_omit_the_tool_list_and_report_inventory_events() {
+    let records = [MANAGED_INIT, HOOK, READ_CALL, HOOK, READ_RESULT, SUCCESS];
+    let (dirs, result) = managed_run(&records, false, "fixture").await;
+    let (outcome, events) = result.unwrap();
+    assert_eq!(outcome.status, FinalStatus::Completed, "{outcome:?}");
+    assert!(outcome.diagnostics.is_empty());
+    assert!(!format!("{outcome:?} {events:?}").contains("PRIVATE_"));
+    let tools: Vec<_> = events
+        .iter()
+        .filter(|event| matches!(event, Event::Tool { .. }))
+        .cloned()
+        .collect();
+    assert_eq!(
+        tools,
+        [
+            Event::Tool {
+                name: "Read".into(),
+                status: ToolStatus::Started
+            },
+            Event::Tool {
+                name: "Read".into(),
+                status: ToolStatus::Finished {
+                    succeeded: Some(true)
+                }
+            },
+        ]
+    );
+    let arguments = fs::read_to_string(dirs.second.join("arguments")).unwrap();
+    let arguments: Vec<_> = arguments.lines().collect();
+    assert_eq!(arguments, managed_arguments(false));
+
+    // Managed tools are live but unproven before dispatch.
+    let tools_off = profile(&dirs, crate::testing::claude, &executable(&dirs, "exit 1"));
+    let mut managed = tools_off.clone();
+    opt_in(&mut managed, false);
+    let client = Client::test_connector(Claude);
+    assert_eq!(client.check(&managed).await.tools, StageStatus::Unknown);
+    assert_eq!(
+        client.check(&tools_off).await.tools,
+        StageStatus::Inapplicable
+    );
+}
+
+#[tokio::test]
+async fn hooks_and_unlisted_inventory_stay_violations_when_tools_are_off() {
+    for records in [vec![INIT, HOOK, SUCCESS], vec![MANAGED_INIT, SUCCESS]] {
+        let dirs = FixtureDirs::new();
+        let script = format!("cat > /dev/null\nprintf '%s\\n' {}", shell_records(records));
+        let profile = profile(&dirs, crate::testing::claude, &executable(&dirs, &script));
+        let outcome = Client::test_connector(Claude)
+            .run(profile, Request::text("fixture"))
+            .await
+            .unwrap()
+            .result()
+            .await;
+        assert!(
+            outcome.diagnostics.contains(&Diagnostic::ToolViolation),
+            "{outcome:?}"
+        );
+        assert_ne!(outcome.status, FinalStatus::Completed);
+    }
+}
+
+#[tokio::test]
+async fn managed_tools_keep_subagent_mcp_and_unfinished_call_violations() {
+    const SUBAGENT: &str =
+        r#"{"type":"assistant","session_id":"session","parent_tool_use_id":"call"}"#;
+    const NESTED_HOOK: &str = r#"{"type":"system","subtype":"hook_started","session_id":"session","parent_tool_use_id":"call"}"#;
+    let mcp = MANAGED_INIT.replace(
+        "\"mcp_servers\":[]",
+        "\"mcp_servers\":[{\"name\":\"PRIVATE_SERVER\"}]",
+    );
+    for records in [
+        vec![MANAGED_INIT, READ_CALL, SUBAGENT, SUCCESS],
+        vec![MANAGED_INIT, READ_CALL, NESTED_HOOK, SUCCESS],
+        vec![&mcp, SUCCESS],
+        vec![MANAGED_INIT, READ_CALL, SUCCESS],
+    ] {
+        let (_dirs, result) = managed_run(&records, false, "fixture").await;
+        let (outcome, events) = result.unwrap();
+        assert!(
+            outcome.diagnostics.contains(&Diagnostic::ToolViolation),
+            "{outcome:?}"
+        );
+        assert_ne!(outcome.status, FinalStatus::Completed);
+        assert!(!format!("{outcome:?} {events:?}").contains("PRIVATE_"));
+    }
+}
+
+#[tokio::test]
+async fn managed_profiles_reject_conflicts_before_launch() {
+    let dirs = FixtureDirs::new();
+    let base = profile(
+        &dirs,
+        crate::testing::claude,
+        &executable(&dirs, "touch launched"),
+    );
+    let client = Client::test_connector(Claude);
+
+    // Prompt commands require managed tools.
+    let mut commands_only = base.clone();
+    let ConnectorConfig::Claude(config) = &mut commands_only.config else {
+        unreachable!();
+    };
+    config.prompt_commands = true;
+    assert_eq!(
+        client
+            .run(commands_only, Request::text("fixture"))
+            .await
+            .err(),
+        Some(Error::InvalidProfile)
+    );
+
+    // A workspace that contains the login directory is fine only while tools are off.
+    let mut overlapping = base.clone();
+    let ConnectorConfig::Claude(config) = &mut overlapping.config else {
+        unreachable!();
+    };
+    config.cli.workspace = config.cli.login_home.clone();
+    assert!(ResolvedProfile::resolve(&overlapping).is_ok());
+    opt_in(&mut overlapping, false);
+    assert_eq!(
+        ResolvedProfile::resolve(&overlapping).err(),
+        Some(Error::InvalidProfile)
+    );
+
+    let mut listed = base;
+    opt_in(&mut listed, false);
+    set_tools(&mut listed, &["Read"]);
+    let outcome = client
+        .run(listed.clone(), Request::text("fixture"))
+        .await
+        .unwrap()
+        .result()
+        .await;
+    assert_eq!(outcome.status, FinalStatus::Rejected);
+    assert_eq!(outcome.diagnostics, [Diagnostic::ToolUnavailable]);
+    assert!(!dirs.second.join("launched").exists());
+    // The version probe runs the fixture, so check after the launch assertion.
+    assert_eq!(client.check(&listed).await.tools, StageStatus::Failed);
+}
+
+#[tokio::test]
+async fn prompt_commands_are_a_separate_opt_in() {
+    for prompt in ["/compact", "read @file"] {
+        let (dirs, result) = managed_run(&[INIT, SUCCESS], false, prompt).await;
+        assert_eq!(result.err(), Some(Error::InvalidRequest));
+        assert!(!dirs.second.join("prompt").exists());
+
+        let (dirs, result) = managed_run(&[INIT, SUCCESS], true, prompt).await;
+        assert_eq!(result.unwrap().0.status, FinalStatus::Completed);
+        assert_eq!(
+            fs::read_to_string(dirs.second.join("prompt")).unwrap(),
+            prompt
+        );
+        let arguments = fs::read_to_string(dirs.second.join("arguments")).unwrap();
+        assert_eq!(
+            arguments.lines().collect::<Vec<_>>(),
+            managed_arguments(true)
+        );
+    }
+    let (_dirs, result) = managed_run(&[INIT, SUCCESS], true, " \n").await;
+    assert_eq!(result.err(), Some(Error::InvalidRequest));
 }

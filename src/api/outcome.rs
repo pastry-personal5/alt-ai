@@ -9,11 +9,12 @@ pub enum Event {
     Text(String),
     /// Protocol progress without a text delta.
     Progress,
-    /// Activity for a tool that the profile allows.
+    /// Activity for a tool that the profile allows, or that Claude registered
+    /// for a profile with `managed_tools`.
     ///
     /// Events have no call ID, so parallel calls to one tool can't be matched.
     Tool {
-        /// Exact name from the profile's allowed tools.
+        /// Exact name from the profile's allowed tools or Claude's registered inventory.
         name: String,
         /// What the CLI or the runtime reported for the call.
         status: ToolStatus,
