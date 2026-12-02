@@ -114,7 +114,8 @@ pub(crate) mod tests {
 
         let report = connector.check(profile).await;
         assert_eq!(report.transport, StageStatus::Passed, "{report:?}");
-        if profile.config.provider() == Provider::Claude {
+        let claude = profile.config.provider() == Provider::Claude;
+        if claude {
             assert_eq!(report.tools, StageStatus::Inapplicable);
             assert_eq!(report.authentication, StageStatus::Passed, "{report:?}");
         } else {
@@ -127,7 +128,26 @@ pub(crate) mod tests {
                 .all(|(_, stage)| *stage == CapabilityStatus::Unknown)
         );
 
-        let request = Request::text("Reply with just ALT_AI_SYNTHETIC.");
+        // Literal Qwen input is verified at the loopback endpoint. The live
+        // smoke checks that the reference model produces visible text.
+        let (prompt, marker) = if claude {
+            (
+                "Reply with just ALT_AI_SYNTHETIC.",
+                Some("ALT_AI_SYNTHETIC"),
+            )
+        } else {
+            (
+                "What is two plus two? Reply with a short text answer.",
+                None,
+            )
+        };
+        let request = Request::text(prompt);
+        let check_text = |text: &str| {
+            assert!(!text.trim().is_empty(), "expected visible assistant text");
+            if let Some(marker) = marker {
+                assert!(text.contains(marker));
+            }
+        };
         let operation = connector
             .run_once(profile.clone(), request.clone())
             .await
@@ -141,7 +161,7 @@ pub(crate) mod tests {
         }
         let outcome = operation.result().await;
         assert_eq!(outcome.status, FinalStatus::Completed, "{outcome:?}");
-        assert!(text.contains("ALT_AI_SYNTHETIC"));
+        check_text(&text);
         assert_eq!(text, outcome.text);
 
         let outcome = connector
@@ -151,7 +171,7 @@ pub(crate) mod tests {
             .result()
             .await;
         assert_eq!(outcome.status, FinalStatus::Completed, "{outcome:?}");
-        assert!(outcome.text.contains("ALT_AI_SYNTHETIC"));
+        check_text(&outcome.text);
         assert!(outcome.effective_model.is_some());
     }
 }

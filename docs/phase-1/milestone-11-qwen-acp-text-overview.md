@@ -27,3 +27,10 @@ Qualify stock Qwen Code ACP for one-shot text, streaming, cancellation, and read
 - [x] Verify that startup responses, turn output, and cancellation results are correlated with complete ACP writes, including when frames share a read buffer or span multiple reads. [Offline fixtures](evidence/offline-fixtures.md#p1-m11-qwen-profile-and-exchange).
 - [x] Verify that malformed request IDs cannot turn peer requests into assistant text updates. [Offline fixtures](evidence/offline-fixtures.md#p1-m11-qwen-profile-and-exchange).
 - [x] Pass the standard Cargo gate for the fixes and record the results. [Review validation](evidence/qwen-code.md#p1-m11-review-validation).
+
+## Qwen Code 0.28.4 requalification
+
+- [x] Confirm protocol, version, session identity, effective model, approval modes, zero inference before dispatch, and literal input on a disposable loopback endpoint. [Requalification evidence](evidence/qwen-code.md#qwen-code-0284-requalification).
+- [x] Pass built-in readiness, one-shot text, streaming, cancellation, and process cleanup on the reference endpoint. [Requalification evidence](evidence/qwen-code.md#qwen-code-0284-requalification).
+- [x] Verify that the live Qwen smoke checks nonempty assistant text and stream/final parity independently of model wording. [Live test helper](../../src/cli.rs).
+- [x] Pass the standard Cargo gate.

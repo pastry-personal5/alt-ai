@@ -2,7 +2,7 @@
 
 Status: Active
 
-Initial direct ACP probes used Qwen Code `0.26.4`. The [stock ACP qualification](#p1-m11-stock-acp-qualification) records current support. Earlier probes retain their original launch context.
+Initial direct ACP probes used Qwen Code `0.26.4`. The [0.28.4 requalification](#qwen-code-0284-requalification) records the current tested version. Earlier probes retain their original launch context.
 
 - Profile `qwen-acp-r1`: configured loopback inference at port `8186`, reported model `qwen3.6:35b-a3b(openai-responses)`.
 - Command shape: `qwen --safe-mode --acp`; newline-delimited JSON-RPC over stdio. Default session mode, with no MCP servers supplied by the client.
@@ -116,3 +116,12 @@ This qualification covers ACP text on the tested CLI and model. Qwen owns its to
 The exchange now tracks completed ACP writes and when each response or update was first read. Scripted peers verify that early startup responses are rejected, early turn records are ignored, and a cancellation response read before the complete cancel write cannot confirm cancellation. The built-in connector checks also verify that an update with an invalid request ID contributes no assistant text.
 
 The standard Cargo gate passed with 175 tests passed and 12 ignored. The focused Qwen suite passed 18 tests with two ignored, and all 24 transport tests passed. Stock Qwen Code 0.26.4 reported ACP protocol 1 and agent version 0.26.4 in an initialization smoke check with empty disposable configuration. The review used no live inference.
+
+### Qwen Code 0.28.4 requalification
+
+On 2026-12-02, stock Qwen Code `0.28.4` started with the qualified launch flags and a disposable Responses endpoint. ACP initialization reported protocol `1` and agent version `0.28.4`. The fresh session supplied a session ID and reported `default` and `qwen3.6:35b-a3b(openai-responses)` as the effective mode and model.
+
+- **Loopback inference.** The fixture counted zero POSTs through initialization, session creation, and a 100 ms idle interval. The sole POST after dispatch contained the exact text in one block, including whitespace, `@missing-fixture.txt`, and `/literal`. Qwen prepended three context blocks describing bundled skills, the workspace, and available tools. The synthetic HTTP 400 produced an RPC error matching the prompt ID. The CLI exited with status 0 after stdin closed.
+- **Mode mismatch.** A separate launch reported `plan` mode with the same effective model and made zero POSTs through process exit. That CLI exited with status 1 on stdin close. Scripted tests continue to verify that the connector rejects a non-default mode before dispatch.
+- **Public connector.** Both ignored `qwen_text_` tests passed against the existing reference endpoint at `127.0.0.1:8186` with `qwen3.6:35b-a3b`. They verified readiness, a nonempty one-shot result, exact parity between streamed and final text, cancellation confirmed by the original prompt response, and process-group cleanup. Earlier runs completed but the output sometimes omitted the requested marker. The Qwen smoke now checks for visible assistant text, and the loopback probe verifies exact input delivery.
+- **Offline validation.** Formatting, Clippy, and the full Cargo suite passed with 175 tests passed and 12 ignored. The focused Qwen suite passed 18 tests with two ignored. All 24 transport tests passed.
