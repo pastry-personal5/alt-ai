@@ -1070,6 +1070,86 @@ async fn tool_records_reset_no_progress() {
     assert_eq!(started.elapsed(), Duration::from_secs(27));
 }
 
+#[tokio::test]
+async fn limits_cli_messages_before_admission() {
+    // No CLI adapter is registered, so a valid request gets `AdapterUnavailable`.
+    let (connector, _) = connector(Vec::new(), None);
+    let dirs = crate::transport::tests::FixtureDirs::new();
+    let profiles = [ProfileConfig::Claude, ProfileConfig::Qwen].map(|config| {
+        let ProfileConfig::Codex(codex) = cli_profile().config else {
+            unreachable!()
+        };
+        Profile {
+            config: config(CliConfig {
+                workspace: dirs.second.clone(),
+                login_home: dirs.first.clone(),
+                ..codex.cli
+            }),
+            ..profile()
+        }
+    });
+    let message = |role, parts: &[&str]| Message {
+        role,
+        parts: parts
+            .iter()
+            .map(|part| Part::Text((*part).into()))
+            .collect(),
+    };
+    let user = |parts: &[&str]| message(Role::User, parts);
+    let check = async |profile: &Profile, messages: Vec<Message>, valid: bool| {
+        let case = format!("{:?} {}", profile.config.provider(), messages.len());
+        let request = Request {
+            messages,
+            ..Request::default()
+        };
+        let expected = if valid {
+            Error::AdapterUnavailable
+        } else {
+            Error::InvalidRequest
+        };
+        let result = connector.run_once(profile.clone(), request).await;
+        assert_eq!(result.err(), Some(expected), "{case}");
+    };
+    for profile in &profiles {
+        let claude = profile.config.provider() == Provider::Claude;
+        for role in [Role::System, Role::Assistant] {
+            check(profile, vec![message(role, &["a"]), user(&["b"])], false).await;
+        }
+
+        // Each "한" is 3 bytes, and the blank line between messages is 2.
+        let mut limited = profile.clone();
+        limited.limits.request_bytes = 9;
+        check(&limited, vec![user(&["한", "a"]), user(&["한"])], true).await;
+        check(&limited, vec![user(&["한", "ab"]), user(&["한"])], false).await;
+
+        for (parts, valid) in [
+            (&["/help"][..], false),
+            (&["/usr/bin/tool"], false),
+            (&[" \n\t/help"], false),
+            (&["\u{feff}/help"], false),
+            (&["", "/", "help"], false),
+            (&["say /help"], true),
+            (&["!{echo hi}"], true),
+            (&["@file"], !claude),
+            (&["see ", "@", "file"], !claude),
+            (&["user@example.com"], !claude),
+        ] {
+            check(profile, vec![user(parts)], valid).await;
+        }
+        check(profile, vec![user(&[" "]), user(&["/help"])], false).await;
+        check(profile, vec![user(&["a"]), user(&["/help"])], true).await;
+        check(profile, vec![user(&["a"]), user(&["@file"])], !claude).await;
+
+        // Claude rejects stdin over 10 MiB, whatever the profile allows.
+        let mut large = profile.clone();
+        large.limits.request_bytes = 32 * 1024 * 1024;
+        let mut prompt = "a".repeat(10 * 1024 * 1024);
+        check(&large, vec![user(&[&prompt])], true).await;
+        prompt.push('a');
+        check(&large, vec![user(&[&prompt])], !claude).await;
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn enforces_independent_deadlines() {
     for (wall, progress, diagnostic) in [

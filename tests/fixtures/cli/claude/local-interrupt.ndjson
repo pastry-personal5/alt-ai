@@ -1,0 +1,2 @@
+{"type":"system","subtype":"init","session_id":"session","model":"fixture-model","tools":[],"mcp_servers":[]}
+{"type":"result","session_id":"session","is_error":true,"terminal_reason":"aborted_streaming","stop_reason":null,"api_error_status":null}

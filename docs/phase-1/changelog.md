@@ -6,6 +6,8 @@ Records owner decisions and changes to the Phase 1 plan.
 
 ## Entries
 
+- 2026-12-02 — Registered Claude Code `2.1.333` for tools-off text after live readiness, streaming, one-shot, cancellation, and tools-off checks passed. The standard Cargo gate passed and P1-M5 is done. [Qualification record](evidence/claude-code.md#p1-m5-public-connector-qualification).
+
 - 2026-12-02 — Project owner — Approved independent text-only qualification for Claude Code and Qwen Code. P1-M5 covers shared CLI supervision and Claude text, P1-M11 covers the blocked Qwen ACP text route, and P1-M12 covers Claude and Qwen tools. Each route needs its own live evidence before registration. [Phase 1 milestone order](phase-1.md#milestones).
 
 - 2026-12-02 — P1-M6 passed the offline gate and the live Codex campaign. The revised worker pool saved a median of 1,004 ms without filesystem MCP and 747.5 ms with it. P1-M5 is active again. [Completion checklist](milestone-06-codex-app-server-overview.md#completion-checklist), [live evidence](evidence/codex.md#p1-m6-connector-qualification).

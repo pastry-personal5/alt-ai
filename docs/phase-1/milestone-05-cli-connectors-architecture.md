@@ -97,9 +97,10 @@ If a check is unclear, treat it as failed. Run the process checks with harmless 
 
 ### Recorded wire fields
 
-- Claude `2.1.333` init uses `session_id`, `model`, `tools`, and `mcp_servers`. Text arrives in `stream_event.event.delta` with type `text_delta`. A fake-model success confirmed `is_error: false` and `terminal_reason: completed`. The matched failed result observed in the exact child environment used `terminal_reason: api_error` with `api_error_status: null`. A direct SIGINT during the fake-model text stream exited `0` and recorded `terminal_reason: aborted_streaming` with `is_error: true`.
+- Claude `2.1.333` init uses `session_id`, `model`, `tools`, and `mcp_servers`. Text arrives in `stream_event.event.delta` with type `text_delta`. Live success reported `is_error: false`, `terminal_reason: completed`, and exit `0`. Direct SIGINT during live text reported `is_error: true`, `terminal_reason: aborted_streaming`, and exit `0`. The loopback refusal and live quota failure used `terminal_reason: api_error` with `stop_reason: refusal` and `api_error_status: 429`, respectively.
+- Claude `2.1.333` and `2.1.334` reported unavailable tools in a `user` frame with a `tool_result` block, a matching `tool_use_result`, and the call ID. See the [loopback check](evidence/claude-code.md#tool-denial-wire-check).
 - Qwen `0.26.4` initialize reports `protocolVersion` and `agentInfo.version`. The corrected launch returned `sessionId`, `modes.currentModeId: default`, and `models.currentModelId: qwen3.6:35b-a3b(openai-responses)`. Pointing `QWEN_HOME` at the login home reproduced authentication error `-32000`. The tested tool and MCP status methods report workspace state. A session-scoped inventory and verified approval target fields remain open.
-- Candidate tests exercise only the recorded launch, framing, and preflight behavior plus synthetic terminal failure cases. Live outcomes and remaining gaps are in the [Claude evidence](evidence/claude-code.md#p1-m5-launch-and-readiness) and [Qwen evidence](evidence/qwen-code.md#p1-m5-preflight).
+- Launch, framing, startup, and terminal observations are recorded in the [Claude qualification](evidence/claude-code.md#p1-m5-public-connector-qualification) and [Qwen evidence](evidence/qwen-code.md#p1-m5-preflight).
 
 ## Affected code
 
@@ -107,7 +108,7 @@ If a check is unclear, treat it as failed. Run the process checks with harmless 
 |---|---|
 | `src/claude.rs`, `src/claude/tests.rs` (new) | Claude launch, decoding, readiness, proven tools, and fake-CLI tests. |
 | `src/qwen.rs`, `src/qwen/tests.rs` (new) | Qwen launch, ACP handshake, approvals, decoding, readiness, proven tools, and fake-CLI tests. |
-| `tests/cli_live.rs` (new) | Ignored live tests that use the public API. |
+| `src/claude/tests.rs` | Ignored live Claude tests that use the public API and live login. |
 | `src/transport.rs`, `src/transport/tests.rs` | Fix shutdown. Add an interrupt, full cleanup checks, the shared CLI pipe, and a bounded `--version` probe. Remove `dead_code` allowances as code comes into use. |
 | `src/profile.rs` | Add the Qwen opt-in and the profile rules. |
 | `src/api.rs` | Add the tool event, `CheckReport::tools`, and two diagnostics. Update the `ToolDenied` rustdoc. |
@@ -160,7 +161,7 @@ pub struct CheckReport {
 
 - A denied call adds `ToolDenied` and the operation continues. Remove `ToolDenied` from the diagnostics that turn `Completed` into `Failed`. During reconciliation, deny or cancel every new approval request.
 - `ToolViolation` triggers bounded stop and reconciliation. Preserve the diagnostic even when the exchange has no qualifying terminal. The [finalization rules](#finalization) decide the outcome.
-- Adapters correlate native call IDs. A request for an unlisted tool is a denied attempt. An execution record for an unlisted or denied call is a violation. Claude's unexpected tool or MCP registration in init and subagent output are also violations.
+- Adapters correlate native call IDs. In Claude print mode, a model-proposed tool call adds no diagnostic until the CLI confirms a denial or reports a result. An explicit permission denial or the verified unavailable-tool result adds `ToolDenied` once per call ID. Other tool results, including error results that can follow execution, trigger `ToolViolation`. Unexpected tool or MCP registration in Claude init and subagent output also trigger violations.
 - Replace `known_method` in the internal approval record with `eligible`. It's true only if the adapter recognizes the method and confirms the call's limits. The runtime still checks the exact tool name, so both checks must pass.
 - Add internal records for tool activity, denials, and violations. Both `Tool` and `Denied` records reset the no-progress timer. A command that runs without output for longer than `no_progress`, 90 seconds by default, still stops. Callers can raise the limit.
 
@@ -226,7 +227,7 @@ Record which managed settings were active during the Claude proofs. Managed sett
 
 ## Launch
 
-Start each CLI from its resolved path, with its workspace as the working directory and a cleared environment. Add `PATH`, `HOME`, the caller's allowed `environment`, and the adapter's variables. Prompts never go in arguments or environment variables. Claude's settings argument contains workspace and login paths, which other local processes may be able to see.
+Start each CLI from its resolved path, with its workspace as the working directory and a cleared environment. Add `PATH`, `HOME`, the caller's allowed `environment`, and the adapter's variables. Prompts never go in arguments or environment variables. The tools-off Claude settings are constant. Future tool-enabled settings may contain private paths visible to other local processes.
 
 ### Claude launch
 
@@ -319,20 +320,19 @@ The result must have the same session ID as the init record. A pre-init failure 
 | Evidence | Outcome |
 |---|---|
 | Successful result with `is_error: false` and `terminal_reason: completed`, then exit code `0` | `Completed` |
-| Successful result, then a non-zero exit or a signal | `Failed` with `TransportFailed` |
+| Successful result, then a non-zero exit or a signal | `Failed` with `TransportFailed` and provider status `Completed` |
 | Interrupt result after `stop()`, with the confirmed interrupt fields | `Cancelled` |
 | Interrupt result when `stop()` wasn't called | `Failed` |
-| Structured token-limit reason | `Incomplete` |
-| Structured refusal reason | `Refused` |
+| Error result with `terminal_reason: api_error` and `stop_reason: refusal`, absent a recognized HTTP status | `Refused` |
 | Structured API status `429` | `Failed` with `RateLimited` |
-| Structured API status `401` or `403`, or the structured `authentication_failed` error | `Failed` with `AuthenticationFailed` |
+| Structured API status `401` or `403` | `Failed` with `AuthenticationFailed` |
 | Any other error result | `Failed` |
 | Non-error result with an unknown reason, a mismatched ID, or malformed fields | `Uncertain` with `InvalidTerminal` |
 | EOF without a result | `Uncertain` with `InvalidTerminal` |
 
-After a result, keep reading until EOF and then collect the exit status. Hold the candidate success until both checks finish. The wall-clock and no-progress limits still apply. If the process stays open, finalization leaves the candidate success `Uncertain`. An established non-success result keeps its status on non-zero exit. A second result invalidates the terminal.
+After a result, keep reading until EOF and then collect the exit status. Hold the candidate success until both checks finish. The wall-clock and no-progress limits still apply. If reconciliation times out, the unverified terminal leaves the outcome `Uncertain` with `InvalidTerminal`. An established non-success result keeps its status on non-zero exit. A second result or a late text or thinking delta for the same session invalidates the terminal. A decoder failure is final for that exchange.
 
-The structured limit, refusal, and API rows count only if a recorded trace or installed protocol definition shows their fields. Otherwise, use the more general error or unknown row. Add a synthetic test for each row that's kept.
+The loopback `max_tokens` response ended in a generic CLI error, so this route has no dedicated token-limit mapping. See the [structured terminal evidence](evidence/claude-code.md#p1-m5-public-connector-qualification).
 
 `stop()` sends `SIGINT`. `next()` then keeps reading until a matching result and EOF, or until the stop limit expires. A completed result that arrives first is kept. Cleanup stops anything still running.
 
@@ -388,7 +388,7 @@ Neither check sends a prompt. Both share the startup deadline and the bounded re
 | Model and inference | `Unknown` | `Unknown` |
 | Tools | [Table check](#proven-tools) | Table check. The full tool list is checked when an operation opens. |
 
-Run the Claude probes with the same environment and settings where supported. Clean up every probe process. Dropping a check must also stop its process.
+Run the Claude probes with the same environment and settings where supported. Observe descendants while waiting for probe stdout, then clean up each probe. A dropped check uses the same best-effort process cleanup as a dropped exchange.
 
 ## Implementation and verification
 
@@ -399,6 +399,8 @@ Run the Claude probes with the same environment and settings where supported. Cl
 **Tech Stack:** Rust 2024, with the existing Tokio, `serde_json`, and `libc` dependencies.
 
 **Spec:** This document and the [overview](milestone-05-cli-connectors-overview.md). P1-M5 uses the Claude text portion of Task 1, shared Tasks 2–5, and Tasks 6 and 12. Qwen and tool activation work follow their own milestone plans.
+
+The task steps preserve the implementation sequence. The [overview checklist](milestone-05-cli-connectors-overview.md#completion-checklist) and linked evidence record milestone completion.
 
 ### Global constraints
 
@@ -638,7 +640,7 @@ Violation,
 ### Task 6: Add Claude text requests
 
 **Files:**
-- Create: `src/claude.rs`, `src/claude/tests.rs`, and `tests/cli_live.rs`
+- Create: `src/claude.rs` and `src/claude/tests.rs`
 - Modify: `src/lib.rs`, `src/runtime.rs`, `src/runtime/tests.rs`, and `docs/phase-1/evidence/claude-code.md`
 
 **Interfaces:** Uses `CliPipe`, `probe`, `check_tools`, `tool_stage`, `protected_paths`, Task 5's records, and Task 1's fields and fixtures. Produces:
@@ -653,7 +655,7 @@ impl ClaudeExchange { fn new(pipe: CliPipe, work: Work) -> Self; }
 ```
 
 - [ ] **Step 1:** Add `claude_launch_is_exact`. Assert the complete argument list from [Claude launch](#claude-launch) for a text-only profile. Parse the settings JSON and assert its complete value using Task 1's fields. Assert that the prompt isn't in the arguments or environment.
-- [ ] **Step 2:** Add `claude_paths_cannot_change_rules`. Use workspaces that contain spaces, `*`, `?`, `[`, `(`, `)`, `!`, and a newline. Use Task 1's recorded escape for each one. Assert the text-only launch keeps every deny rule.
+- [ ] **Step 2:** Verify the exact launch with a workspace that contains spaces, `*`, `?`, `[`, `(`, `)`, `!`, and a newline. The workspace goes directly to the child working directory and stays out of the tools-off settings JSON. Path-specific permission rules belong to P1-M12.
 - [ ] **Step 3:** Add `claude_sends_once_after_first_poll` with a scripted pipe. Before the first poll, assert that no bytes were written. After a dropped first poll, assert that the prompt is sent exactly once, followed by EOF. Use two messages with two parts each, and expect `"ab\n\ncd"`. Also remove the executable after the profile is resolved, and assert `Rejected` with `TransportFailed`.
 - [ ] **Step 4:** Add `claude_outcomes`, with one case for each kept row in [Claude outcomes](#claude-outcomes), using Task 1's fixtures. Assert the status, `provider_status`, and diagnostics. Include zero, non-zero, and signal exits, a result before init, mismatched IDs, duplicate results, EOF, and a process that stays open after its result.
 - [ ] **Step 5:** Add `claude_text_is_not_repeated`. Cover deltas with the assistant and result text, a result with no deltas, thinking, split UTF-8, and unknown events. Each case expects the answer text exactly once.
@@ -663,7 +665,7 @@ impl ClaudeExchange { fn new(pipe: CliPipe, work: Work) -> Self; }
 - [ ] **Step 9:** Run `cargo test --lib claude::tests`. Extend the existing candidate and verify the Claude text cases above. `open` probes the version and calls `check_tools` only if tools are allowed, then starts `CliPipe`. Cleanup uses three quarters of the selected cleanup budget, so it finishes before the runtime's timeout.
 - [ ] **Step 10:** Run `cargo test --lib claude::tests`. Expect every test to pass through test-local registration. Register Claude in the built-in connector after the live checks in Step 12. Use an unqualified route in tests that expect `AdapterUnavailable`.
 - [ ] **Step 11:** Add ignored live tests named `claude_text_*` for readiness, one-shot text, streaming, cancellation, literal prompts, tools off, and MCP and hooks off. The tools-off test must try reading, searching, web access, editing, and commands. Check for side effects independently. Each attempt also needs proof that the tools were off, either from init or an observed denial. Read `ALT_AI_LIVE_CLAUDE` and `ALT_AI_LIVE_CLAUDE_MODEL` for the executable and model, and fail if either is missing.
-- [ ] **Step 12:** With the owner's approval, run `cargo test --test cli_live claude_text_ -- --ignored --test-threads=1`. Expect every test to pass. Record the results. A failed test keeps Claude unavailable.
+- [x] **Step 12:** Ran `cargo test --lib claude_text_ -- --ignored --test-threads=1`. Both tests passed. [Qualification record](evidence/claude-code.md#p1-m5-public-connector-qualification).
 - [ ] **Step 13:** Suggested commit: `feat(claude): add text requests`.
 
 ### Task 7: Add Qwen text requests

@@ -43,7 +43,8 @@ The runtime supervises operations and enforces the common lifecycle. Each adapte
 | `runtime` | Readiness, admission, optional-capability checks, session serialization, operation supervision, and finalization. |
 | `operation` | Bounded provisional events, cancellation, and final result delivery. |
 | `ollama`, `codex` | Built-in adapters and provider-specific protocol handling. |
-| `claude`, `qwen` | Test-only candidate adapters pending independent qualification. |
+| `claude` | Built-in Claude Code print-mode adapter for tools-off text. |
+| `qwen` | Candidate adapter pending independent ACP qualification. |
 | `cli`, `transport` | Shared CLI policy records, framing, and process supervision. |
 
 ## Public contract
@@ -160,7 +161,7 @@ See the [connector security research](research/connector-security-research.md).
 | Provider | 1.0.0 route | Adapter obligations |
 |---|---|---|
 | Qwen Code | ACP over stdio | Correlate session updates and the original `session/prompt` response. Cancellation is confirmed by that response's stop reason. |
-| Claude Code | Print-mode `stream-json` | Reconcile the matching terminal result with process exit. The live interrupt probe confirmed interruption through `aborted_streaming`. |
+| Claude Code | Print-mode `stream-json` | Reconcile the matching terminal result with process exit. The built-in connector confirmed a live text interrupt through `aborted_streaming`. |
 | Codex | App Server over stdio | Record acceptance from `turn/start` and reconcile using `turn/completed` for the same thread and turn. |
 | Ollama | Native `/api/chat` over HTTP | Use NDJSON for every request, whether or not the caller takes the event stream. Check for a qualifying `done: true` record and errors after HTTP success. A local abort leaves provider state uncertain without server evidence. |
 

@@ -1,0 +1,1 @@
+{"type":"user","session_id":"session","message":{"content":[{"type":"tool_result","content":"<tool_use_error>Error: No such tool available: PRIVATE_TOOL</tool_use_error>","is_error":true,"tool_use_id":"call"}]},"tool_use_result":"Error: No such tool available: PRIVATE_TOOL"}

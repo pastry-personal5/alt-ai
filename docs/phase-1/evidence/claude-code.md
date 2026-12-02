@@ -28,7 +28,7 @@ A separate loopback fake-model probe used the same flags and two synthetic envir
 
 A second fake-model run sent direct `SIGINT` to the CLI leader after the first text delta. Claude exited `0` after a matching result with `is_error: true`, `terminal_reason: aborted_streaming`, and a null `stop_reason`. This establishes the current direct-interrupt marker for text in the fake-model probe.
 
-The built-in connector registration still requires authenticated live text, cancellation, and the tools-off checks. No core or optional tool has qualified for the proven-tools table.
+At that point, registration still required authenticated live text, cancellation, and the tools-off checks. No core or optional tool has qualified for the proven-tools table.
 
 A requested rerun on 2026-12-02 passed transport readiness and again failed authentication. It stopped before submitting a prompt.
 
@@ -38,10 +38,42 @@ A follow-up on 2026-12-02 isolated the missing variable. With the same Claude Co
 
 The caller now supplies the short login account name in `CliConfig::environment["USER"]` in the live smoke test. The fake CLI regression checks readiness with and without the explicit value and verifies that the print child receives it. The connector uses the caller-supplied environment for both invocations.
 
-With that profile, live transport and authentication readiness passed. The synthetic one-shot request reached the model API with the planned flags on `claude-opus-5-5` and separately on `sonnet` (resolved as `claude-sonnet-5-5`). Both returned a structured HTTP 429 mapped to `Failed` with `RateLimited`. Neither run reached streaming. Authenticated inference and the subsequent qualification checks remain open.
+With that profile, live transport and authentication readiness passed. The synthetic one-shot request reached the model API with the planned flags on `claude-opus-5-5` and separately on `sonnet` (resolved as `claude-sonnet-5-5`). Both returned a structured HTTP 429 mapped to `Failed` with `RateLimited`. Both runs ended before streaming.
 
 ### Streaming and the live usage limit
 
 On 2026-12-02, an authenticated Opus streaming request emitted no text deltas. Claude Code reported `rate_limit_event` with status `rejected`, type `seven_day`, and reset timestamp `1796187600` (2026-12-02 14:00 KST). Its terminal reported `api_error_status: 429` and the CLI exited `1`.
 
-The installed CLI emitted a text delta while a loopback fixture held back the final server events. The public-API smoke test also passed its streaming and one-shot requests through the installed CLI and a loopback fixture using a synthetic test credential. The offline regression `streams_before_the_cli_writes_its_result` holds the fake CLI's result until the caller receives the first text event. Live Claude streaming remains unverified while the usage limit blocks inference.
+The installed CLI emitted a text delta while a loopback fixture held back the final server events. The public-API smoke test also passed its streaming and one-shot requests through the installed CLI and a loopback fixture using a synthetic test credential. The offline regression `streams_before_the_cli_writes_its_result` holds the fake CLI's result until the caller receives the first text event. The authenticated rerun below followed the usage-limit reset.
+
+## P1-M5 public connector qualification
+
+On 2026-12-02, the registered connector passed on macOS 27.2.1 arm64 with Claude Code `2.1.333`. The requested model alias `sonnet` resolved to `claude-sonnet-5-5`. The tests ran with a disposable workspace and the [tools-off print launch](../milestone-05-cli-connectors-architecture.md#claude-launch). Only the direct loopback probes used a synthetic API credential and endpoint. The built-in route used Claude's existing login.
+
+```sh
+ALT_AI_LIVE_CLAUDE="$(command -v claude)" ALT_AI_LIVE_CLAUDE_MODEL=sonnet \
+  cargo test --lib claude_text_ -- --ignored --test-threads=1
+```
+
+| Check | Sanitized result |
+|---|---|
+| Readiness and environment | `claude --version` returned `2.1.333 (Claude Code)` and `claude auth status` confirmed login in the cleared child environment with `HOME`, `PATH`, caller-supplied `USER`, and `DISABLE_AUTOUPDATER=1`. Readiness and inference worked with the default config directory unset and with the explicit default path normalized away. Model, inference, and optional readiness remained `Unknown`. |
+| One-shot and streaming | Both completed through `Connector::new()`. The live checks received text while a turn was active. Direct CLI evidence was `is_error: false`, `terminal_reason: completed`, `stop_reason: end_turn`, a matching session ID, and exit `0`. |
+| Cancellation and cleanup | The public test cancelled after receiving text and returned both public and provider status `Cancelled`, with no diagnostics. A direct `SIGINT` to the live CLI leader after the first delta produced `is_error: true`, `terminal_reason: aborted_streaming`, a matching session ID, and exit `0`. An independent process-group probe reported the group gone after cancellation and after a normal exit. Offline supervision tests cover helpers in other groups. |
+| Tools, MCP, and hooks | Live init reported zero tools, MCP servers, or skills. A request asked for a read, search, web fetch, edit, and command. The listener received no connection, source contents stayed private, the edit target was unchanged, and no command, MCP, or hook sentinel appeared. The live workspace included endpoint overrides, tool permissions, project instructions, a hook, and an MCP config. |
+| Explicit tool attempts | The installed CLI sent a loopback model zero tool definitions. The fixture returned four synthetic `tool_use` requests for `Read`, `WebFetch`, `Write`, and `Bash`. All four returned tool errors for unavailable tools. No hook events, listener requests, file disclosures, or sentinel writes were observed. Synthetic home and workspace configs supplied hooks and MCP servers. |
+| Literal input and dispatch | The public route rejected leading slash commands and `@` references. A direct loopback capture saw leading and inline `!{…}` unchanged in the model request and no sentinel command ran. The listener received zero model calls during a one-second wait with stdin open before bytes were sent. |
+| Stdin boundary and startup failure | With text stdin, 10 MiB reached CLI init and the CLI's downstream `blocking_limit` check. One byte over exited `1` before init with a size error. The CLI can reject work within the stdin cap at a later stage. An invalid launch flag exited `1` without a structured result. An offline executable fixture also verifies `Rejected` for a failed spawn and `Uncertain` for dispatched work with no terminal. |
+| Structured terminal failures | A loopback provider refusal became `is_error: true`, `terminal_reason: api_error`, and `stop_reason: refusal`. The adapter maps that shape to `Refused`. A synthetic `max_tokens` response was retried and ultimately reported `api_error` with `stop_sequence`; that shape maps to the generic failure. See the earlier 429 evidence above. |
+
+The installed host had a managed `PreToolUse` command hook and a managed command-timeout setting. The tools-off probes produced no hook events. Init carried plugin and agent metadata even with a disposable login home. Claude safe mode suppresses user customizations, while managed policy can still apply. The qualification covers this tested policy and trusted installations with equivalent behavior. Tool-enabled and other managed-policy configurations need their own proof. [Claude Code settings precedence](https://code.claude.com/docs/en/settings#settings-precedence).
+
+### Tool-denial wire check
+
+A review reran the tools-off print launch on `2.1.333` and `2.1.334` against a loopback model with a synthetic credential. The model proposed an unavailable tool with an inert name. On both versions, Claude emitted a `user` frame with a `tool_result` block containing the call ID, `is_error: true`, and a wrapped unavailable-tool error. The top-level `tool_use_result` matched the wrapped message. The final `permission_denials` list was empty. The sanitized [fixture](../../../tests/fixtures/cli/claude/unavailable-tool.ndjson) preserves those fields. The decoder uses this evidence to distinguish unavailable tools from generic tool errors.
+
+The final public connector replayed the same interaction through the installed `2.1.334` and the loopback model. The model received no tool definitions. The operation returned `Completed` with `ToolDenied`, no tool event, and the fixture's expected text.
+
+In the first authenticated review rerun on `2.1.333`, readiness, one-shot text, streaming, and cancellation passed. The tools-off prompt began streaming, then reached the 300-second wall deadline. Claude confirmed the interrupt. A shorter rerun completed in 5.3 seconds and all side-effect checks passed. The response omitted the requested marker, so the probe now checks for nonempty text and a completed outcome. Exact model wording is outside the tool-policy contract.
+
+The final tools-off smoke test passed on `2.1.333` with `sonnet` in 5.5 seconds. It verified nonempty text, completion, and no observed file, command, web, hook, or MCP effects. The authenticated text and cancellation test also passed on the reviewed connector.

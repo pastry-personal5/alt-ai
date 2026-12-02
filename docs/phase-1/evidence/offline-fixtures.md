@@ -76,12 +76,14 @@ These tests use scripted exchanges or a local TCP listener and run as part of `c
 | Pipe cleanup after an unreaped normal exit or crash, a forced stop, and a dropped pipe. The fixture has helpers in two process groups that ignore stdin closure. | `cleanup_stops_helpers` and `drop_stops_known_helpers` in the [transport tests](../../../src/transport/tests.rs) |
 | Surviving or unverifiable helpers, stale process identities, and the public cleanup diagnostic | `reports_unstoppable_helpers` in the [transport tests](../../../src/transport/tests.rs) and `reports_cleanup_failure_independently_of_terminal_integrity` in the [runtime tests](../../../src/runtime/tests.rs) |
 | Bounded pipe reads and writes | [Transport tests](../../../src/transport/tests.rs) |
+| Bounded readiness probes and cleanup of a helper in another group after the probe leader exits | `bounds_readiness_and_distinguishes_invalid_auth_output` in the [Claude tests](../../../src/claude/tests.rs) and `dropping_a_probe_stops_an_observed_helper_after_its_parent_exits` in the [transport tests](../../../src/transport/tests.rs) |
 | CLI profile resolution, tool version eligibility, and login directory overlap | [Profile tests](../../../src/profile.rs) |
 | Joined CLI request validation, event redaction, denial continuation, violation finalization, and progress deadlines | [Runtime tests](../../../src/runtime/tests.rs) and [event delivery tests](../../../src/operation.rs) |
-| Claude candidate launch, request bytes, readiness, text deduplication, terminal correlation, and tool rejection | Candidate tests in `src/claude/tests.rs` and sanitized frames under `tests/fixtures/cli/claude/` |
+| Claude built-in launch, request bytes, readiness, capability gates, spawn and post-dispatch failures, text deduplication, terminal correlation, and tool rejection | [Claude scripted tests](../../../src/claude/tests.rs) and sanitized frames under `tests/fixtures/cli/claude/` |
+| Claude cancellation races, a stalled CLI exit, invalid trailing events, and tool attempts versus confirmed denials and ambiguous error results | [Claude scripted tests](../../../src/claude/tests.rs) and the [unavailable-tool frame](../../../tests/fixtures/cli/claude/unavailable-tool.ndjson) |
 | Qwen candidate launch arguments, readiness without inference, malformed handshakes, and rejection before launch or prompt dispatch | Candidate tests in `src/qwen/tests.rs` and sanitized fixture `tests/fixtures/cli/qwen/startup.ndjson` |
 
-The Claude terminal table combines sanitized observed frames and synthetic test frames. The Qwen successful session shape in the fake peer comes from the installed handler. Its failed startup fixture preserves the observed error controls and omits authentication method data. The ignored candidate smoke tests use the public methods on a test-local connector.
+The Claude terminal table combines sanitized observed frames and synthetic test frames. The Qwen successful session shape in the fake peer comes from the installed handler. Its failed startup fixture preserves the observed error controls and omits authentication method data. The opt-in Claude tests use the registered connector. The opt-in Qwen smoke test uses test-local registration.
 
 ## P1-M6 cases
 

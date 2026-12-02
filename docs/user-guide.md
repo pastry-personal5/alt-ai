@@ -10,7 +10,8 @@ Configure alt-ai in a Rust application, submit a text request, and handle stream
 |---|---|
 | Ollama | Native HTTP chat with one-shot text and streaming. Pass conversation history as ordered system, user, and assistant messages. |
 | Codex | App Server with one-shot text and streaming. Use user-role text messages. Cached web search and read-only filesystem access are opt-in. |
-| Claude Code and Qwen Code | Candidate routes. Valid one-shot submissions return `Error::AdapterUnavailable`. |
+| Claude Code | Print mode with one-shot text, streaming, and best-effort cancellation. Use user-role text messages and keep the tool allowlist empty. |
+| Qwen Code | Candidate route. Valid one-shot submissions return `Error::AdapterUnavailable`. |
 
 See the [support matrix](phase-1/evidence/README.md) for qualification and tested versions and the [product scope](product-scope.md) for the reference platform.
 
@@ -107,6 +108,14 @@ The example starts with tools off. For cached search, add `web_search` to `cli.p
 
 Keep a connector alive across requests to benefit from Codex worker reuse. Each one-shot Codex turn gets a fresh ephemeral thread. Increment the profile revision after replacing a binary or changing provider configuration, login state, or the filesystem server in place.
 
+## Configure Claude Code
+
+Sign in with Claude Code on the same macOS account as your application. Set `Profile::config` to `ProfileConfig::Claude(CliConfig { … })`. Supply the trusted Claude executable, absolute search directories and login home, the workspace, and an available model such as `sonnet`. Set `CliConfig::environment["USER"]` to the short account name for that login home. The connector clears the child environment before applying its own values and the allowed caller entries. Leave `credential` unset and use `CliPolicy::default()` for tools-off text. Leave `CLAUDE_CONFIG_DIR` unset for the default login location.
+
+Use the same `check()` and `run_once()` calls as in the Ollama example. Readiness checks the CLI version and login without sending a prompt. Each turn joins user-role text messages with a blank line and sends them on stdin. Leading slash commands and prompts containing `@` return `InvalidRequest` before submission. The joined prompt must fit both the profile's request limit and the 10 MiB stdin cap.
+
+Claude suppresses user and workspace customizations for this launch. Treat administrator-managed Claude policy as part of the trusted CLI configuration because it can still apply. [Claude Code hook settings](https://code.claude.com/docs/en/hooks#disable-or-remove-hooks).
+
 ## Stream and cancel a request
 
 Call `events()` once on the operation returned by `run_once()` and read it promptly. If you only need the full response, await `result()` directly.
@@ -127,11 +136,13 @@ async fn stream(operation: &Operation) -> Result<Outcome, alt_ai::EventStreamTak
 
 Streamed text is provisional. Reconcile any displayed text with the final status and `Outcome::text`. If the event buffer fills, provisional delivery ends and `EventOverflow` appears in the final diagnostics. The operation continues within its other limits.
 
-For a stop button, keep the operation handle and call `operation.cancel().await`. It waits for reconciliation. Completion may win the race. Ollama can abort the HTTP request locally while the provider outcome remains `Uncertain`. Fetch the final outcome for diagnostics and provider status. Dropping the stream only detaches provisional delivery.
+For a stop button, keep the operation handle and call `operation.cancel().await`. It waits for reconciliation. Completion may win the race. Claude Code reports `Cancelled` when it confirms the interrupt. A stop without a qualifying terminal can remain `Uncertain`, including after a local Ollama HTTP abort. Fetch the final outcome for diagnostics and provider status. Dropping the stream only detaches provisional delivery.
+
+Claude Code requires a matching result, a complete stream, and a zero exit code to report `Completed`. An unexpected tool result triggers `ToolViolation` unless the CLI confirms that the tool was unavailable. A reported denial adds `ToolDenied`.
 
 ## Caveats
 
-- The application owns message history. Include prior messages in each Ollama request when needed. For Codex, provide any context the turn needs as user-role text.
+- The application owns message history. Include prior messages in each Ollama request when needed. For Codex and Claude, provide any context the turn needs as user-role text.
 - Structured output, image input, native session continuation, and compaction are unavailable through the current built-in routes. The public types exist for routes with qualifying evidence. Check the [support matrix](phase-1/evidence/README.md#optional-capability-evidence) before requiring one.
 - Set model or generation overrides through the matching `ProviderOptions` variant. Profile `Limits` bound admission, time, and data sizes. Per-turn wall, stop, and cleanup budgets must fit within the profile ceilings.
 - The caller handles rate-limit retry scheduling. Check for provider work or side effects before retrying an `Uncertain` outcome. Inspect diagnostics even on `Completed`, since a denied tool can leave the answer missing information.

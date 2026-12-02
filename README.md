@@ -4,7 +4,7 @@ alt-ai is a Rust package that manages communication between applications and AI 
 
 See the [product scope](docs/product-scope.md) for the target platform and technical stack.
 
-The built-in Ollama and Codex connectors support one-shot text and streaming on a Tokio runtime with I/O and time enabled. Codex also supports cached web search and opt-in read-only filesystem access. The [connector support matrix](docs/phase-1/evidence/README.md) lists qualified features, cancellation behavior, and the status of Claude Code and Qwen Code.
+The built-in Ollama, Codex, and Claude Code connectors support one-shot text and streaming on a Tokio runtime with I/O and time enabled. Claude Code uses its existing login and runs with tools off. Codex also supports cached web search and opt-in read-only filesystem access. The [connector support matrix](docs/phase-1/evidence/README.md) lists tested versions, cancellation behavior, and Qwen Code's status.
 
 Run `cargo test` for offline tests. The [live Ollama](docs/phase-1/evidence/ollama.md#p1-m4-connector-verification) and [live Codex](docs/phase-1/evidence/codex.md#p1-m6-connector-qualification) tests are opt-in.
 

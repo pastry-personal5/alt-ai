@@ -1,5 +1,6 @@
 use crate::{
     api::*,
+    cli::joined_prompt,
     operation::{Delivery, Operation},
     profile::{Profile, ResolvedProfile, Scope, SessionHandle},
 };
@@ -265,6 +266,7 @@ impl Connector {
             inner: Arc::new(Runtime::new(vec![
                 Arc::new(crate::ollama::Ollama::new(resolver)),
                 Arc::new(crate::codex::Codex::default()),
+                Arc::new(crate::claude::Claude),
             ])),
         }
     }
@@ -706,7 +708,7 @@ impl Supervisor {
 
         if must_stop && self.dispatched.is_some() && !self.invalid_terminal {
             let start = Instant::now();
-            let _ = timeout(self.prepared.stop, async {
+            let reconciled = timeout(self.prepared.stop, async {
                 exchange.stop().await;
                 loop {
                     let record = match exchange.next().await {
@@ -730,6 +732,12 @@ impl Supervisor {
                 }
             })
             .await;
+            if reconciled.is_err()
+                && self.outcome.transport == Transport::ClaudePrint
+                && !self.terminal_seen
+            {
+                self.diagnostic(Diagnostic::InvalidTerminal);
+            }
             self.outcome.timings.reconciliation = Some(start.elapsed());
         }
 
@@ -1127,6 +1135,13 @@ impl Prepared {
         }
         if size > limits.request_bytes {
             return Err(Error::InvalidRequest);
+        }
+        if matches!(profile.config.provider(), Provider::Claude | Provider::Qwen) {
+            joined_prompt(request, profile.config.provider(), limits.request_bytes)?;
+            size = size.saturating_add(request.messages.len().saturating_sub(1).saturating_mul(2));
+            if size > limits.request_bytes {
+                return Err(Error::InvalidRequest);
+            }
         }
         let validator = match &request.output {
             OutputMode::Text => None,

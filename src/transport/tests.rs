@@ -928,6 +928,62 @@ async fn probe_is_bounded_and_cleaned_up() {
     .unwrap();
 }
 
+#[tokio::test]
+async fn dropping_a_probe_stops_an_observed_helper_after_its_parent_exits() {
+    let dirs = FixtureDirs::new();
+    let profile = claude_profile(&dirs, &[]);
+    let script = r#"
+        $| = 1;
+        my $helper = fork;
+        die "fork failed" unless defined $helper;
+        if ($helper == 0) {
+            setpgrp(0, 0) or die "setpgrp failed";
+            open my $pid, ">", "helper.pid" or die $!;
+            print $pid "$$\n";
+            close $pid;
+            select undef, undef, undef, 1 while 1;
+        }
+        while (!-e "release") { select undef, undef, undef, 0.01; }
+        exit 0;
+    "#;
+    let args = args(&["-c", r#"exec /usr/bin/perl -e "$1""#, "fixture", script]);
+    let mut probe = Box::pin(probe(&profile, &args, &[]));
+    let root = &dirs.root;
+    let (pid, process) = timeout(Duration::from_secs(5), async {
+        loop {
+            tokio::select! {
+                result = &mut probe => panic!("probe exited before its helper: {result:?}"),
+                () = sleep(Duration::from_millis(10)) => {}
+            }
+            if let Ok(pid) = std::fs::read_to_string(root.join("helper.pid"))
+                && let Ok(pid) = pid.trim().parse()
+            {
+                let process = SystemInspector.inspect(pid).unwrap().unwrap();
+                break (pid, process);
+            }
+        }
+    })
+    .await
+    .unwrap();
+    let guard = KillOnDrop(vec![(pid, process)]);
+    assert_eq!(process.group, pid);
+    // Keep the parent available for a full observation interval.
+    tokio::select! {
+        result = &mut probe => panic!("probe exited before its helper: {result:?}"),
+        () = sleep(OBSERVE_INTERVAL * 2) => {}
+    }
+    std::fs::write(root.join("release"), []).unwrap();
+    await_unreaped_exit(process.parent).await;
+    drop(probe);
+    timeout(Duration::from_secs(2), async {
+        while !guard.0.iter().all(exited) {
+            sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+}
+
 #[test]
 fn record_limits_restart_without_losing_input() {
     let mut decoder = RecordDecoder::new(12, 15);

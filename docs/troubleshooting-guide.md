@@ -10,18 +10,18 @@ Start with `connector.check(&profile).await`. Read the stages separately. `Unkno
 
 | Symptom | What to check |
 |---|---|
-| `configuration: Failed` or `Error::InvalidProfile` | Confirm the profile has a nonempty ID and model and valid limits. For CLI profiles, check the executable, absolute search directories, readable workspace and login home, and permitted environment fields. For Codex, use the typed `home` field and leave `credential` unset. For Ollama, use a plain HTTP base URL without user information, a query, or a fragment. If credentials are configured, use a literal loopback IP. |
-| `transport: Failed` or `Unknown` | For Ollama, confirm the base URL reaches the expected server and serves `/api/version` under the configured base path. For Codex, confirm the binary and its dependencies are available under the captured search path and compare the CLI version with the [support matrix](phase-1/evidence/README.md). |
-| `authentication: Failed`, `AuthenticationFailed`, or `CredentialUnavailable` | For Codex, verify the CLI's login with the same configuration home. For credentialed Ollama, confirm the reference resolves through the connector's resolver and the loopback endpoint accepts the bearer credential. |
-| `model: Failed` or `ModelUnavailable` | Confirm the exact model name is available at the configured Ollama endpoint or to the selected Codex login. If the request overrides the model, check that model separately. |
+| `configuration: Failed` or `Error::InvalidProfile` | Confirm the profile has a nonempty ID and model and valid limits. For CLI profiles, check the executable, absolute search directories, readable workspace and login home, and permitted environment fields. Leave CLI `credential` unset. For Codex, use the typed `home` field. For Ollama, use a plain HTTP base URL without user information, a query, or a fragment. If credentials are configured, use a literal loopback IP. |
+| `transport: Failed` or `Unknown` | For Ollama, confirm the base URL reaches the expected server and serves `/api/version` under the configured base path. For Claude and Codex, confirm the binary and its dependencies are available under the captured search path and compare the CLI version with the [support matrix](phase-1/evidence/README.md). |
+| `authentication: Failed`, `AuthenticationFailed`, or `CredentialUnavailable` | For Claude or Codex, verify the CLI's login with the same configuration home. On macOS, confirm the Claude profile passes the short login name as `USER` and the process can access that account's Keychain. For credentialed Ollama, confirm the reference resolves through the connector's resolver and the loopback endpoint accepts the bearer credential. |
+| `model: Failed` or `ModelUnavailable` | Confirm the exact model name is available at the configured Ollama endpoint or to the selected CLI login. If the request overrides the model, check that model separately. |
 | `tools: Failed` or `Unknown` | Compare the exact tool names and CLI version with the [support matrix](phase-1/evidence/README.md#built-in-connector-support). The adapter also checks the effective policy when opening work. |
-| `Error::AdapterUnavailable` | Use an available route. In this checkout, valid Claude Code and Qwen Code text submissions return this error even if local configuration passes. |
+| `Error::AdapterUnavailable` | Use an available route. In this checkout, valid Qwen Code text submissions return this error even if local configuration passes. |
 
 ## Submission fails
 
 | Error | What to check |
 |---|---|
-| `InvalidRequest` | Check message roles and content, the request byte limit, matching `ProviderOptions`, and per-turn budgets. Reduce the request or use appropriate profile limits. Codex requires user-role text messages. |
+| `InvalidRequest` | Check message roles and content, the request byte limit, matching `ProviderOptions`, and per-turn budgets. Claude and Codex require user-role text messages. Claude also rejects a leading slash, any `@` character, or joined text over 10 MiB. |
 | `CapabilityUnavailable` or `SessionUnavailable` | Check the [optional capability matrix](phase-1/evidence/README.md#optional-capability-evidence). For application-managed history, use one-shot text and supply prior messages in the form the route accepts. |
 | `QueueFull` | Bound concurrent submissions and let outstanding work finish. Review the profile's `active` and `queued` settings against the backend's capacity. |
 
@@ -37,7 +37,7 @@ Once `run_once()` returns an operation, await `result()`. Start with `Outcome::s
 | `WallDeadline` or `NoProgressDeadline` | Compare the wall budget with the model's generation time and inspect the first protocol and first text timings. Check for model loading or a stalled provider. Reduce the workload or tune the relevant budget. |
 | `WireLimit`, `RecordLimit`, or `ResultLimit` | Check whether the provider reply can fit the configured byte limits. Try a smaller output request or adjust the affected limit from observed response sizes. |
 | `TransportFailed` or `InvalidTerminal` | Check for a disconnected HTTP stream, a CLI exit, or incompatible protocol output. Try a short synthetic prompt and compare the provider and CLI versions with known-good evidence. |
-| `ToolUnavailable` | The prompt was withheld because policy could not be verified. For Codex, check the allowed names, version, filesystem helper launch, and remote control status. Codex must report remote control as `disabled`, including on text-only profiles. |
+| `ToolUnavailable` | The prompt was withheld because policy could not be verified. Use an empty allowlist for Claude. For Codex, check allowed names, version, filesystem helper launch, and remote control status. Codex must report remote control as `disabled`, including on text-only profiles. |
 | `ToolDenied` | An approval or tool call was denied. Review whether the task needs that tool and whether the returned answer has enough information. The turn can still complete. |
 | `ToolViolation` or `CleanupFailed` | Inspect local CLI and helper state before retrying. For a violation, review the effective policy and any tool, hook, or MCP effects. For cleanup failures, verify whether owned processes remain. |
 | Cancellation returns `Completed` or `Uncertain` | Completion can win the stop race. With Ollama, a local HTTP abort can leave provider execution unresolved. Read the final outcome and check provider state before retrying. |

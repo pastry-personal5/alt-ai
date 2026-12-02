@@ -23,6 +23,11 @@ pub struct CliConfig {
     /// Captured absolute login home.
     pub login_home: PathBuf,
     /// Exact environment additions allowed by the caller.
+    ///
+    /// On macOS, set `USER` to the account name for `login_home` when using
+    /// Claude Code's existing login. The child environment is cleared before
+    /// these additions are applied. For Qwen Code, `QWEN_HOME` names the
+    /// configuration directory itself and defaults to `login_home/.qwen`.
     pub environment: BTreeMap<OsString, OsString>,
     /// Optional stable credential source reference.
     pub credential: Option<CredentialRef>,
@@ -354,7 +359,6 @@ impl Version {
 pub(crate) type ProvenTools = [(&'static str, Version)];
 
 /// Fails unless every allowed name is proven for this version.
-#[cfg_attr(not(test), allow(dead_code))] // Used by the pending Claude and Qwen routes.
 pub(crate) fn check_tools(
     policy: &CliPolicy,
     version: Option<Version>,

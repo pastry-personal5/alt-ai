@@ -236,7 +236,6 @@ impl ChildPeer {
     }
 
     /// Interrupts only the CLI process, not its group.
-    #[allow(dead_code)] // Used by the pending Claude route.
     pub(crate) fn interrupt(&self) -> io::Result<()> {
         let pid = self
             .child
@@ -716,7 +715,6 @@ impl CliPipe {
     }
 
     /// Closes input after the queue is empty.
-    #[cfg_attr(not(test), allow(dead_code))] // Used by the pending Claude route.
     pub(crate) fn close_input(&mut self) {
         self.closing = true;
     }
@@ -795,7 +793,6 @@ impl CliPipe {
         self.input.is_some()
     }
 
-    #[allow(dead_code)] // Used by the pending Claude route.
     pub(crate) fn interrupt(&self) -> io::Result<()> {
         match &self.peer {
             Peer::Child(child) => child.interrupt(),
@@ -804,7 +801,6 @@ impl CliPipe {
         }
     }
 
-    #[cfg_attr(not(test), allow(dead_code))] // Used by the pending Claude route.
     pub(crate) async fn wait(&mut self) -> io::Result<ExitStatus> {
         match &mut self.peer {
             Peer::Child(child) => child.wait().await,
@@ -844,11 +840,23 @@ pub(crate) async fn probe(
     let stdout = child.take_stdout().expect("piped stdout");
     let result = async {
         let mut output = Vec::new();
-        stdout
-            .take((limits.record_bytes as u64).saturating_add(1))
-            .read_to_end(&mut output)
-            .await
-            .map_err(|_| Diagnostic::TransportFailed)?;
+        {
+            let mut bounded = stdout.take((limits.record_bytes as u64).saturating_add(1));
+            let read = bounded.read_to_end(&mut output);
+            tokio::pin!(read);
+            let mut observe = tokio::time::interval(OBSERVE_INTERVAL);
+            observe.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                tokio::select! {
+                    biased;
+                    _ = observe.tick() => child.observe(),
+                    result = &mut read => {
+                        result.map_err(|_| Diagnostic::TransportFailed)?;
+                        break;
+                    }
+                }
+            }
+        }
         if output.len() > limits.record_bytes {
             return Err(Diagnostic::RecordLimit);
         }
