@@ -91,6 +91,10 @@ impl Worker {
         self.threads.insert(id.to_owned())
     }
 
+    pub(super) fn knows_thread(&self, id: &str) -> bool {
+        self.threads.contains(id)
+    }
+
     pub(super) fn begin(&mut self, limits: &Limits) -> Result<(), Diagnostic> {
         self.pipe.reset_limits(limits)
     }

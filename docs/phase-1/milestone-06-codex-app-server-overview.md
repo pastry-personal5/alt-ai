@@ -98,3 +98,9 @@ Documentation and gate:
 - [x] `cargo fmt --all -- --check` passes.
 - [x] `cargo clippy --all-targets -- -D warnings` passes.
 - [x] `cargo test` passes without provider access. Live tests run only when requested.
+
+Review follow-up:
+
+- [x] Readiness stops after a protocol failure and preserves the stages it already verified.
+- [x] Preparation rejects disallowed tool activity for the new thread and never retries after an observed policy violation. Late events from an earlier thread still permit recovery from transport loss.
+- [x] The standard Cargo gate passes after the review fixes. The shared child-process cleanup fixture timed out on one full run with loopback access, then passed in isolation and on the full rerun.

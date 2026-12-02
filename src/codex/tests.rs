@@ -408,6 +408,51 @@ async fn codex_readiness_uses_a_fresh_worker_without_a_turn() {
     provider.await.unwrap();
 }
 
+#[tokio::test]
+async fn codex_readiness_retires_an_invalid_rpc_stream() {
+    for (reply, can_continue) in [
+        (
+            json!({"id":"provider","method":"unknown/server/request"}),
+            false,
+        ),
+        (json!({"id":0,"result":{}}), false),
+        (json!({"error":{"code":-32000,"message":"synthetic"}}), true),
+    ] {
+        let dirs = FixtureDirs::new();
+        let (adapter, mut launches) = fixture();
+        let connector = Connector::test_adapter(adapter);
+        let provider = tokio::spawn(async move {
+            let mut peer = launches.recv().await.unwrap();
+            peer.initialize("alt-ai/0.172.0").await;
+            let account = peer.expect("account/read").await;
+            let mut reply = reply;
+            if can_continue {
+                reply["id"] = account["id"].clone();
+            }
+            peer.send(reply).await;
+            if can_continue {
+                let models = peer.expect("model/list").await;
+                peer.reply(&models, json!({"data":[{"model":"fixture-model"}]}))
+                    .await;
+            }
+            peer.closed().await;
+        });
+        let report = connector.check(&profile(&dirs)).await;
+        assert_eq!(report.transport, StageStatus::Passed);
+        assert_eq!(report.provider_version.as_deref(), Some("0.172.0"));
+        assert_eq!(report.authentication, StageStatus::Unknown);
+        assert_eq!(
+            report.model,
+            if can_continue {
+                StageStatus::Passed
+            } else {
+                StageStatus::Unknown
+            }
+        );
+        provider.await.unwrap();
+    }
+}
+
 #[test]
 fn codex_maps_terminal_statuses_and_limits_resources() {
     for (status, error, result) in [
@@ -768,6 +813,7 @@ async fn policy_rejects_unconfirmed_threads() {
         "hook-error",
         "hook-workspace",
         "hook-start",
+        "disallowed-tool-start",
         "sandbox",
         "approval",
         "ephemeral",
@@ -861,6 +907,18 @@ async fn policy_rejects_unconfirmed_threads() {
                 "hook-start" => {
                     peer.notify("hook/started", json!({"threadId":"thread"}))
                         .await;
+                    peer.reply(&inventory, json!({"data":[]})).await;
+                }
+                "disallowed-tool-start" => {
+                    peer.notify(
+                        "item/started",
+                        scoped(
+                            "thread",
+                            "unexpected-turn",
+                            json!({"item":{"type":"commandExecution"}}),
+                        ),
+                    )
+                    .await;
                     peer.reply(&inventory, json!({"data":[]})).await;
                 }
                 "remote-missing" => peer.reply(&inventory, json!({"data":[]})).await,
@@ -1051,6 +1109,8 @@ async fn codex_retries_once_if_a_reused_worker_loses_transport_before_thread() {
         peer.complete("original", "turn", "completed").await;
         peer.unsubscribe("original").await;
         peer.expect("hooks/list").await;
+        peer.notify("hook/started", json!({"threadId":"original"}))
+            .await;
         drop(peer);
         let mut retry = launches.recv().await.unwrap();
         retry.initialize("alt-ai/0.172.0").await;
@@ -1068,6 +1128,52 @@ async fn codex_retries_once_if_a_reused_worker_loses_transport_before_thread() {
         assert_eq!(operation.result().await.status, expected);
     }
     provider.await.unwrap();
+}
+
+#[tokio::test]
+async fn codex_does_not_retry_transport_loss_after_observing_a_policy_violation() {
+    for params in [json!({}), json!({"threadId":"unacknowledged"})] {
+        let dirs = FixtureDirs::new();
+        let (adapter, mut launches) = fixture();
+        let connector = Connector::test_adapter(adapter);
+        let provider = tokio::spawn(async move {
+            let mut peer = launches.recv().await.unwrap();
+            peer.initialize("alt-ai/0.172.0").await;
+            peer.prepare("fixture-model", "original").await;
+            let start = peer.expect("turn/start").await;
+            peer.accept(&start, "first").await;
+            peer.complete("original", "first", "completed").await;
+            peer.unsubscribe("original").await;
+            let hooks = peer.expect("hooks/list").await;
+            peer.reply(
+                &hooks,
+                json!({"data":[{
+                    "cwd":hooks["params"]["cwds"][0],"errors":[],"hooks":[]
+                }]}),
+            )
+            .await;
+            let config = peer.expect("config/read").await;
+            peer.reply(&config, json!({"config":{}})).await;
+            peer.expect("thread/start").await;
+            peer.notify("hook/started", params).await;
+            drop(peer);
+            launches
+        });
+        let profile = profile(&dirs);
+        let first = connector
+            .run_once(profile.clone(), Request::text("first"))
+            .await
+            .unwrap();
+        assert_eq!(first.result().await.status, FinalStatus::Completed);
+        let second = connector
+            .run_once(profile, Request::text("second"))
+            .await
+            .unwrap();
+        let outcome = second.result().await;
+        assert_eq!(outcome.status, FinalStatus::Rejected);
+        assert_eq!(outcome.diagnostics, [Diagnostic::ToolUnavailable]);
+        assert!(provider.await.unwrap().try_recv().is_err());
+    }
 }
 
 #[tokio::test]

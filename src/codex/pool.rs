@@ -1,8 +1,5 @@
-use super::{
-    policy, turn,
-    worker::{Message, Worker},
-};
-use crate::runtime::{RecordKind, WorkerKey};
+use super::{policy, worker::Worker};
+use crate::runtime::WorkerKey;
 use serde_json::json;
 use std::{
     collections::{BTreeSet, VecDeque},
@@ -91,37 +88,17 @@ pub(super) async fn unsubscribe(
         && drain(worker, tools, filesystem)
 }
 
-fn unsafe_event(message: &Message, tools: &BTreeSet<String>, filesystem: bool) -> bool {
-    if policy::unsafe_message(message, None, filesystem) {
-        return true;
-    }
-    if let Message::Notification { method, params, .. } = message
-        && matches!(method.as_str(), "item/started" | "item/completed")
-    {
-        return matches!(
-            turn::tool_record(
-                &params["item"],
-                method == "item/completed",
-                tools,
-                filesystem
-            ),
-            Ok(RecordKind::Violation | RecordKind::Denied { .. }) | Err(_)
-        );
-    }
-    false
-}
-
 fn drain(worker: &mut Worker, tools: &BTreeSet<String>, filesystem: bool) -> bool {
     if worker
         .deferred
         .drain(..)
-        .any(|message| unsafe_event(&message, tools, filesystem))
+        .any(|message| policy::unsafe_message(&message, None, tools, filesystem))
     {
         return false;
     }
     loop {
         match worker.buffered() {
-            Ok(Some(message)) if !unsafe_event(&message, tools, filesystem) => {}
+            Ok(Some(message)) if !policy::unsafe_message(&message, None, tools, filesystem) => {}
             Ok(None) => return worker.remote_control_disabled() && worker.input_open(),
             _ => return false,
         }
@@ -151,7 +128,7 @@ async fn idle_worker(
                 break;
             }
             message = worker.recv() => {
-                if !matches!(message, Ok(Some(message)) if !unsafe_event(&message, &tools, filesystem)) {
+                if !matches!(message, Ok(Some(message)) if !policy::unsafe_message(&message, None, &tools, filesystem)) {
                     break;
                 }
                 tokio::task::consume_budget().await;

@@ -75,9 +75,10 @@ impl Adapter for Codex {
                     report.transport = StageStatus::Passed;
                     report.provider_version =
                         worker.version.as_ref().map(|(value, _)| value.clone());
-                    if let Ok(Ok(account)) = worker
+                    if let Ok(account) = worker
                         .call("account/read", json!({"refreshToken":false}))
                         .await
+                        .ok()?
                     {
                         report.authentication = authentication(&account);
                     }
@@ -133,15 +134,22 @@ impl Adapter for Codex {
                 }
                 match policy::prepare(&mut worker, &work.profile, &work.model).await {
                     Ok(thread) => break (worker, thread, reused),
-                    Err(PrepareError::BeforeThread) if reused => {
-                        let _ = worker.shutdown(cleanup / 2).await;
-                    }
                     Err(error) => {
-                        let _ = worker.shutdown(cleanup / 2).await;
-                        return Err(match error {
+                        let diagnostic = match error {
+                            PrepareError::BeforeThread
+                                if policy::unsafe_preparation(&worker, &work.profile, None) =>
+                            {
+                                Diagnostic::ToolUnavailable
+                            }
+                            PrepareError::BeforeThread if reused => {
+                                let _ = worker.shutdown(cleanup / 2).await;
+                                continue;
+                            }
                             PrepareError::BeforeThread => Diagnostic::TransportFailed,
-                            PrepareError::Rejected(error) => error,
-                        });
+                            PrepareError::Rejected(diagnostic) => diagnostic,
+                        };
+                        let _ = worker.shutdown(cleanup / 2).await;
+                        return Err(diagnostic);
                     }
                 }
             };

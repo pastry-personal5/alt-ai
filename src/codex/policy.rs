@@ -1,10 +1,17 @@
-use super::worker::{Message, Worker};
+use super::{
+    turn,
+    worker::{Message, Worker},
+};
 use crate::{
     Diagnostic, ProfileConfig, StageStatus,
     profile::{ProvenTools, ResolvedProfile, Version, tool_stage},
+    runtime::RecordKind,
 };
 use serde_json::{Map, Value, json};
-use std::{collections::HashSet, ffi::OsString};
+use std::{
+    collections::{BTreeSet, HashSet},
+    ffi::OsString,
+};
 
 pub(super) const FILESYSTEM_SERVER: &str = "alt_ai_filesystem";
 const FILESYSTEM_TOOLS: &[&str] = &[
@@ -263,14 +270,10 @@ pub(super) async fn prepare(
             while let Some(message) = worker.buffered().map_err(PrepareError::Rejected)? {
                 worker.deferred.push_back(message);
             }
-            if !worker.remote_control_disabled()
-                || worker
-                    .deferred
-                    .drain(..)
-                    .any(|message| unsafe_message(&message, Some(id), config.filesystem.is_some()))
-            {
+            if !worker.remote_control_disabled() || unsafe_preparation(worker, profile, Some(id)) {
                 return Err(rejected());
             }
+            worker.deferred.clear();
             if !worker.remember_thread(id) {
                 return Err(rejected());
             }
@@ -339,13 +342,61 @@ pub(super) fn unsafe_notification(
     }
 }
 
-pub(super) fn unsafe_message(message: &Message, thread: Option<&str>, filesystem: bool) -> bool {
-    match message {
-        Message::Notification { method, params, .. } => {
-            unsafe_notification(method, params, thread, filesystem)
+pub(super) fn unsafe_preparation(
+    worker: &Worker,
+    profile: &ResolvedProfile,
+    thread: Option<&str>,
+) -> bool {
+    let config = config(profile);
+    worker.deferred.iter().any(|message| {
+        // If thread/start lost its response, notifications for threads already
+        // used by this worker are stale. Other IDs may belong to the new thread.
+        if thread.is_none()
+            && let Message::Notification { method, params, .. } = message
+            && method != "remoteControl/status/changed"
+            && params["threadId"]
+                .as_str()
+                .is_some_and(|id| worker.knows_thread(id))
+        {
+            return false;
         }
-        _ => true,
+        unsafe_message(
+            message,
+            thread,
+            &config.cli.policy.allowed_tools,
+            config.filesystem.is_some(),
+        )
+    })
+}
+
+pub(super) fn unsafe_message(
+    message: &Message,
+    thread: Option<&str>,
+    tools: &BTreeSet<String>,
+    filesystem: bool,
+) -> bool {
+    let Message::Notification { method, params, .. } = message else {
+        return true;
+    };
+    if unsafe_notification(method, params, thread, filesystem) {
+        return true;
     }
+    if thread
+        .zip(params["threadId"].as_str())
+        .is_some_and(|(a, b)| a != b)
+        || !matches!(method.as_str(), "item/started" | "item/completed")
+    {
+        return false;
+    }
+    matches!(
+        turn::tool_record(
+            &params["item"],
+            method == "item/completed",
+            tools,
+            filesystem
+        ),
+        Ok(RecordKind::Violation | RecordKind::Denied { .. }) | Err(_)
+    )
 }
 
 pub(super) fn resource_allowed(server: &str, tool: &str) -> bool {
