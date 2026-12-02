@@ -6,7 +6,7 @@ Qualify a single `alt-ai` 1.0.0 package candidate on the reference Mac and hand 
 
 ## Prerequisites
 
-- Complete P1-M5, P1-M6, P1-M7, P1-M11, and P1-M12 in [Phase 1 order](phase-1.md#milestones). Use the P1-M6 and P1-M12 tool-policy evidence and the [P1-M7 capability handoff](evidence/optional-capabilities.md#release-handoff), including the resolved session design.
+- Complete P1-M5, P1-M6, P1-M7, P1-M11, and P1-M12 in [Phase 1 order](phase-1.md#milestones). Use the P1-M6 tool-policy evidence, the [P1-M12 Claude text-only handoff](milestone-12-cli-tool-qualification-overview.md#release-handoff), and the [P1-M7 capability handoff](evidence/optional-capabilities.md#release-handoff), including the resolved session design.
 - Identify the installed CLI versions, reference Ollama endpoint, effective models, isolated workspaces, authorized profiles, and permitted live test budgets before running live checks.
 
 ## Scope

@@ -55,8 +55,7 @@ Find current support, architecture, and implementation plans here. See [AGENTS.m
 | [P1-M7 native sessions architecture plan](phase-1/milestone-07-native-sessions-architecture.md) | Route candidates, session lifecycle, structured output, image input, and live qualification. |
 | [P1-M11 Qwen ACP text overview](phase-1/milestone-11-qwen-acp-text-overview.md) | Stock ACP text scope and independent qualification checklist. |
 | [P1-M11 Qwen ACP text architecture](phase-1/milestone-11-qwen-acp-text-architecture.md) | Launch policy, client permission handling, ACP exchange, and text verification. |
-| [P1-M12 CLI tool qualification overview](phase-1/milestone-12-cli-tool-qualification-overview.md) | Scope and completion checklist for Claude Code tools. |
-| [P1-M12 CLI tool qualification architecture](phase-1/milestone-12-cli-tool-qualification-architecture.md) | Claude tool admission, launch policy, wire handling, and live qualification. |
+| [P1-M12 Claude Code text-only disposition](phase-1/milestone-12-cli-tool-qualification-overview.md) | Tool deferral, completion checklist, and release handoff. |
 | [P1-M8 release qualification overview](phase-1/milestone-08-release-qualification-overview.md) | 1.0.0 scope, prerequisites, release gates, and completion checklist. |
 | [P1-M8 release qualification architecture plan](phase-1/milestone-08-release-qualification-architecture.md) | Candidate identity, compatibility matrix, timing checks, package verification, and GU handoff. |
 
@@ -64,6 +63,7 @@ Find current support, architecture, and implementation plans here. See [AGENTS.m
 
 | Doc | What it covers |
 |---|---|
+| [P1-M12 CLI tool qualification architecture](archive/milestone-12-cli-tool-qualification-architecture.md) | Superseded design for Claude tool admission, launch policy, wire handling, and live qualification. |
 | [P1-M6 Codex findings](phase-1/milestone-06-codex-app-server-findings.md) | Pre-qualification startup, MCP, filesystem, web search, and process reuse results for Codex App Server. |
 | [P1-M6 Codex design notes](archive/milestone-06-codex-app-server-design-notes.md) | Earlier design rationale and the CLI supervision handoff. |
 | [Feature brainstorm](research/feature-brainstorm.md) | Candidate features, priorities, and open product questions for the Rust package. |

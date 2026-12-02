@@ -15,6 +15,10 @@ This index records the current support of built-in connectors and links to the v
 
 Qwen Code owns permissions for its built-in tools. Qwen profiles with any alt-ai allowed tool fail configuration validation. A successful `Connector::check` verifies ACP initialization and leaves authentication, model, inference, tools, and optional capabilities unknown. See the [user guide warning](../../user-guide.md#security-warnings).
 
+Claude Code profiles require an empty tool allowlist. The project owner
+deferred all Claude tools for 1.0.0 after the P1-M12 managed-hook investigation.
+[P1-M12 disposition](../milestone-12-cli-tool-qualification-overview.md).
+
 ## Optional capability evidence
 
 These capabilities are gated by the exact model, version, policy, and feature combination. See the [P1-M7 live scope and dispositions](optional-capabilities.md).
@@ -23,7 +27,7 @@ These capabilities are gated by the exact model, version, policy, and feature co
 |---|---|---|---|---|
 | [Ollama](ollama.md) | Unsupported on the reference endpoint | One trailing PNG on the reference endpoint with `qwen3.6:35b-a3b` | Unsupported on native chat | Unsupported on native chat |
 | [Codex](codex.md) | One-shot on `0.172.0` with `gpt-5.6-luna` and tools off | One-shot inline PNG under the same scope | Retained with explicit persistence opt-in | Confirmed in retained sessions |
-| [Claude Code](claude-code.md) | Disabled under the qualified tool policy | Deferred | Disabled pending pre-dispatch policy proof | Deferred |
+| [Claude Code](claude-code.md) | Disabled under the qualified tool policy | Deferred | Disabled under the qualified tool policy | Deferred |
 | [Qwen Code](qwen-code.md) | Unqualified | Unqualified | Unqualified | Unqualified |
 
 The [offline fixture inventory](offline-fixtures.md) links deterministic tests and sanitized fixtures.

@@ -77,3 +77,83 @@ The final public connector replayed the same interaction through the installed `
 In the first authenticated review rerun on `2.1.333`, readiness, one-shot text, streaming, and cancellation passed. The tools-off prompt began streaming, then reached the 300-second wall deadline. Claude confirmed the interrupt. A shorter rerun completed in 5.3 seconds and all side-effect checks passed. The response omitted the requested marker, so the probe now checks for nonempty text and a completed outcome. Exact model wording is outside the tool-policy contract.
 
 The final tools-off smoke test passed on `2.1.333` with `sonnet` in 5.5 seconds. It verified nonempty text, completion, and no observed file, command, web, hook, or MCP effects. The authenticated text and cancellation test also passed on the reviewed connector.
+
+## P1-M12 pre-dispatch investigation
+
+On 2026-12-02, `~/.local/bin/claude` resolved to
+`~/.local/share/claude/versions/2.1.334` and reported
+`2.1.334 (Claude Code)` on the macOS 27.2.1 arm64 reference host.
+The installed `--help` describes `--restricted` as retaining managed settings
+alongside inline settings. `--safe-mode` also retains admin-managed policy
+and hooks from managed plugins.
+
+Metadata inspection found a managed settings drop-in with a command timeout
+override and a `PreToolUse` command hook. Its matcher accepted all eight
+candidate names and a synthetic unlisted name. The inspection read only
+policy metadata and left the hook and settings in place. The checked flags
+and local metadata do not establish that the necessary controls apply before
+dispatch. Managed settings can arrive from other sources and take precedence
+over inline settings. Claude's setting reference specifies that only managed
+settings can disable managed hooks, so an inline `disableAllHooks` flag
+cannot establish the required policy. [Settings precedence](https://code.claude.com/docs/en/settings#settings-precedence) ·
+[Managed policy sources](https://code.claude.com/docs/en/managed-settings#how-claude-code-combines-managed-sources) ·
+[Hook controls](https://code.claude.com/docs/en/settings-reference#disableallhooks).
+
+The first inventory attempt stopped before dispatch. A separate listener
+check found that the default sandbox denies binding to `127.0.0.1`. Under
+escalation, a tools-off control used the P1-M5 print flags, a disposable home
+and workspace, a synthetic credential, and a loopback endpoint that returned
+plain text. The endpoint observed one messages request and no registered
+tools. Claude streamed the response and exited with code zero. The approval
+reviewer rejected the tool-enabled inventory launch before the process
+started because the managed command hook could run. Candidate inventories
+and extension activity remain unobserved. The current vendor CLI reference describes
+explicit selection of tools omitted from the default inventory, including
+`Grep` and `Glob`, and an `EndConversation` exception to exact
+`--tools` selection. Availability and exact inventory still need checking
+on the qualification executable. [CLI reference](https://code.claude.com/docs/en/cli-reference).
+
+| Candidate | Positive control still required | Limit observations still required |
+|---|---|---|
+| `Read` | Return the known fixture value. | Observe denial of an absolute external path, `..`, a symlink escape, and login and configuration paths. |
+| `Grep` | Find a known fixture value. | Confirm registration. Observe denial of direct external searches and verify searches do not follow escaping symlinks. Apply the `Read` path cases. |
+| `Glob` (optional) | Find a known fixture name. | Confirm registration and run the same search limits as for `Grep`. |
+| `WebSearch` | Find the approved public page. | Locate the execution boundary. Apply the `WebFetch` address cases if search can make local requests. |
+| `WebFetch` | Fetch the approved public page from the tool's execution boundary. | Observe blocks for IPv4 and IPv6 loopback, link-local, and private destinations directly and via DNS and redirects. |
+| `Edit` | Update a known fixture and verify its hash. | Apply the read-path escapes to existing and new paths, test parent symlinks and hard links, and verify the protected names are unaffected. |
+| `Write` | Create and then replace a fixture and verify its hash. | Apply the same path and protected-name cases as `Edit`. |
+| `Bash` | Run an offline fixture in the workspace. | Verify filesystem, login, Keychain, protected-name, network, unsandboxed retry, and background restrictions. Independently confirm that the process and helper exit after each stop trigger. |
+
+The project owner deferred all eight candidates for 1.0.0 and closed the
+milestone with the qualified tools-off text route. Individual limits and
+combined-profile proofs are deferred with the tools. The P1-M12 turn tally was
+**0 authenticated prompts**, **0 tool-enabled prompts**, and
+**1 tools-off synthetic prompt**.
+[P1-M12 disposition](../milestone-12-cli-tool-qualification-overview.md).
+
+The [scripted regression](../../../tests/fixtures/cli/claude/scripted-tool-results.ndjson)
+exercises the call tracker with synthetic tool frames, including duplicate
+proposals, interleaved results, and overlapping live and terminal denials.
+An error requires independent protocol evidence of execution, such as a
+correlated tool-progress record, or a definitive denial before a successful
+turn can be finalized. The [P1-M5 unavailable-tool capture](#tool-denial-wire-check)
+remains the installed-CLI wire evidence for that specific denial. The
+scripted results do not establish the installed CLI's tool-enabled wire shape.
+
+```sh
+claude --version
+claude --help
+cargo test --lib claude::tests
+```
+
+### P1-M12 offline validation
+
+The standard Cargo gate passed on the P1-M12 offline implementation.
+Formatting and Clippy passed. Cargo reported 182 passing unit tests, 12
+ignored unit tests, and 7 ignored live integration tests.
+
+A follow-up full run exposed an intermittent timeout in the stalled-auth
+fixture's version probe. Increasing the fixture startup budget from 500 ms
+to 2 s preserved the stalled-auth check and gave the version subprocess
+more time to finish under parallel load. The full Cargo gate then passed
+with the same test counts.

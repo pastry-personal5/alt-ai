@@ -144,7 +144,7 @@ Streamed text is provisional. Reconcile any displayed text with the final status
 
 For a stop button, keep the operation handle and call `operation.cancel().await`. It waits for reconciliation. Completion may win the race. Claude Code reports `Cancelled` when it confirms the interrupt. A stop without a qualifying terminal can remain `Uncertain`, including after a local Ollama HTTP abort. Fetch the final outcome for diagnostics and provider status. Dropping the stream only detaches provisional delivery.
 
-Claude Code requires a matching result, a complete stream, and a zero exit code to report `Completed`. An unexpected tool result triggers `ToolViolation` unless the CLI confirms that the tool was unavailable. A reported denial adds `ToolDenied`.
+Claude Code requires a matching result, a complete stream, and a zero exit code to report `Completed`. An unexpected tool result triggers `ToolViolation` unless the CLI confirms that the tool was unavailable. A reported denial adds `ToolDenied`. Claude Code tools are deferred for 1.0.0. A nonempty Claude tool allowlist is rejected with `ToolUnavailable` before Claude receives the prompt. [P1-M12 disposition](phase-1/milestone-12-cli-tool-qualification-overview.md).
 
 ## Optional capabilities
 

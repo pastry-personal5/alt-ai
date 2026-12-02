@@ -6,6 +6,8 @@ Records owner decisions and changes to the Phase 1 plan.
 
 ## Entries
 
+- 2026-12-02 — Project owner — Closed P1-M12 with the qualified Claude text-only route on the existing installation. Deferred all Claude tools for 1.0.0. [Disposition and release handoff](milestone-12-cli-tool-qualification-overview.md).
+- 2026-12-02 — Started P1-M12. The installed Claude CLI retains a managed command hook that matches every candidate. Tool admission stays closed while effective controls and installed CLI records are unresolved. [Pre-dispatch investigation](evidence/claude-code.md#p1-m12-pre-dispatch-investigation).
 - 2026-12-02 — Completed P1-M11 with stock Qwen Code `0.26.4` and `qwen3.6:35b-a3b`. Live text qualification, controlled loopback probes, and the standard Cargo gate passed. [Qualification record](evidence/qwen-code.md#p1-m11-stock-acp-qualification).
 - 2026-12-02 — Project owner — Switched P1-M11 to stock Qwen Code ACP and Qwen’s default tool policy. Added a user-guide warning about CLI-managed execution and data access. [Launch policy](milestone-11-qwen-acp-text-architecture.md#launch-and-tool-policy) · [User guide](../user-guide.md#security-warnings).
 - 2026-12-02 — Completed P1-M7 after qualifying Codex schema output, PNG input, retained sessions, and compaction, and reference Ollama PNG input. The standard Cargo gate passed. [Qualification and disabled candidates](evidence/optional-capabilities.md).

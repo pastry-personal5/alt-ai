@@ -1,21 +1,21 @@
-# P1-M12 — Claude Code tool qualification
+# P1-M12 — Claude Code text-only disposition
 
-Status: Planned
+Status: Done
 
-Qualify allowlisted file reads, web access, edits, and commands on the registered Claude Code print-mode text route. The [architecture plan](milestone-12-cli-tool-qualification-architecture.md) defines admission, launch, and the evidence required to enable each tool.
+Keep the installed Claude Code CLI and its managed configuration. The project owner approved closing P1-M12 with the qualified tools-off, one-shot and streaming text route for 1.0.0. Claude tool support is deferred.
 
-## Prerequisites and scope
+## Candidate disposition
 
-- Build on the [P1-M5 public connector qualification](evidence/claude-code.md#p1-m5-public-connector-qualification) and shared CLI supervision. Confirm readiness for the selected version, model, and login before authenticated tool tests.
-- Qualify seven core tools (`Read`, `Grep`, `WebSearch`, `WebFetch`, `Edit`, `Write`, and `Bash`) and record a disposition for optional `Glob`. Use the [approved proof criteria](milestone-05-cli-connectors-architecture.md#proof-for-each-tool). A change to the core set requires the owner's approval.
-- Scope qualification to one-shot and streaming text. [P1-M7](milestone-07-native-sessions-overview.md) covers tools used with optional modes. [P1-M11](milestone-11-qwen-acp-text-overview.md) covers stock Qwen ACP text.
+Core candidates `Read`, `Grep`, `WebSearch`, `WebFetch`, `Edit`, `Write`, and `Bash`, and optional `Glob`, were all excluded from the P1-M12 qualified profile. The managed `PreToolUse` hook on the reference installation prevented tool-enabled qualification. The tool-enabled launch settings, installed wire captures, individual and combined live proofs, and Bash cleanup checks were deferred under that plan. [Pre-dispatch investigation](evidence/claude-code.md#p1-m12-pre-dispatch-investigation) · [Archived tool plan](../archive/milestone-12-cli-tool-qualification-architecture.md).
 
 ## Completion checklist
 
-- [ ] Record the effective launch controls and managed policy, along with sanitized Claude records for attempts, denials, and execution.
-- [ ] Offline tests verify versioned admission, readiness without a prompt, exact launch settings, and rejection before dispatch. The established tools-off route passes its regression checks.
-- [ ] Offline tests verify call correlation, data redaction, denial with continuation, and violation with bounded stop and reconciled outcome.
-- [ ] Each core tool passes its individual and combined live proofs through the public connector, or has an explicit owner-approved disposition. Record the optional tool's result. Enable only tools with passing proofs and exact versioned entries.
-- [ ] If `Bash` qualifies, independently verify refusal of background commands and cleanup of commands and helpers after cancellation, timeout, and CLI termination.
-- [ ] Update the Claude evidence, support matrix, fixture inventory, user-facing docs, and phase status. Hand the qualified tool/version and profile evidence to P1-M7 and P1-M8.
-- [ ] Pass the [standard Cargo gate](../contribution-guide.md#required-validation).
+- [x] Record the installed CLI version, managed-policy blocker, and disposition of all eight candidates. [Investigation and closure](evidence/claude-code.md#p1-m12-pre-dispatch-investigation).
+- [x] Verify prompt-free readiness, the tools-off launch, and rejection of every candidate before prompt dispatch through the built-in connector. Keep scripted coverage for tool record correlation and redaction, denials, cancellation, and bounded violation handling. [Fixture inventory](evidence/offline-fixtures.md) · [Scripted tests](../../src/claude/tests.rs).
+- [x] Carry forward the P1-M5 live tools-off proof for Claude Code `2.1.333` with `claude-sonnet-5-5`. It covers readiness, one-shot text, streaming, cancellation, and tools-off side-effect checks. The `2.1.334` investigation supplied tools-off loopback evidence. [Live qualification](evidence/claude-code.md#p1-m5-public-connector-qualification).
+- [x] Pass the [standard Cargo gate](../contribution-guide.md#required-validation) and record the results. [Validation record](evidence/claude-code.md#p1-m12-offline-validation).
+- [x] Update the phase status, product scope, support matrix, and user guide. Carry forward the text-only profile and regression commands to P1-M13 and P1-M8. [Release handoff](#release-handoff).
+
+## Release handoff
+
+P1-M13 uses `cargo test --lib claude::tests` and the standard Cargo gate for offline regression coverage. P1-M8 reruns the [public Claude text suite](evidence/claude-code.md#p1-m5-public-connector-qualification) against its release candidate with the installed CLI, existing login, an empty tool allowlist, and an approved live budget. Record the CLI version and effective model in the release evidence. [Release qualification](milestone-08-release-qualification-overview.md).

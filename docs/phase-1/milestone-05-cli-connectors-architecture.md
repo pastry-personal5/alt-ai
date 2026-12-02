@@ -2,7 +2,7 @@
 
 Status: Active
 
-Qualify Claude Code print mode for text behind the existing `Adapter` and `Exchange` boundary. This plan also retains the shared CLI controls and earlier design evidence used by [Qwen ACP text](milestone-11-qwen-acp-text-architecture.md) and [CLI tool qualification](milestone-12-cli-tool-qualification-architecture.md). The [overview](milestone-05-cli-connectors-overview.md) defines what closes P1-M5.
+Qualify Claude Code print mode for text behind the existing `Adapter` and `Exchange` boundary. This plan also retains the shared CLI controls and earlier design evidence used by [Qwen ACP text](milestone-11-qwen-acp-text-architecture.md) and [the archived Claude tool plan](../archive/milestone-12-cli-tool-qualification-architecture.md). The [overview](milestone-05-cli-connectors-overview.md) defines what closes P1-M5.
 
 The Qwen tool-enabled design and exclusion-based launch below record the P1-M5 planning history. See the [P1-M11 stock ACP launch policy](milestone-11-qwen-acp-text-architecture.md#launch-and-tool-policy) for the current design.
 
@@ -39,7 +39,7 @@ The owner approved these as part of the plan:
 
 ## Evidence so far
 
-The findings below come from vendor docs, installed help, and installed code read on 2026-12-01. The linked live records cover earlier command shapes. Stage 1 verifies the launch and protocol assumptions for this plan. Scripted peers verify library behavior, and live tests in [P1-M12](milestone-12-cli-tool-qualification-architecture.md) qualify individual tools.
+The findings below come from vendor docs, installed help, and installed code read on 2026-12-01. The linked live records cover earlier command shapes. Stage 1 verifies the launch and protocol assumptions for this plan. Scripted peers verify library behavior, and the archived [P1-M12 tool plan](../archive/milestone-12-cli-tool-qualification-architecture.md) records the proposed individual tool proofs.
 
 ### Claude Code findings
 
@@ -194,7 +194,7 @@ To prove a tool, add a candidate row in the working copy and run the live test t
 
 ### Candidate tools
 
-[P1-M12](milestone-12-cli-tool-qualification-overview.md#completion-checklist) owns admission and qualification for the seven core Claude tools and optional `Glob`. Qwen's [stock ACP scope](milestone-11-qwen-acp-text-architecture.md#launch-and-tool-policy) supersedes the earlier Qwen candidates.
+[P1-M12](milestone-12-cli-tool-qualification-overview.md#candidate-disposition) deferred the seven core Claude tools and optional `Glob` for 1.0.0. Qwen's [stock ACP scope](milestone-11-qwen-acp-text-architecture.md#launch-and-tool-policy) supersedes the earlier Qwen candidates.
 
 ### Proof for each tool
 
@@ -633,7 +633,7 @@ The implementation tasks are now part of [P1-M11](milestone-11-qwen-acp-text-arc
 
 ### Tasks 8–11: Prove tools
 
-The implementation and live proof tasks are now part of [P1-M12](milestone-12-cli-tool-qualification-architecture.md).
+The [archived P1-M12 plan](../archive/milestone-12-cli-tool-qualification-architecture.md) records the proposed implementation and live proof tasks.
 
 ### Task 12: Finish the evidence and docs
 

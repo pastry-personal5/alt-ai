@@ -262,23 +262,31 @@ async fn unproven_tools_are_rejected_before_prompt() {
         esac
     "#;
     let mut profile = profile(&dirs, ProfileConfig::Claude, &executable(&dirs, script));
-    let ProfileConfig::Claude(cli) = &mut profile.config else {
-        unreachable!()
-    };
-    cli.policy.allowed_tools.insert("Read".into());
-    let connector = Connector::test_adapter(Claude);
-    assert_eq!(connector.check(&profile).await.tools, StageStatus::Failed);
-    fs::remove_file(dirs.second.join("checked")).unwrap();
-    let outcome = connector
-        .run_once(profile, Request::text("test"))
-        .await
-        .unwrap()
-        .result()
-        .await;
-    assert_eq!(outcome.status, FinalStatus::Rejected);
-    assert_eq!(outcome.diagnostics, [Diagnostic::ToolUnavailable]);
-    assert!(!dirs.second.join("checked").exists());
-    assert!(!dirs.second.join("launched").exists());
+    for tool in [
+        "Read",
+        "Grep",
+        "Glob",
+        "Edit",
+        "Write",
+        "WebFetch",
+        "WebSearch",
+        "Bash",
+    ] {
+        set_tools(&mut profile, &[tool]);
+        let connector = Connector::new();
+        assert_eq!(connector.check(&profile).await.tools, StageStatus::Failed);
+        fs::remove_file(dirs.second.join("checked")).unwrap();
+        let outcome = connector
+            .run_once(profile.clone(), Request::text("test"))
+            .await
+            .unwrap()
+            .result()
+            .await;
+        assert_eq!(outcome.status, FinalStatus::Rejected);
+        assert_eq!(outcome.diagnostics, [Diagnostic::ToolUnavailable]);
+        assert!(!dirs.second.join("checked").exists());
+        assert!(!dirs.second.join("launched").exists());
+    }
 }
 
 #[tokio::test]
@@ -291,7 +299,8 @@ async fn stalled_auth_probe_keeps_transport_result() {
         esac
     "#;
     let mut profile = profile(&dirs, ProfileConfig::Claude, &executable(&dirs, script));
-    profile.limits.startup = std::time::Duration::from_millis(500);
+    // Leave room for the version probe to finish under parallel test load.
+    profile.limits.startup = Duration::from_secs(2);
     let report = Connector::new().check(&profile).await;
     assert_eq!(report.transport, StageStatus::Passed);
     assert_eq!(report.authentication, StageStatus::Unknown);
@@ -875,15 +884,17 @@ async fn tool_attempts_stay_private_and_execution_is_a_violation() {
     const FAILED_EXECUTION: &str = r#"{"type":"user","session_id":"session","message":{"content":[{"type":"tool_result","tool_use_id":"call2","is_error":true,"content":"PRIVATE_OUTPUT"}]},"tool_use_result":"PRIVATE_OUTPUT"}"#;
     const UNAVAILABLE: &str =
         include_str!("../../tests/fixtures/cli/claude/unavailable-tool.ndjson");
-    const BATCHED: &str = r#"{"type":"user","session_id":"session","message":{"content":[{"type":"tool_result","content":"<tool_use_error>Error: No such tool available: PRIVATE_A</tool_use_error>","is_error":true,"tool_use_id":"call"},{"type":"tool_result","content":"<tool_use_error>Error: No such tool available: PRIVATE_B</tool_use_error>","is_error":true,"tool_use_id":"call2"}]},"tool_use_result":"Error: No such tool available: PRIVATE_A"}"#;
-    const BATCHED_MISMATCH: &str = r#"{"type":"user","session_id":"session","message":{"content":[{"type":"tool_result","content":"<tool_use_error>Error: No such tool available: PRIVATE_A</tool_use_error>","is_error":true,"tool_use_id":"call"},{"type":"tool_result","content":"<tool_use_error>Error: No such tool available: PRIVATE_B</tool_use_error>","is_error":true,"tool_use_id":"call2"}]},"tool_use_result":"PRIVATE_OUTPUT"}"#;
+    const BATCHED: &str = r#"{"type":"user","session_id":"session","message":{"content":[{"type":"tool_result","content":"<tool_use_error>Error: No such tool available: PRIVATE_TOOL</tool_use_error>","is_error":true,"tool_use_id":"call"},{"type":"tool_result","content":"<tool_use_error>Error: No such tool available: PRIVATE_B</tool_use_error>","is_error":true,"tool_use_id":"call2"}]},"tool_use_result":"Error: No such tool available: PRIVATE_TOOL"}"#;
+    const BATCHED_MISMATCH: &str = r#"{"type":"user","session_id":"session","message":{"content":[{"type":"tool_result","content":"<tool_use_error>Error: No such tool available: PRIVATE_TOOL</tool_use_error>","is_error":true,"tool_use_id":"call"},{"type":"tool_result","content":"<tool_use_error>Error: No such tool available: PRIVATE_B</tool_use_error>","is_error":true,"tool_use_id":"call2"}]},"tool_use_result":"PRIVATE_OUTPUT"}"#;
     const SUBAGENT: &str =
         r#"{"type":"assistant","session_id":"session","parent_tool_use_id":"call"}"#;
     let success = SUCCESS.replace(
         "\"result\":",
         r#""permission_denials":[{"tool_use_id":"call"}],"result":"#,
     );
-    let other_attempt = ATTEMPT.replace("\"call\"", "\"call2\"");
+    let other_attempt = ATTEMPT
+        .replace("\"call\"", "\"call2\"")
+        .replace("PRIVATE_TOOL", "PRIVATE_B");
     for (record, terminal, status, diagnostics) in [
         ("", SUCCESS, FinalStatus::Completed, vec![]),
         (
@@ -950,4 +961,433 @@ async fn tool_attempts_stay_private_and_execution_is_a_violation() {
         assert_eq!(outcome.diagnostics, diagnostics);
         assert!(!format!("{outcome:?}").contains("PRIVATE_"));
     }
+}
+
+const SCRIPTED_TOOLS: &ProvenTools = &[("Grep", Version(2, 1, 334)), ("Read", Version(2, 1, 334))];
+const SCRIPTED_RESULTS: &str =
+    include_str!("../../tests/fixtures/cli/claude/scripted-tool-results.ndjson");
+
+struct ScriptedClaude;
+
+impl Adapter for ScriptedClaude {
+    fn transport(&self) -> Transport {
+        Transport::ClaudePrint
+    }
+
+    fn check<'a>(&'a self, profile: &'a ResolvedProfile) -> Task<'a, AdapterCheck> {
+        Box::pin(check_profile(profile, SCRIPTED_TOOLS))
+    }
+
+    fn session(&self, work: SessionWork) -> Task<'_, Result<String, Error>> {
+        Claude.session(work)
+    }
+
+    fn open(&self, work: Work) -> Task<'_, Result<Box<dyn Exchange>, Diagnostic>> {
+        Box::pin(async move {
+            admit_tools(&work.profile, SCRIPTED_TOOLS).await?;
+            // This peer records settings; it never invokes real Claude or a tool.
+            open_print(work, &json!({"fixture": "one argument\nwith spaces"}))
+        })
+    }
+}
+
+fn set_tools(profile: &mut crate::Profile, tools: &[&str]) {
+    let ProfileConfig::Claude(cli) = &mut profile.config else {
+        unreachable!();
+    };
+    cli.policy.allowed_tools = tools.iter().map(|&name| name.to_owned()).collect();
+}
+
+fn shell_records(records: impl IntoIterator<Item = impl AsRef<str>>) -> String {
+    records
+        .into_iter()
+        .map(|line| format!("'{}' ", line.as_ref()))
+        .collect()
+}
+
+async fn scripted_tool_run(records: &[&str], tools: &[&str]) -> (crate::Outcome, Vec<Event>) {
+    let dirs = FixtureDirs::new();
+    let script = format!(
+        r#"
+        if [ "$1" = --version ]; then printf '2.1.334 (Claude Code)\n'; exit; fi
+        trap '' INT
+        cat > /dev/null
+        printf '%s\n' {}
+        "#,
+        shell_records(records),
+    );
+    let mut profile = profile(&dirs, ProfileConfig::Claude, &executable(&dirs, &script));
+    set_tools(&mut profile, tools);
+    let op = Connector::test_adapter(ScriptedClaude)
+        .run_once(profile, Request::text("fixture"))
+        .await
+        .unwrap();
+    let mut stream = op.events().unwrap();
+    let mut events = Vec::new();
+    while let Some(event) = stream.recv().await {
+        events.push(event);
+    }
+    (op.result().await, events)
+}
+
+#[tokio::test]
+async fn correlates_interleaved_tool_results_and_deduplicates_denials() {
+    let records: Vec<_> = SCRIPTED_RESULTS.lines().collect();
+    let (outcome, events) = scripted_tool_run(&records, &["Read", "Grep"]).await;
+    assert_eq!(outcome.status, FinalStatus::Completed, "{outcome:?}");
+    assert_eq!(outcome.text, "answer");
+    assert_eq!(outcome.diagnostics, [Diagnostic::ToolDenied]);
+    assert!(!format!("{outcome:?} {events:?}").contains("PRIVATE_"));
+    let tools: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event {
+            Event::Tool { name, status } => Some((name.as_str(), *status)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        tools,
+        [
+            ("Read", ToolStatus::Started),
+            ("Read", ToolStatus::Started),
+            ("Grep", ToolStatus::Started),
+            ("Grep", ToolStatus::Finished { succeeded: None }),
+            (
+                "Read",
+                ToolStatus::Finished {
+                    succeeded: Some(true)
+                }
+            ),
+            ("Read", ToolStatus::Denied),
+        ]
+    );
+
+    // A denial that first appears in the terminal summary still resolves the error.
+    let mut without_live_denial = records;
+    without_live_denial.remove(4);
+    let (summary_outcome, summary_events) =
+        scripted_tool_run(&without_live_denial, &["Read", "Grep"]).await;
+    assert_eq!(summary_outcome.status, FinalStatus::Completed);
+    assert_eq!(summary_outcome.diagnostics, [Diagnostic::ToolDenied]);
+    assert!(
+        summary_events
+            .iter()
+            .filter(|event| matches!(event, Event::Tool { .. }))
+            .eq(events
+                .iter()
+                .filter(|event| matches!(event, Event::Tool { .. })))
+    );
+}
+
+#[tokio::test]
+async fn finishes_an_error_when_progress_establishes_execution() {
+    let init = INIT.replace("\"tools\":[]", "\"tools\":[\"Read\"]");
+    let proposal = SCRIPTED_RESULTS.lines().nth(1).unwrap();
+    let progress = r#"{"type":"tool_progress","session_id":"session","tool_use_id":"PRIVATE_CALL_1","tool_name":"Read"}"#;
+    let error = r#"{"type":"user","session_id":"session","message":{"content":[{"type":"tool_result","tool_use_id":"PRIVATE_CALL_1","is_error":true,"content":"PRIVATE_ERROR"}]}}"#;
+    let (outcome, events) =
+        scripted_tool_run(&[&init, proposal, progress, error, SUCCESS], &["Read"]).await;
+    assert_eq!(outcome.status, FinalStatus::Completed);
+    assert!(outcome.diagnostics.is_empty());
+    assert!(events.contains(&Event::Tool {
+        name: "Read".into(),
+        status: ToolStatus::Finished {
+            succeeded: Some(false)
+        },
+    }));
+    assert!(!format!("{outcome:?} {events:?}").contains("PRIVATE_"));
+}
+
+#[tokio::test]
+async fn rejects_unverifiable_tool_records() {
+    let read_init = INIT.replace("\"tools\":[]", "\"tools\":[\"Read\"]");
+    let records: Vec<_> = SCRIPTED_RESULTS.lines().collect();
+    let proposal = records[1];
+    let result = r#"{"type":"user","session_id":"session","message":{"content":[{"type":"tool_result","tool_use_id":"PRIVATE_CALL_1","is_error":false,"content":"PRIVATE_RESULT"}]}}"#;
+    let cases = [
+        vec![read_init.clone(), result.into(), SUCCESS.into()],
+        vec![
+            read_init.clone(),
+            proposal.into(),
+            result.replace(r#""session""#, r#""different-session""#),
+            SUCCESS.into(),
+        ],
+        vec![
+            read_init.clone(),
+            proposal.into(),
+            result.replace("PRIVATE_CALL_1", ""),
+            SUCCESS.into(),
+        ],
+        vec![
+            read_init.clone(),
+            proposal.into(),
+            result.replace("false", "true"),
+            SUCCESS.into(),
+        ],
+        vec![
+            read_init.clone(),
+            proposal.into(),
+            result.into(),
+            SUCCESS.into(),
+            result.into(),
+        ],
+        vec![read_init.clone(), proposal.into(), SUCCESS.into()],
+        vec![
+            read_init.clone(),
+            proposal.into(),
+            proposal.replace("Read", "PRIVATE_TOOL"),
+            SUCCESS.into(),
+        ],
+        vec![
+            read_init.clone(),
+            proposal.into(),
+            result.into(),
+            result.into(),
+            SUCCESS.into(),
+        ],
+        vec![INIT.into(), proposal.into(), result.into(), SUCCESS.into()],
+        vec![
+            read_init,
+            r#"{"type":"system","subtype":"task_started","session_id":"session"}"#.into(),
+            SUCCESS.into(),
+        ],
+    ];
+    for records in cases {
+        let records: Vec<_> = records.iter().map(String::as_str).collect();
+        let (outcome, events) = scripted_tool_run(&records, &["Read"]).await;
+        assert_eq!(
+            outcome.status,
+            FinalStatus::Failed,
+            "{records:?}: {outcome:?}"
+        );
+        assert_eq!(outcome.provider_status, Some(FinalStatus::Completed));
+        assert_eq!(outcome.diagnostics, [Diagnostic::ToolViolation]);
+        assert!(!format!("{outcome:?} {events:?}").contains("PRIVATE_"));
+    }
+    let (outcome, events) = scripted_tool_run(&[INIT, SUCCESS], &["Read"]).await;
+    assert_eq!(outcome.status, FinalStatus::Completed);
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, Event::Tool { .. }))
+    );
+}
+
+#[tokio::test]
+async fn scripted_tool_admission_uses_the_resolved_launch_context() {
+    for (version, tools, should_probe, stage) in [
+        (
+            "2.1.334 (Claude Code)",
+            &["Read"][..],
+            true,
+            StageStatus::Passed,
+        ),
+        (
+            "2.2.0 (Claude Code)",
+            &["Read", "Grep"][..],
+            true,
+            StageStatus::Passed,
+        ),
+        (
+            "2.1.333 (Claude Code)",
+            &["Read"][..],
+            true,
+            StageStatus::Failed,
+        ),
+        (
+            "3.0.0 (Claude Code)",
+            &["Read"][..],
+            true,
+            StageStatus::Failed,
+        ),
+        ("2.1.334-other", &["Read"][..], true, StageStatus::Unknown),
+        (
+            "2.1.334 (Claude Code)",
+            &["Read", "Grep(*)"][..],
+            false,
+            StageStatus::Failed,
+        ),
+        (
+            "2.1.334 (Claude Code)",
+            &["read"][..],
+            false,
+            StageStatus::Failed,
+        ),
+    ] {
+        let dirs = FixtureDirs::new();
+        let script = format!(
+            r#"
+            context() {{ printf '%s\0' "$PWD" "$HOME" "$PATH" "$DISABLE_AUTOUPDATER" "$FIXTURE_ENTRY"; }}
+            if [ "$1" = --version ]; then
+                context > probe
+                printf '%s\n' '{version}'
+                exit
+            fi
+            if [ "$1" = auth ]; then printf '{{"loggedIn":true}}\n'; exit; fi
+            context > print
+            printf '%s\0' "$@" > arguments
+            cat > prompt
+            printf '%s\n' '{INIT}' '{SUCCESS}'
+            "#
+        );
+        let mut profile = profile(&dirs, ProfileConfig::Claude, &executable(&dirs, &script));
+        set_tools(&mut profile, tools);
+        let connector = Connector::test_adapter(ScriptedClaude);
+        assert_eq!(connector.check(&profile).await.tools, stage);
+        assert!(!dirs.second.join("print").exists());
+        assert!(!dirs.second.join("prompt").exists());
+        fs::remove_file(dirs.second.join("probe")).unwrap();
+        let outcome = connector
+            .run_once(profile, Request::text("fixture"))
+            .await
+            .unwrap()
+            .result()
+            .await;
+        assert_eq!(dirs.second.join("probe").exists(), should_probe);
+        if stage == StageStatus::Passed {
+            assert_eq!(outcome.status, FinalStatus::Completed);
+            let probe = fs::read(dirs.second.join("probe")).unwrap();
+            let print = fs::read(dirs.second.join("print")).unwrap();
+            assert_eq!(probe, print);
+            assert_eq!(fs::read(dirs.second.join("prompt")).unwrap(), b"fixture");
+            let args = fs::read_to_string(dirs.second.join("arguments")).unwrap();
+            let args: Vec<_> = args.split_terminator('\0').collect();
+            let selected = if tools.len() == 1 {
+                "Read"
+            } else {
+                "Grep,Read"
+            };
+            assert_eq!(
+                args,
+                [
+                    "--print",
+                    "--verbose",
+                    "--input-format",
+                    "text",
+                    "--output-format",
+                    "stream-json",
+                    "--include-partial-messages",
+                    "--no-session-persistence",
+                    "--safe-mode",
+                    "--restricted",
+                    "--setting-sources",
+                    "",
+                    "--strict-mcp-config",
+                    "--disable-slash-commands",
+                    "--permission-mode",
+                    "dontAsk",
+                    "--permission-prompts",
+                    "none",
+                    "--tools",
+                    selected,
+                    "--model=fixture-model",
+                    "--settings",
+                    r#"{"fixture":"one argument\nwith spaces"}"#
+                ]
+            );
+        } else {
+            assert_eq!(outcome.status, FinalStatus::Rejected);
+            assert_eq!(outcome.diagnostics, [Diagnostic::ToolUnavailable]);
+            for file in ["print", "arguments", "prompt"] {
+                assert!(!dirs.second.join(file).exists());
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn reconciles_cancellation_during_tool_call() {
+    const CANCELLED: &str = r#"{"type":"result","session_id":"session","terminal_reason":"aborted_streaming","is_error":true}"#;
+    let dirs = FixtureDirs::new();
+    let init = INIT.replace("\"tools\":[]", "\"tools\":[\"Read\"]");
+    let proposal = SCRIPTED_RESULTS.lines().nth(1).unwrap();
+    let script = format!(
+        r#"
+        if [ "$1" = --version ]; then printf '2.1.334 (Claude Code)\n'; exit; fi
+        exec /usr/bin/perl -e '
+            $| = 1;
+            $SIG{{INT}} = sub {{ print "$ARGV[2]\n"; exit 0; }};
+            1 while <STDIN>;
+            print "$ARGV[0]\n$ARGV[1]\n";
+            select undef, undef, undef, 1 while 1;
+        ' '{init}' '{proposal}' '{CANCELLED}'
+        "#
+    );
+    let mut profile = profile(&dirs, ProfileConfig::Claude, &executable(&dirs, &script));
+    set_tools(&mut profile, &["Read"]);
+    let operation = Connector::test_adapter(ScriptedClaude)
+        .run_once(profile, Request::text("fixture"))
+        .await
+        .unwrap();
+    let mut events = operation.events().unwrap();
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(5), events.recv())
+            .await
+            .unwrap(),
+        Some(Event::Tool {
+            name: "Read".into(),
+            status: ToolStatus::Started,
+        })
+    );
+    assert_eq!(operation.cancel().await.status, FinalStatus::Cancelled);
+    let outcome = operation.result().await;
+    assert_eq!(outcome.provider_status, Some(FinalStatus::Cancelled));
+    assert!(outcome.diagnostics.is_empty());
+}
+
+#[tokio::test]
+async fn stalled_tool_version_probe_rejects_before_print() {
+    let dirs = FixtureDirs::new();
+    let script = r#"
+        if [ "$1" = --version ]; then exec sleep 30; fi
+        touch launched
+        cat > prompt
+    "#;
+    let mut profile = profile(&dirs, ProfileConfig::Claude, &executable(&dirs, script));
+    profile.limits.startup = Duration::from_millis(500);
+    set_tools(&mut profile, &["Read"]);
+    let connector = Connector::test_adapter(ScriptedClaude);
+    let report = connector.check(&profile).await;
+    assert_eq!(report.tools, StageStatus::Unknown);
+    let outcome = connector
+        .run_once(profile, Request::text("fixture"))
+        .await
+        .unwrap()
+        .result()
+        .await;
+    assert_eq!(outcome.status, FinalStatus::Rejected);
+    assert_eq!(outcome.diagnostics, [Diagnostic::ToolUnavailable]);
+    assert!(!dirs.second.join("launched").exists());
+    assert!(!dirs.second.join("prompt").exists());
+}
+
+#[tokio::test]
+async fn late_tool_activity_interrupts_and_reconciles_the_child() {
+    const LATE_TOOL: &str = r#"{"type":"tool_progress","session_id":"session","tool_use_id":"PRIVATE_CALL","tool_name":"PRIVATE_TOOL"}"#;
+    let dirs = FixtureDirs::new();
+    let script = format!(
+        r#"
+        if [ "$1" = --version ]; then printf '2.1.334 (Claude Code)\n'; exit; fi
+        exec /usr/bin/perl -e '
+            $| = 1;
+            $SIG{{INT}} = sub {{ open my $marker, ">", "interrupted" or die; exit 0; }};
+            1 while <STDIN>;
+            print "$_\n" for @ARGV;
+            select undef, undef, undef, 1 while 1;
+        ' '{INIT}' '{SUCCESS}' '{LATE_TOOL}'
+        "#
+    );
+    let mut profile = profile(&dirs, ProfileConfig::Claude, &executable(&dirs, &script));
+    profile.limits.stop_wait.default = Duration::from_secs(1);
+    set_tools(&mut profile, &["Read"]);
+    let outcome = Connector::test_adapter(ScriptedClaude)
+        .run_once(profile, Request::text("fixture"))
+        .await
+        .unwrap()
+        .result()
+        .await;
+    assert!(dirs.second.join("interrupted").exists(), "{outcome:?}");
+    assert_eq!(outcome.status, FinalStatus::Failed);
+    assert_eq!(outcome.provider_status, Some(FinalStatus::Completed));
+    assert_eq!(outcome.diagnostics, [Diagnostic::ToolViolation]);
 }
