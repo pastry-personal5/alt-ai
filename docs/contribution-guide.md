@@ -14,6 +14,7 @@ cargo build                                # build the library
 cargo test                                 # run the tests
 cargo fmt --all                            # format the Rust code
 cargo clippy --all-targets -- -D warnings  # lint and treat warnings as errors
+make clean                                 # remove build output and .DS_Store files
 ```
 
 ## Required validation
