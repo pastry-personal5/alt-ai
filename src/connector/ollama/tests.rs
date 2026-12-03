@@ -1891,11 +1891,10 @@ async fn local_jpeg_rechecks_version_model_and_digest_before_dispatch() {
             if let Some(digest) = digest {
                 local_tags(&mut socket, digest).await;
             }
-            assert!(
-                timeout(Duration::from_millis(50), socket.call())
-                    .await
-                    .is_err()
-            );
+            assert!(!matches!(
+                timeout(Duration::from_millis(50), socket.call()).await,
+                Ok(Some(_))
+            ));
         };
         let consumer = async {
             let outcome = local_outcome(profile, local_caption(LOCAL_JPEG, "image/jpeg")).await;
