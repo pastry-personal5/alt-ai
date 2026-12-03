@@ -6,6 +6,8 @@ Records owner decisions and changes to the Phase 1 plan.
 
 ## Entries
 
+- 2026-12-04 — P1-M15 is done. The owner approved updating the yanked `pin-project-lite` 0.2.18 to 0.2.19. The `1.2.1` release commit `62b9a48` passed the standard gate and rustdoc check, and its extracted archive passed the offline suite. No tag, push, or GitHub release was made. [Release record](milestone-15-security-hardening-overview.md#121-release-record)
+
 - 2026-12-04 — After a security review, the owner opened P1-M15. Reject `NODE_TLS_REJECT_UNAUTHORIZED` and group- or other-writable CLI executables, keep proxy and CA variables allowed with a user guide warning, review the remaining connector code, check advisories with `cargo audit`, and ship the fixes as `1.2.1` with release notes. The owner chose to commit on `main`. [P1-M15 overview](milestone-15-security-hardening-overview.md)
 
 - 2026-12-03 — The owner asked to publish 1.2.0 as the next GitHub release instead of cutting 1.3.0, because no code changed after the qualified candidate `4ef16c2`. Tagged `v1.2.0` on `4ef16c2` and attached the qualified archive. [Release notes](../releases/v1.2.0.md)

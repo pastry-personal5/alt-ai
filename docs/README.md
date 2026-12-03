@@ -12,6 +12,7 @@ Find current support, architecture, and implementation plans here. See [AGENTS.m
 | [Troubleshooting guide](troubleshooting-guide.md) | Readiness, configuration errors, request failures, and streaming diagnostics. |
 | [v1.0.0 release notes](releases/v1.0.0.md) | GitHub release body for v1.0.0: highlights, tested configurations, install, limitations, and verification. |
 | [v1.2.0 release notes](releases/v1.2.0.md) | GitHub release body for v1.2.0: breaking change, new profiles, tested configurations, install, and verification. |
+| [v1.2.1 release notes](releases/v1.2.1.md) | GitHub release body for v1.2.1: CLI profile behavior changes, dependency update, install, and verification. |
 
 ## Project and contributing
 

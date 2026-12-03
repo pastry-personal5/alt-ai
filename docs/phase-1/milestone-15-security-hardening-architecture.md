@@ -1,6 +1,6 @@
 # P1-M15 security hardening architecture plan
 
-Status: Active
+Status: Done
 
 Tightens CLI profile resolution so unsafe environment names and writable executables fail with `Error::InvalidProfile` before any process launches. See the [overview](milestone-15-security-hardening-overview.md) for scope and the completion checklist.
 
@@ -8,7 +8,7 @@ Tightens CLI profile resolution so unsafe environment names and writable executa
 
 | Module | Change |
 |---|---|
-| [`src/connector/cli.rs`](../../src/connector/cli.rs) | `resolve_cli` rejects empty environment names and names containing `=` or NUL, checking the raw bytes. `executable` rejects files that group or other users can write. A bare name resolves to the first existing file in `search_path`, so an unsafe first match fails instead of falling through to a later directory. `reserved_variable` adds `NODE_TLS_REJECT_UNAUTHORIZED`. |
+| [`src/connector/cli.rs`](../../src/connector/cli.rs) | `resolve_cli` rejects empty environment names and names containing `=` or NUL, checking the raw bytes. `executable` rejects files that group or other users can write. A bare name resolves to the first executable file in `search_path`, so an unsafe first match fails instead of falling through to a later directory. `reserved_variable` adds `NODE_TLS_REJECT_UNAUTHORIZED`. |
 | [`src/connector/codex/configuration.rs`](../../src/connector/codex/configuration.rs) | `restrict_codex` adds `NODE_TLS_REJECT_UNAUTHORIZED`. The filesystem server command goes through the same `executable` check. |
 | [`src/api/profile.rs`](../../src/api/profile.rs) | Rustdoc for `CliConfig::executable`, `CliConfig::environment`, and `CodexFilesystem::command` states the new rules. |
 | [`src/profile.rs`](../../src/profile.rs) | Regression tests for every CLI connector. |

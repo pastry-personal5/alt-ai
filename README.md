@@ -30,7 +30,7 @@ Your app talks only to the `Client`. The runtime handles admission, limits, stre
 
 ## Get started
 
-alt-ai isn't on crates.io. Get the crate from the [latest release](docs/releases/v1.2.0.md#install) or use a checkout as a path dependency. Then follow the [user guide](docs/user-guide.md) from your first Ollama request to streaming, cancellation, and each connector's setup. The reference platform is macOS on Apple silicon; see the [product scope](docs/product-scope.md).
+alt-ai isn't on crates.io. Get the crate from the [latest release](docs/releases/v1.2.1.md#install) or use a checkout as a path dependency. Then follow the [user guide](docs/user-guide.md) from your first Ollama request to streaming, cancellation, and each connector's setup. The reference platform is macOS on Apple silicon; see the [product scope](docs/product-scope.md).
 
 | Need | Read |
 |---|---|

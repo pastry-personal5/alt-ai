@@ -1,6 +1,6 @@
 # P1-M15 — Security hardening
 
-Status: Active
+Status: Done
 
 Harden CLI profile validation after a security review of the package, and release the fixes as `1.2.1`. The changes affect only profile resolution, so connector protocols and their live qualification are unchanged. [Architecture plan](milestone-15-security-hardening-architecture.md)
 
@@ -41,7 +41,19 @@ Recorded 2026-12-04 in the [Phase 1 changelog](changelog.md).
 - [x] Check `Cargo.lock` with `cargo audit` 0.23.0 against 1,597 RustSec advisories. See the `pin-project-lite` row above.
 - [x] Update the user guide, troubleshooting guide, and rustdoc for each rejected configuration.
 - [x] Pass the [standard Cargo gate](../contribution-guide.md#required-validation) and `RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps`. 206 offline tests passed with 15 ignored.
-- [ ] Set the version to `1.2.1`. Build the archive with `cargo package --locked`, pass the offline suite from the extracted archive, and record the SHA-256 and release notes.
-- [ ] Update the phase plan, roadmap, product scope, and documentation index.
+- [x] Set the version to `1.2.1`. Build the archive with `cargo package --locked`, pass the offline suite from the extracted archive, and record the SHA-256 and release notes. See the [1.2.1 release record](#121-release-record).
+- [x] Update the phase plan, roadmap, product scope, and documentation index.
+
+## 1.2.1 release record
+
+| Item | Identifier |
+|---|---|
+| Clean source revision | `62b9a4863ae9ac9dde0750f8df22a07a45e66b21` |
+| Archive | [alt-ai-1.2.1.crate](../../target/release-qualification/62b9a4863ae9ac9dde0750f8df22a07a45e66b21/alt-ai-1.2.1.crate) |
+| SHA-256 | `85916ad2b36f7ff87c008dba96f68fd2b09504ea7d65c3cdb6c11a7cf679c3a6` |
+| Source snapshot | [Git bundle](../../target/release-qualification/62b9a4863ae9ac9dde0750f8df22a07a45e66b21/source.bundle) |
+| Release notes | [v1.2.1](../releases/v1.2.1.md) |
+
+At the release revision, the source passed formatting, Clippy, 206 offline tests with 15 ignored, and rustdoc with warnings denied. Cargo verified the 131-file archive. The extracted archive passed the same offline suite, and its VCS record matches the revision without a dirty marker. No public type changed, so the independent consumer check wasn't repeated.
 
 Live qualification carries forward from 1.2.0 because the connectors' launch, protocol, and terminal handling are unchanged. The reference installations and the pinned GU builds are mode `755` and resolve under the new checks.
