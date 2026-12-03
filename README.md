@@ -8,6 +8,8 @@ The built-in Ollama, Codex, Claude Code, and Qwen Code connectors support one-sh
 
 Qwen Code profiles require an empty `allowed_tools` set. Qwen applies its own tool policy. See the [Qwen Code tool warning](docs/user-guide.md#security-warnings).
 
+For Claude Code, requests can set an explicit reasoning effort in `ProviderOptions::Claude`. See the [user guide](docs/user-guide.md#caveats) for an example.
+
 Run `cargo test` for offline tests. The live suites are opt-in. See the [connector qualification records](docs/phase-1/evidence/README.md).
 
 Create a `Client` and submit a `Request` with `Client::run`. The returned `Operation` exposes provisional events and the final `Outcome`.

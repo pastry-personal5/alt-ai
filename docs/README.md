@@ -10,6 +10,7 @@ Find current support, architecture, and implementation plans here. See [AGENTS.m
 |---|---|
 | [User guide](user-guide.md) | Connector setup, text and streaming examples, caveats, and security warnings. |
 | [Troubleshooting guide](troubleshooting-guide.md) | Readiness, configuration errors, request failures, and streaming diagnostics. |
+| [v1.0.0 release notes](releases/v1.0.0.md) | GitHub release body for v1.0.0: highlights, tested configurations, install, limitations, and verification. |
 
 ## Project and contributing
 
@@ -63,6 +64,8 @@ Find current support, architecture, and implementation plans here. See [AGENTS.m
 | [P1-M14 Claude tools and hooks architecture](phase-1/milestone-14-claude-managed-tools-architecture.md) | Claude-managed policy, profile selection, and verification. |
 | [P1-M8 release qualification overview](phase-1/milestone-08-release-qualification-overview.md) | 1.0.0 scope, prerequisites, release gates, and completion checklist. |
 | [P1-M8 release qualification architecture plan](phase-1/milestone-08-release-qualification-architecture.md) | Candidate identity, compatibility matrix, timing checks, package verification, and GU handoff. |
+| [P1-M9 GU parity and cutover overview](phase-1/milestone-09-gu-parity-cutover-overview.md) | Scope, owner decisions, and completion checklist for switching GU to alt-ai. |
+| [P1-M9 GU parity and cutover architecture plan](phase-1/milestone-09-gu-parity-cutover-architecture.md) | GU baseline, parity matrix, sync bridge, mappings, conditional alt-ai changes, and cutover sequence. |
 
 ## Archived research and design
 

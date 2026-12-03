@@ -21,6 +21,7 @@ pub(crate) fn built_ins(resolver: Option<Arc<dyn CredentialResolver>>) -> Vec<Ar
         Arc::new(codex::Codex::default()),
         Arc::new(claude::Claude),
         Arc::new(qwen::Qwen),
+        Arc::new(qwen::Headless),
         #[cfg(test)]
         Arc::new(echo::Echo),
     ];
@@ -132,6 +133,7 @@ pub(crate) fn resolve_config(config: &mut ConnectorConfig) -> Result<Option<Path
     match config {
         ConnectorConfig::Claude(config) => claude::resolve_config(config)?,
         ConnectorConfig::Qwen(config) => qwen::resolve_config(config)?,
+        ConnectorConfig::QwenHeadless(config) => qwen::resolve_headless_config(config)?,
         ConnectorConfig::Codex(config) => return codex::resolve_config(config),
         ConnectorConfig::Ollama(config) => ollama::resolve_endpoint(config)?,
         #[cfg(test)]
@@ -143,7 +145,7 @@ pub(crate) fn resolve_config(config: &mut ConnectorConfig) -> Result<Option<Path
 pub(crate) fn policy(config: &ConnectorConfig) -> Option<&CliPolicy> {
     match config {
         ConnectorConfig::Claude(claude) => Some(&claude.cli.policy),
-        ConnectorConfig::Qwen(cli) => Some(&cli.policy),
+        ConnectorConfig::Qwen(cli) | ConnectorConfig::QwenHeadless(cli) => Some(&cli.policy),
         ConnectorConfig::Codex(codex) => Some(&codex.cli.policy),
         ConnectorConfig::Ollama(_) => None,
         #[cfg(test)]
@@ -154,7 +156,10 @@ pub(crate) fn policy(config: &ConnectorConfig) -> Option<&CliPolicy> {
 pub(crate) fn endpoint_scope(config: &ConnectorConfig) -> Option<String> {
     match config {
         ConnectorConfig::Ollama(config) => ollama::endpoint_origin(config),
-        ConnectorConfig::Claude(_) | ConnectorConfig::Qwen(_) | ConnectorConfig::Codex(_) => None,
+        ConnectorConfig::Claude(_)
+        | ConnectorConfig::Qwen(_)
+        | ConnectorConfig::QwenHeadless(_)
+        | ConnectorConfig::Codex(_) => None,
         #[cfg(test)]
         ConnectorConfig::Echo => None,
     }
@@ -167,7 +172,9 @@ pub(crate) fn test_launch<'a>(
 ) -> crate::transport::ProcessLaunch<'a> {
     match &profile.profile.config {
         ConnectorConfig::Claude(_) => claude::launch(profile, overlay),
-        ConnectorConfig::Qwen(_) => qwen::launch(profile, overlay),
+        ConnectorConfig::Qwen(_) | ConnectorConfig::QwenHeadless(_) => {
+            qwen::launch(profile, overlay)
+        }
         ConnectorConfig::Codex(_) => codex::launch(profile, overlay),
         _ => unreachable!("test needs a CLI connector"),
     }
@@ -176,9 +183,10 @@ pub(crate) fn test_launch<'a>(
 pub(crate) fn validate_message(config: &ConnectorConfig, message: &Message) -> Result<(), Error> {
     match config {
         ConnectorConfig::Codex(_) => codex::validate_message(message),
-        ConnectorConfig::Claude(_) | ConnectorConfig::Qwen(_) | ConnectorConfig::Ollama(_) => {
-            Ok(())
-        }
+        ConnectorConfig::Claude(_)
+        | ConnectorConfig::Qwen(_)
+        | ConnectorConfig::QwenHeadless(_)
+        | ConnectorConfig::Ollama(_) => Ok(()),
         #[cfg(test)]
         ConnectorConfig::Echo => Ok(()),
     }
@@ -193,6 +201,7 @@ pub(crate) fn validate_request(
     match config {
         ConnectorConfig::Claude(config) => claude::validate_request(config, request, size, limit),
         ConnectorConfig::Qwen(_) => qwen::validate_request(request, size, limit),
+        ConnectorConfig::QwenHeadless(_) => qwen::validate_headless_request(request, size, limit),
         ConnectorConfig::Codex(_) | ConnectorConfig::Ollama(_) => Ok(size),
         #[cfg(test)]
         ConnectorConfig::Echo => Ok(size),
@@ -207,7 +216,10 @@ pub(crate) fn managed_tools(config: &ConnectorConfig) -> bool {
 pub(crate) fn requires_terminal_on_stop_timeout(config: &ConnectorConfig) -> bool {
     match config {
         ConnectorConfig::Claude(_) => true,
-        ConnectorConfig::Qwen(_) | ConnectorConfig::Codex(_) | ConnectorConfig::Ollama(_) => false,
+        ConnectorConfig::Qwen(_)
+        | ConnectorConfig::QwenHeadless(_)
+        | ConnectorConfig::Codex(_)
+        | ConnectorConfig::Ollama(_) => false,
         #[cfg(test)]
         ConnectorConfig::Echo => false,
     }

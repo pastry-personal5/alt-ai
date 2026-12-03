@@ -1548,9 +1548,9 @@ async fn limits_cli_messages_before_admission() {
             (&["", "/", "help"], false),
             (&["say /help"], true),
             (&["!{echo hi}"], true),
-            (&["@file"], !claude),
-            (&["see ", "@", "file"], !claude),
-            (&["user@example.com"], !claude),
+            (&["@file"], true),
+            (&["see ", "@", "file"], true),
+            (&["user@example.com"], true),
             (&[""], !claude),
             (&[" \n", "\u{feff}"], !claude),
         ] {
@@ -1558,7 +1558,7 @@ async fn limits_cli_messages_before_admission() {
         }
         check(profile, vec![user(&[" "]), user(&["/help"])], false).await;
         check(profile, vec![user(&["a"]), user(&["/help"])], true).await;
-        check(profile, vec![user(&["a"]), user(&["@file"])], !claude).await;
+        check(profile, vec![user(&["a"]), user(&["@file"])], true).await;
 
         // Claude rejects stdin over 10 MiB, whatever the profile allows.
         let mut large = profile.clone();

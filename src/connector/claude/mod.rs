@@ -1,10 +1,9 @@
 //! Claude Code print mode over stdio.
 
 use super::cli::{ProfileRules, join_prompt, overlaps_login, resolve_cli, restrict_cli};
-use crate::ClaudeConfig;
 use crate::{
-    CheckReport, ConnectorId, Diagnostic, Error, FinalStatus, OutputMode, Part, StageStatus,
-    ToolStatus,
+    Capability, CheckReport, ClaudeConfig, ClaudeReasoningEffort, ConnectorId, Diagnostic, Error,
+    FinalStatus, OutputMode, Part, ProviderOptions, Request, StageStatus, ToolStatus,
     connector::cli::{ProvenTools, Version, check_tools, tool_stage},
     connector::cli::{account_prompt, joined_prompt, prompt_start},
     connector::{
@@ -12,6 +11,7 @@ use crate::{
         Task, Turn,
     },
     profile::ResolvedProfile,
+    runtime::{CapabilityEvidence, Mode},
     transport::{CliPipe, ProcessLaunch, probe},
 };
 use serde_json::{Value, json};
@@ -26,6 +26,11 @@ pub(crate) struct Claude;
 // No tool has an independently verified pre-dispatch policy.
 const PROVEN_TOOLS: &ProvenTools = &[];
 const ENV: &[(&str, &str)] = &[("DISABLE_AUTOUPDATER", "1")];
+const STRUCTURED_TOOL: &str = "StructuredOutput";
+const SCHEMA_VERSION: &str = "2.1.334";
+const SCHEMA_MODEL: &str = "claude-sonnet-4-6";
+const LITERAL_MENTION_VERSION: Version = Version(2, 1, 334);
+const DISABLE_FILE_MENTIONS: &str = "CLAUDE_CODE_DISABLE_FILE_MENTIONS";
 
 fn environment() -> Vec<(OsString, OsString)> {
     ENV.iter()
@@ -33,7 +38,12 @@ fn environment() -> Vec<(OsString, OsString)> {
         .collect()
 }
 
-fn arguments(model: &str, config: &ClaudeConfig, settings: &Value) -> Vec<OsString> {
+fn arguments(
+    model: &str,
+    config: &ClaudeConfig,
+    settings: &Value,
+    request: &Request,
+) -> Vec<OsString> {
     let tools = config
         .cli
         .policy
@@ -43,6 +53,10 @@ fn arguments(model: &str, config: &ClaudeConfig, settings: &Value) -> Vec<OsStri
         .collect::<Vec<_>>()
         .join(",");
     let settings = settings.to_string();
+    let schema = match &request.output {
+        OutputMode::Text => None,
+        OutputMode::JsonSchema(schema) => Some(schema.to_string()),
+    };
     // One token keeps a model ID that starts with `-` from parsing as a flag.
     let model_arg = format!("--model={model}");
     let mut arguments = vec![
@@ -52,7 +66,13 @@ fn arguments(model: &str, config: &ClaudeConfig, settings: &Value) -> Vec<OsStri
         "text",
         "--output-format",
         "stream-json",
-        "--include-partial-messages",
+    ];
+    if let Some(schema) = &schema {
+        arguments.extend(["--json-schema", schema.as_str()]);
+    } else {
+        arguments.push("--include-partial-messages");
+    }
+    arguments.extend([
         "--no-session-persistence",
         "--safe-mode",
         "--restricted",
@@ -64,7 +84,7 @@ fn arguments(model: &str, config: &ClaudeConfig, settings: &Value) -> Vec<OsStri
         "dontAsk",
         "--permission-prompts",
         "none",
-    ];
+    ]);
     if config.prompt_commands {
         arguments.retain(|argument| *argument != "--disable-slash-commands");
     }
@@ -73,7 +93,25 @@ fn arguments(model: &str, config: &ClaudeConfig, settings: &Value) -> Vec<OsStri
         arguments.extend(["--tools", &tools]);
     }
     arguments.extend([model_arg.as_str(), "--settings", &settings]);
+    if let ProviderOptions::Claude {
+        reasoning_effort: Some(effort),
+        ..
+    } = &request.options
+    {
+        let effort = match effort {
+            ClaudeReasoningEffort::Low => "low",
+            ClaudeReasoningEffort::Medium => "medium",
+            ClaudeReasoningEffort::High => "high",
+            ClaudeReasoningEffort::ExtraHigh => "xhigh",
+            ClaudeReasoningEffort::Max => "max",
+        };
+        arguments.extend(["--effort", effort]);
+    }
     arguments.into_iter().map(Into::into).collect()
+}
+
+fn schema_profile(config: &ClaudeConfig) -> bool {
+    !config.managed_tools && !config.prompt_commands && config.cli.policy.allowed_tools.is_empty()
 }
 
 fn config(profile: &ResolvedProfile) -> &ClaudeConfig {
@@ -142,6 +180,7 @@ impl Connector for Claude {
                 turn,
                 &json!({"permissions":{"blockReadsOutsideWorkingDirectories":true}}),
             )
+            .await
         })
     }
 
@@ -191,10 +230,21 @@ async fn check_profile(profile: &ResolvedProfile, proven: &ProvenTools) -> Conne
             .await
             .unwrap_or(StageStatus::Unknown);
     }
-    ConnectorCheck {
-        report,
-        evidence: Vec::new(),
-    }
+    let evidence = if report.provider_version.as_deref() == Some(SCHEMA_VERSION)
+        && report.authentication == StageStatus::Passed
+        && profile.profile.model == SCHEMA_MODEL
+        && schema_profile(config(profile))
+    {
+        vec![CapabilityEvidence::verified(
+            profile,
+            SCHEMA_VERSION,
+            Mode::OneShot,
+            &[Capability::StructuredOutput],
+        )]
+    } else {
+        Vec::new()
+    };
+    ConnectorCheck { report, evidence }
 }
 
 async fn admit_tools(profile: &ResolvedProfile, proven: &ProvenTools) -> Result<(), Diagnostic> {
@@ -209,11 +259,13 @@ async fn admit_tools(profile: &ResolvedProfile, proven: &ProvenTools) -> Result<
     }
 }
 
-fn open_print(turn: Turn, settings: &Value) -> Result<Box<dyn Exchange>, Diagnostic> {
+async fn open_print(turn: Turn, settings: &Value) -> Result<Box<dyn Exchange>, Diagnostic> {
     let limits = &turn.profile.profile.limits;
+    let config = config(&turn.profile);
     if turn.compact
         || turn.native_session.is_some()
-        || turn.request.output != OutputMode::Text
+        || (matches!(turn.request.output, OutputMode::JsonSchema(_))
+            && (!schema_profile(config) || turn.model != SCHEMA_MODEL))
         || turn
             .request
             .messages
@@ -223,9 +275,16 @@ fn open_print(turn: Turn, settings: &Value) -> Result<Box<dyn Exchange>, Diagnos
     {
         return Err(Diagnostic::TransportFailed);
     }
-    let config = config(&turn.profile);
     let prompt = prompt(config, &turn.request, limits.request_bytes)
         .map_err(|_| Diagnostic::TransportFailed)?;
+    let mut environment = environment();
+    if !config.managed_tools && prompt.contains('@') {
+        if version(&turn.profile).await.map(|(_, version)| version) != Some(LITERAL_MENTION_VERSION)
+        {
+            return Err(Diagnostic::ToolUnavailable);
+        }
+        environment.push((DISABLE_FILE_MENTIONS.into(), "1".into()));
+    }
     let cleanup = limits
         .cleanup
         .choose(turn.request.limits.cleanup)
@@ -233,8 +292,8 @@ fn open_print(turn: Turn, settings: &Value) -> Result<Box<dyn Exchange>, Diagnos
         * 3
         / 4;
     let pipe = CliPipe::spawn(
-        launch(&turn.profile, &environment()),
-        &arguments(&turn.model, config, settings),
+        launch(&turn.profile, &environment),
+        &arguments(&turn.model, config, settings, &turn.request),
     )
     .map_err(|_| Diagnostic::TransportFailed)?;
     Ok(Box::new(ClaudeExchange::new(pipe, turn, prompt, cleanup)))
@@ -251,6 +310,8 @@ struct ClaudeExchange {
     stopping: bool,
     ended: bool,
     terminal: Option<(FinalStatus, Option<Diagnostic>)>,
+    schema: bool,
+    schema_tool_succeeded: bool,
     records: VecDeque<ConnectorEvent>,
     allowed_tools: BTreeSet<String>,
     registered_tools: BTreeSet<String>,
@@ -301,6 +362,11 @@ impl ClaudeExchange {
     fn new(pipe: CliPipe, turn: Turn, prompt: String, cleanup: Duration) -> Self {
         let config = config(&turn.profile);
         let slash_prompt = config.prompt_commands && prompt_start(&prompt).starts_with('/');
+        let schema = matches!(turn.request.output, OutputMode::JsonSchema(_));
+        let mut allowed_tools = config.cli.policy.allowed_tools.clone();
+        if schema {
+            allowed_tools.insert(STRUCTURED_TOOL.to_owned());
+        }
         Self {
             pipe,
             prompt: Some(prompt.into_bytes()),
@@ -312,13 +378,10 @@ impl ClaudeExchange {
             stopping: false,
             ended: false,
             terminal: None,
+            schema,
+            schema_tool_succeeded: false,
             records: Default::default(),
-            allowed_tools: turn
-                .profile
-                .policy()
-                .expect("CLI policy")
-                .allowed_tools
-                .clone(),
+            allowed_tools,
             registered_tools: BTreeSet::new(),
             calls: HashMap::new(),
             violation: false,
@@ -462,6 +525,9 @@ impl ClaudeExchange {
             return ConnectorEventKind::Other;
         }
         call.state = CallState::Finished;
+        if self.schema && name == STRUCTURED_TOOL && is_error != Some(true) {
+            self.schema_tool_succeeded = true;
+        }
         ConnectorEventKind::Tool {
             name: name.clone(),
             status: ToolStatus::Finished {
@@ -516,6 +582,9 @@ impl ClaudeExchange {
             };
             self.session = Some(required("session_id")?);
             self.model = Some(required("model")?);
+            if self.schema && self.model.as_deref() != Some(SCHEMA_MODEL) {
+                return Err(Diagnostic::ModelUnavailable);
+            }
             let Some(tools) = frame["tools"].as_array() else {
                 return Ok(ConnectorEventKind::Violation);
             };
@@ -533,6 +602,9 @@ impl ClaudeExchange {
                     return Ok(ConnectorEventKind::Violation);
                 };
                 self.registered_tools.insert(name.to_owned());
+            }
+            if self.schema && !self.registered_tools.contains(STRUCTURED_TOOL) {
+                return Ok(ConnectorEventKind::Violation);
             }
             if self.managed {
                 // Reconcile completion against the inventory Claude registered.
@@ -732,11 +804,18 @@ impl ClaudeExchange {
         {
             return Ok(ConnectorEventKind::Violation);
         }
-        if !self.streamed_text
-            && status.0 == FinalStatus::Completed
-            && let Some(text) = frame["result"].as_str()
-        {
-            self.push(ConnectorEventKind::Text(text.to_owned()));
+        if status.0 == FinalStatus::Completed {
+            if self.schema {
+                if self.schema_tool_succeeded
+                    && let Some(value) = frame.get("structured_output")
+                {
+                    self.push(ConnectorEventKind::Structured(value.clone()));
+                }
+            } else if !self.streamed_text
+                && let Some(text) = frame["result"].as_str()
+            {
+                self.push(ConnectorEventKind::Text(text.to_owned()));
+            }
         }
         Ok(ConnectorEventKind::Progress)
     }
@@ -857,7 +936,9 @@ fn prompt(config: &ClaudeConfig, request: &crate::Request, limit: usize) -> Resu
         joined_prompt(request, limit)?
     };
     // Print mode exits before init on empty input, which would surface as Uncertain.
-    if prompt_start(&prompt).is_empty() || (!config.prompt_commands && prompt.contains('@')) {
+    if prompt_start(&prompt).is_empty()
+        || (config.managed_tools && !config.prompt_commands && prompt.contains('@'))
+    {
         return Err(Error::InvalidRequest);
     }
     Ok(prompt)

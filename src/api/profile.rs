@@ -125,6 +125,8 @@ pub struct OllamaConfig {
 pub enum ConnectorConfig {
     /// Qwen Code ACP profile.
     Qwen(CliConfig),
+    /// Isolated Qwen Code one-shot profile for text and schema results.
+    QwenHeadless(CliConfig),
     /// Claude Code print-mode profile.
     Claude(ClaudeConfig),
     /// Codex App Server profile.
@@ -139,7 +141,7 @@ impl ConnectorConfig {
     /// Returns the configured provider.
     pub fn provider(&self) -> Provider {
         match self {
-            Self::Qwen(_) => Provider::Qwen,
+            Self::Qwen(_) | Self::QwenHeadless(_) => Provider::Qwen,
             Self::Claude(_) => Provider::Claude,
             Self::Codex(_) => Provider::Codex,
             Self::Ollama(_) => Provider::Ollama,
@@ -152,6 +154,7 @@ impl ConnectorConfig {
     pub fn connector(&self) -> ConnectorId {
         match self {
             Self::Qwen(_) => ConnectorId::QwenAcp,
+            Self::QwenHeadless(_) => ConnectorId::QwenHeadless,
             Self::Claude(_) => ConnectorId::ClaudePrint,
             Self::Codex(_) => ConnectorId::CodexAppServer,
             Self::Ollama(_) => ConnectorId::OllamaChat,

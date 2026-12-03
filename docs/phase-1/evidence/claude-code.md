@@ -207,3 +207,15 @@ ALT_AI_LIVE_CLAUDE="$(command -v claude)" ALT_AI_LIVE_CLAUDE_MODEL=claude-sonnet
 ```
 
 On this host, run these through the `test-runner` subagent: the managed hook blocks direct `cargo test` calls from the main Claude Code conversation.
+
+## P1-M9 schema and effort preflight
+
+Claude Code `2.1.334` initialized `claude-sonnet-4-6` on a synthetic print-mode request with `--effort low` and an empty tool inventory. With `--json-schema` added, init listed only `StructuredOutput`. Both variants stopped at authentication with `api_error` and no successful model result. Live qualification remains open.
+
+A separate loopback probe used the same isolated print flags and a synthetic credential. The installed CLI advertised only `StructuredOutput` to the endpoint, sent `output_config.effort: low`, and preserved a synthetic email address and `@missing-fixture.txt` in the request. A follow-up captured the tool proposal and a user tool result with its matching ID. The mock responses yielded either exhausted schema retries or a completed terminal with a null structured value. These runs establish request forwarding and call correlation. The structured result still needs authenticated qualification.
+
+A synthetic text request referenced an existing file in the disposable workspace. The outbound request contained both the original `@` reference and the file's sentinel content, despite `--disable-slash-commands` and an empty tool inventory. Typed user messages under `--input-format stream-json` behaved the same. The follow-up on 2.1.334 set `CLAUDE_CODE_DISABLE_FILE_MENTIONS=1` and preserved the email address and both file-reference forms literally, with no sentinel in the outgoing request. The synthetic loopback turn completed. The connector sets this control for isolated prompts containing `@`, withholds those prompts on other CLI versions, and preserves the separate managed opt-in for prompt commands.
+
+The ignored `connector::claude::tests::claude_schema_live` selector checks the final schema value, requested and effective model, provider status, and process cleanup using the reference login. Set `ALT_AI_LIVE_CLAUDE` and `ALT_AI_LIVE_CLAUDE_MODEL=claude-sonnet-4-6` as in the commands above.
+
+After the reference user signed in, the cleared-environment auth check passed on the host. The authenticated selector passed twice on Claude Code 2.1.334 with requested and effective `claude-sonnet-4-6` at explicit low effort. Both runs returned provider and library status `Completed`, validated `{"answer":"orchid"}`, reported no diagnostics, and passed process-group cleanup. The two synthetic requests used Claude's existing `claude.ai` login.

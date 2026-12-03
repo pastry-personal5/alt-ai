@@ -127,3 +127,28 @@ On 2026-12-02, stock Qwen Code `0.28.4` started with the qualified launch flags 
 - **Offline validation.** Formatting, Clippy, and the full Cargo suite passed with 175 tests passed and 12 ignored. The focused Qwen suite passed 18 tests with two ignored. All 24 transport tests passed.
 
 The completion commands above record the P1-M11 run. In the current layout, use `cargo test --lib connector::qwen::tests` for the same offline suite. The ignored live selector `qwen_text_` still matches the built-in Qwen text and cancellation tests.
+
+## P1-M9 GU parity probes
+
+The installed Qwen Code `0.28.4` initialized ACP protocol 1 and opened a default-mode session both with and without `--max-tool-calls 0`. The disposable home and workspace used a synthetic OpenAI configuration. Neither startup case dispatched a model request.
+
+- **D1, schema.** Adding `--json-schema '{"type":"object"}'` to the ACP launch exited with status 1. CLI help identifies that option as headless-only. Installed stock ACP session configuration exposes model, mode and related controls without a JSON Schema option. The GU headless schema route therefore has no qualified equivalent in stock ACP.
+- **D3, tool cap.** Flag acceptance at startup shows that Qwen parsed the argument. The installed CLI's headless budget reads `getMaxToolCalls()`, while the ACP session tool loop reads the separate `getMaxToolCallsPerTurn()` setting backed by `model.maxToolCallsPerTurn`. That getter treats values at or below zero as unbounded. The argument therefore supplies no zero-tool guarantee for ACP. The runtime probe established startup behavior only. A follow-up route needs an offline tool-execution test before cutover.
+
+### Headless fallback evaluation
+
+After the owner asked to fix the blockers, a synthetic loopback endpoint exercised the installed 0.28.4 CLI with GU's headless flags. With the zero cap, the CLI advertised its ordinary tools and reported a proposed `read_file` call. It exited with status 55 before executing the call and made one provider request. The schema submission tool is exempt from the cap. The fixture's `structured_output` call produced a matching tool result, a terminal with `structured_result`, and exit 0. A delayed text run stopped on SIGINT with exit 130 and no provider terminal.
+
+The remaining input gap is independent of the cap. The CLI expanded existing file references before inference and changed a synthetic email address. Both plain stdin and a typed SDK stream-JSON message reproduced the behavior. The draft headless profile withholds prompts containing `@` until the cutover can preserve them literally or has an accepted disposition. All probes used synthetic loopback traffic. The GU GPU exemption remains in effect.
+
+An independent consumer drove the installed stock CLI through the initial `ConnectorConfig::QwenHeadless` implementation. The synthetic text turn streamed and completed. Both GU schemas completed with locally validated objects. The interrupted turn exited locally and returned `Uncertain` with no provider status. A mixed batch fixture observed no ordinary tool execution during schema submission. The captured launch path included `/usr/bin` and `/bin` for the executable's shell wrapper.
+
+### Literal-input build
+
+The [build script](../../../scripts/build-qwen-literal.py) copies the reference portable distribution and verifies the original headless bundle and launcher by SHA-256 before applying its changes. The build is `0.28.4-alt-ai-literal.1`. Its launcher checks the patched bundle digest before reporting the build or enabling literal mode. The connector sets `QWEN_ALT_AI_LITERAL_INPUT=1` and requires the build-specific version. The installed stock 0.28.4 distribution remains usable by ACP.
+
+The independent consumer verified the patched text route through the public client. The loopback endpoint received the original leading and trailing whitespace, the synthetic email, and both existing-file reference forms. It received no fixture sentinel. The text turn completed successfully. Separate runs with GU's exact Generate candidate and Illustrated schemas each returned a provider-confirmed success and a locally validated structured object.
+
+With the patched build, a proposed ordinary `read_file` call made one provider request, yielded no file contents or follow-up call, and ended with `ToolViolation` and `InvalidTerminal`. Cancellation of a delayed text request cleaned up the CLI and returned `Uncertain` with no provider status. The stock mixed-batch test and all patched tests used synthetic inputs and a loopback endpoint under the GU GPU exemption.
+
+The candidate metadata is in `target/qwen-literal-candidate/alt-ai-build.json`. The patched headless bundle SHA-256 is `c6b0be6599eba9d4dd6839b6948ff70f1ed4835cde7c842ea4550df85072a911`. An independent rebuild produced identical metadata. Modifying the rebuilt bundle caused both the version probe and the literal launch to exit before dispatch. The stock launcher still reported 0.28.4.

@@ -24,7 +24,7 @@ Ollama image encoding uses the native per-message image array and restricts layo
 | All nonpersistent sessions and app-restart recovery | Deferred under the [approved session contract](../milestone-07-native-sessions-architecture.md#decisions-before-session-implementation). |
 | Codex schema plus images, schema or images in retained sessions, and tools-enabled capability combinations | Disabled pending combined live evidence. |
 | Claude Code retained sessions | Disabled. In the tested `2.1.334` print launch, stream control initialization acknowledged the permission mode before user input but lacked effective session model, tools, and MCP proof. No pre-input session policy check passed. |
-| Claude Code schema | Disabled under the qualified tools-off policy. On `2.1.334` and `claude-sonnet-4-6`, the CLI exposed the built-in `StructuredOutput` tool and a direct probe returned a structured terminal. The connector's policy check stopped that turn. The tools-off text and cancellation regression passed on the same release and model. |
+| Claude Code schema | Disabled in 1.0.0. The P1-M9 implementation qualifies one-shot `StructuredOutput` on `2.1.334` and `claude-sonnet-4-6` with the isolated profile. The connector verifies the correlated tool result and validates the final value locally. [Authenticated evidence](claude-code.md#p1-m9-schema-and-effort-preflight). |
 | Claude Code images and compaction | Deferred pending qualifying print-mode evidence. |
 | Qwen Code ACP optional modes | Disabled pending capability-specific verification under the stock ACP policy. |
 | Ollama schema | Unsupported on the reference endpoint and model. A direct rerun returned HTTP 501. |

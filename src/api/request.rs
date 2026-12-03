@@ -22,6 +22,8 @@ pub enum Provider {
 pub enum ConnectorId {
     /// Agent Client Protocol over stdio.
     QwenAcp,
+    /// Isolated Qwen Code headless JSON stream.
+    QwenHeadless,
     /// Print-mode JSON stream.
     ClaudePrint,
     /// App Server over stdio.
@@ -89,6 +91,22 @@ pub enum ReasoningEffort {
     ExtraHigh,
 }
 
+/// Reasoning effort selected for a Claude Code turn.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum ClaudeReasoningEffort {
+    /// Low effort.
+    Low,
+    /// Medium effort.
+    Medium,
+    /// High effort.
+    High,
+    /// Extra-high effort, where supported by the selected model.
+    ExtraHigh,
+    /// Maximum effort, where supported by the selected model.
+    Max,
+}
+
 /// Typed settings selecting the model or generation options for one request.
 #[derive(Clone, Debug, Default, PartialEq)]
 #[non_exhaustive]
@@ -105,6 +123,8 @@ pub enum ProviderOptions {
     Claude {
         /// Model override.
         model: Option<String>,
+        /// Reasoning effort override. `None` uses Claude Code's default.
+        reasoning_effort: Option<ClaudeReasoningEffort>,
     },
     /// Codex settings.
     Codex {
@@ -129,7 +149,7 @@ impl ProviderOptions {
         let (provider, model) = match self {
             Self::Default => return None,
             Self::Qwen { model } => (Provider::Qwen, model),
-            Self::Claude { model } => (Provider::Claude, model),
+            Self::Claude { model, .. } => (Provider::Claude, model),
             Self::Codex { model, .. } => (Provider::Codex, model),
             Self::Ollama { model, .. } => (Provider::Ollama, model),
         };

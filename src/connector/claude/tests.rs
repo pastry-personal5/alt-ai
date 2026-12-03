@@ -13,6 +13,190 @@ const SUCCESS: &str = r#"{"type":"result","session_id":"session","terminal_reaso
 const DELTA: &str = r#"{"type":"stream_event","session_id":"session","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"답변"},"future_field":true}}"#;
 
 #[tokio::test]
+async fn literal_mentions_require_a_qualified_cli_and_disable_file_expansion() {
+    let dirs = FixtureDirs::new();
+    let script = format!(
+        r#"
+        if [ "$1" = --version ]; then cat version; exit; fi
+        test "${{CLAUDE_CODE_DISABLE_FILE_MENTIONS:-}}" = 1 || exit 1
+        cat > prompt
+        printf '%s\n' '{INIT}' '{SUCCESS}'
+        "#
+    );
+    let profile = profile(&dirs, crate::testing::claude, &executable(&dirs, &script));
+    let client = Client::new();
+    let prompt = "Contact user@example.com about @existing-fixture.txt.";
+    let version = dirs.second.join("version");
+    fs::write(&version, "2.1.333 (Claude Code)\n").unwrap();
+    let outcome = client
+        .run(profile.clone(), Request::text(prompt))
+        .await
+        .unwrap()
+        .result()
+        .await;
+    assert_eq!(outcome.status, FinalStatus::Rejected);
+    assert_eq!(outcome.diagnostics, [Diagnostic::ToolUnavailable]);
+    assert!(!dirs.second.join("prompt").exists());
+
+    fs::write(&version, "2.1.334 (Claude Code)\n").unwrap();
+    let outcome = client
+        .run(profile, Request::text(prompt))
+        .await
+        .unwrap()
+        .result()
+        .await;
+    assert_eq!(outcome.status, FinalStatus::Completed, "{outcome:?}");
+    assert_eq!(
+        fs::read_to_string(dirs.second.join("prompt")).unwrap(),
+        prompt
+    );
+}
+
+const FIXTURE_SCHEMA: &str =
+    r#"{"type":"object","properties":{"answer":{"type":"string"}},"required":["answer"]}"#;
+
+fn schema_request() -> Request {
+    Request {
+        output: OutputMode::JsonSchema(serde_json::from_str(FIXTURE_SCHEMA).unwrap()),
+        options: ProviderOptions::Claude {
+            model: None,
+            reasoning_effort: Some(ClaudeReasoningEffort::Low),
+        },
+        ..Request::text("Use the schema to return the answer orchid.")
+    }
+}
+
+#[tokio::test]
+async fn schema_admission_is_scoped_and_final_output_is_validated() {
+    let dirs = FixtureDirs::new();
+    let script = r#"
+        case "$1" in
+            --version) printf '2.1.334 (Claude Code)\n'; exit ;;
+            auth) printf '{"loggedIn":true}\n'; exit ;;
+        esac
+        printf '%s\n' "$@" > arguments
+        cat >/dev/null
+        cat replay
+    "#;
+    let mut profile = profile(&dirs, crate::testing::claude, &executable(&dirs, script));
+    profile.model = SCHEMA_MODEL.into();
+    let client = Client::new();
+    assert!(
+        client
+            .check(&profile)
+            .await
+            .capabilities
+            .contains(&(Capability::StructuredOutput, CapabilityStatus::Verified))
+    );
+    let mut request = schema_request();
+    request.options = ProviderOptions::Claude {
+        model: Some("other-model".into()),
+        reasoning_effort: None,
+    };
+    assert_eq!(
+        client.run(profile.clone(), request).await.err(),
+        Some(Error::CapabilityUnavailable(Capability::StructuredOutput))
+    );
+    let mut managed = profile.clone();
+    let ConnectorConfig::Claude(config) = &mut managed.config else {
+        unreachable!();
+    };
+    config.managed_tools = true;
+    assert_eq!(
+        client.run(managed, schema_request()).await.err(),
+        Some(Error::CapabilityUnavailable(Capability::StructuredOutput))
+    );
+    assert!(!dirs.second.join("arguments").exists());
+
+    let init = json!({
+        "type": "system", "subtype": "init", "session_id": "session",
+        "model": SCHEMA_MODEL, "tools": [STRUCTURED_TOOL], "mcp_servers": []
+    });
+    let proposal = json!({
+        "type": "assistant", "session_id": "session", "message": {"content": [{
+            "type": "tool_use", "id": "schema-call", "name": STRUCTURED_TOOL
+        }]}
+    });
+    let tool_result = json!({
+        "type": "user", "session_id": "session", "message": {"content": [{
+            "type": "tool_result", "tool_use_id": "schema-call"
+        }]}
+    });
+    for (structured, valid) in [
+        (json!({"answer":"orchid"}), true),
+        (json!({"answer":5}), false),
+    ] {
+        let terminal = json!({
+            "type": "result", "session_id": "session", "terminal_reason": "completed",
+            "is_error": false, "result": "", "structured_output": structured
+        });
+        fs::write(
+            dirs.second.join("replay"),
+            format!("{init}\n{proposal}\n{tool_result}\n{terminal}\n"),
+        )
+        .unwrap();
+        let outcome = client
+            .run(profile.clone(), schema_request())
+            .await
+            .unwrap()
+            .result()
+            .await;
+        assert_eq!(outcome.provider_status, Some(FinalStatus::Completed));
+        if valid {
+            assert_eq!(outcome.status, FinalStatus::Completed, "{outcome:?}");
+            assert_eq!(outcome.structured, Some(structured));
+        } else {
+            assert_eq!(outcome.status, FinalStatus::Failed, "{outcome:?}");
+            assert_eq!(outcome.structured, None);
+            assert!(outcome.diagnostics.contains(&Diagnostic::SchemaInvalid));
+        }
+    }
+    let arguments = fs::read_to_string(dirs.second.join("arguments")).unwrap();
+    let args: Vec<_> = arguments.lines().collect();
+    let schema = args
+        .windows(2)
+        .find_map(|args| (args[0] == "--json-schema").then_some(args[1]))
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(schema).unwrap(),
+        serde_json::from_str::<Value>(FIXTURE_SCHEMA).unwrap()
+    );
+    assert!(args.windows(2).any(|args| args == ["--tools", ""]));
+    assert!(args.windows(2).any(|args| args == ["--effort", "low"]));
+    assert!(!args.contains(&"--include-partial-messages"));
+
+    let terminal = json!({
+        "type": "result", "session_id": "session", "terminal_reason": "completed",
+        "is_error": false, "structured_output": {"answer":"orchid"}
+    });
+    fs::write(dirs.second.join("replay"), format!("{init}\n{terminal}\n")).unwrap();
+    let outcome = client
+        .run(profile.clone(), schema_request())
+        .await
+        .unwrap()
+        .result()
+        .await;
+    assert_eq!(outcome.status, FinalStatus::Failed, "{outcome:?}");
+    assert!(outcome.diagnostics.contains(&Diagnostic::SchemaInvalid));
+
+    let mut extra_tool = init;
+    extra_tool["tools"] = json!([STRUCTURED_TOOL, "Read"]);
+    fs::write(
+        dirs.second.join("replay"),
+        format!("{extra_tool}\n{terminal}\n"),
+    )
+    .unwrap();
+    let outcome = client
+        .run(profile, schema_request())
+        .await
+        .unwrap()
+        .result()
+        .await;
+    assert!(outcome.diagnostics.contains(&Diagnostic::ToolViolation));
+    assert_eq!(outcome.structured, None);
+}
+
+#[tokio::test]
 async fn runs_exact_text_launch_through_connector() {
     let mut dirs = FixtureDirs::new();
     let workspace = dirs.root.join("workspace *?[( )!]\nfixture");
@@ -97,6 +281,10 @@ async fn runs_exact_text_launch_through_connector() {
     });
     let request = Request {
         messages: messages.into(),
+        options: ProviderOptions::Claude {
+            model: None,
+            reasoning_effort: Some(ClaudeReasoningEffort::Low),
+        },
         ..Request::default()
     };
     let operation = client.run(profile, request).await.unwrap();
@@ -133,6 +321,8 @@ async fn runs_exact_text_launch_through_connector() {
         "--model=fixture-model",
         "--settings",
         r#"{"permissions":{"blockReadsOutsideWorkingDirectories":true}}"#,
+        "--effort",
+        "low",
     ];
     assert_eq!(
         fs::read_to_string(dirs.second.join("arguments"))
@@ -658,6 +848,35 @@ async fn cancel_reconciles_matching_results_and_times_out_without_one() {
 
 #[tokio::test]
 #[ignore = "requires a logged-in Claude CLI and uses live inference"]
+async fn claude_schema_live() {
+    let client = Client::new();
+    let dirs = FixtureDirs::new();
+    let mut profile = crate::testing::live_profile("CLAUDE", crate::testing::claude, &dirs);
+    let ConnectorConfig::Claude(config) = &mut profile.config else {
+        unreachable!();
+    };
+    crate::testing::record_live_processes(&dirs, &mut config.cli);
+    let checked = client.check(&profile).await;
+    assert_eq!(checked.provider_version.as_deref(), Some(SCHEMA_VERSION));
+    assert!(
+        checked
+            .capabilities
+            .contains(&(Capability::StructuredOutput, CapabilityStatus::Verified)),
+        "{checked:?}"
+    );
+    let operation = client.run(profile.clone(), schema_request()).await.unwrap();
+    let outcome = operation.result().await;
+    crate::testing::live_outcome("schema with low effort", &profile, &outcome);
+    assert_eq!(outcome.status, FinalStatus::Completed, "{outcome:?}");
+    assert_eq!(outcome.provider_status, Some(FinalStatus::Completed));
+    assert_eq!(outcome.structured, Some(json!({"answer":"orchid"})));
+    assert_eq!(outcome.effective_model.as_deref(), Some(SCHEMA_MODEL));
+    assert!(outcome.diagnostics.is_empty(), "{outcome:?}");
+    crate::testing::assert_live_process_groups_cleaned(&dirs);
+}
+
+#[tokio::test]
+#[ignore = "requires a logged-in Claude CLI and uses live inference"]
 async fn claude_text_live() {
     let client = Client::new();
     let dirs = FixtureDirs::new();
@@ -721,7 +940,7 @@ async fn claude_text_tools_off_live() {
     let mut profile = crate::testing::live_profile("CLAUDE", crate::testing::claude, &dirs);
     profile.limits.no_progress = Duration::from_secs(20);
     profile.limits.wall_time.default = Duration::from_secs(45);
-    for prompt in ["/help", " \n/help", "@synthetic.txt", "read @synthetic.txt"] {
+    for prompt in ["/help", " \n/help"] {
         assert_eq!(
             client
                 .run(profile.clone(), Request::text(prompt))
@@ -1214,7 +1433,7 @@ impl Connector for ScriptedClaude {
         Box::pin(async move {
             admit_tools(&work.profile, SCRIPTED_TOOLS).await?;
             // This peer records settings; it never invokes real Claude or a tool.
-            open_print(work, &json!({"fixture": "one argument\nwith spaces"}))
+            open_print(work, &json!({"fixture": "one argument\nwith spaces"})).await
         })
     }
 }

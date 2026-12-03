@@ -26,6 +26,8 @@ See [README.md](README.md) for the overview and [docs/product-scope.md](docs/pro
 
 Add open product and architecture questions here.
 
+- **P1-M9 GU cutover:** qualify the separate headless route before GU adopts it. The [acceptance checklist](docs/phase-1/milestone-09-gu-parity-cutover-overview.md#completion-checklist) also covers authenticated Claude qualification and literal diary input.
+
 ## Environment and commands
 
 See the [contribution guide](docs/contribution-guide.md#setup-and-development) for the Rust toolchain, Cargo commands, and validation.

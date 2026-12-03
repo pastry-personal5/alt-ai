@@ -18,10 +18,14 @@ use std::{ffi::OsString, path::Path, time::Duration};
 
 pub(crate) struct Qwen;
 
+mod headless;
+pub(super) use headless::{Headless, resolve_headless_config, validate_headless_request};
+
 const PROMPT_ID: u64 = 3;
 
 fn environment(profile: &ResolvedProfile) -> Vec<(OsString, OsString)> {
-    let ConnectorConfig::Qwen(cli) = &profile.profile.config else {
+    let (ConnectorConfig::Qwen(cli) | ConnectorConfig::QwenHeadless(cli)) = &profile.profile.config
+    else {
         unreachable!("Qwen profile required");
     };
     let home = cli
@@ -466,7 +470,8 @@ pub(super) fn launch<'a>(
     profile: &'a ResolvedProfile,
     overlay: &'a [(OsString, OsString)],
 ) -> ProcessLaunch<'a> {
-    let crate::ConnectorConfig::Qwen(cli) = &profile.profile.config else {
+    let (ConnectorConfig::Qwen(cli) | ConnectorConfig::QwenHeadless(cli)) = &profile.profile.config
+    else {
         unreachable!("runtime selected the Qwen connector");
     };
     ProcessLaunch {

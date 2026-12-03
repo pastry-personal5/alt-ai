@@ -116,6 +116,8 @@ Use the same `check()` and `run()` calls as in the Ollama example. Readiness che
 
 Claude suppresses user and workspace customizations for this launch. Treat administrator-managed Claude policy as part of the trusted CLI configuration because it can still apply. [Claude Code hook settings](https://code.claude.com/docs/en/hooks#disable-or-remove-hooks).
 
+The tools-off profile forwards `@` literally on Claude Code 2.1.334 with file mentions disabled. With a different CLI version, it withholds prompts containing `@` before dispatch. Managed profiles keep their separate `prompt_commands` opt-in.
+
 Two opt-ins exist; read the [security warnings](#security-warnings) first.
 
 - **`ClaudeConfig::managed_tools`** lets Claude's managed policy choose the tools and run its hooks. User, project, and MCP configuration stay suppressed. `allowed_tools` must stay empty, and the workspace must not contain or sit inside the Claude login directory. `Event::Tool` reports the tools Claude registered. `check()` reports `tools: Unknown`.
@@ -128,6 +130,14 @@ Two opt-ins exist; read the [security warnings](#security-warnings) first.
 Configure a model in Qwen Code using the same account that will run your application. Set `Profile::config` to `ConnectorConfig::Qwen(CliConfig { … })` with the trusted executable, absolute search directories and login home, and the working directory. Leave `credential` unset and use `CliPolicy::default()`. The connector uses `login_home/.qwen` by default. To use another existing configuration directory, set `CliConfig::environment["QWEN_HOME"]` to its absolute path.
 
 Use `check()` to verify that ACP initializes. Authentication, model and inference readiness, and tool availability remain `Unknown`. On submission, the connector verifies the session's effective model and approval mode. It joins user-role text messages with a blank line and rejects a leading slash command. Read the [Qwen tool warning](#security-warnings) before submitting prompts.
+
+The P1-M9 headless candidate uses `ConnectorConfig::QwenHeadless` for isolated one-shot text or schema results. It uses Qwen's own login, requires an empty tool allowlist and disables recording. Build the separate `0.28.4-alt-ai-literal.1` executable from the reference macOS arm64 portable distribution and point `CliConfig::executable` at its `bin/qwen` launcher. The connector withholds prompts when the build check fails. Follow the [qualification record](phase-1/evidence/qwen-code.md#headless-fallback-evaluation) for acceptance evidence.
+
+```sh
+python3 scripts/build-qwen-literal.py /path/to/qwen-code-0.28.4 /path/to/new-qwen-literal
+```
+
+The output directory must be new. Include `/usr/bin` and `/bin` in the captured search path so the launcher can find `sh` and standard utilities.
 
 ## Stream and cancel a request
 
@@ -165,6 +175,7 @@ Use `Client::check` and the [support matrix](phase-1/evidence/README.md#optional
 
 - The application owns message history. Include prior messages in each Ollama request when needed. For Codex and Claude, provide any context the turn needs as user-role text.
 - Set model or generation overrides through the matching `ProviderOptions` variant. Profile `Limits` bound admission, time, and data sizes. The wall, stop, and cleanup budgets in `RequestLimits` must fit within the profile ceilings.
+- Use `ProviderOptions::Claude { model: None, reasoning_effort: Some(ClaudeReasoningEffort::Low) }` to send an explicit Claude effort setting. An omitted override leaves Claude's default in effect.
 - The caller handles rate-limit retry scheduling. Check for provider work or side effects before retrying an `Uncertain` outcome. Inspect diagnostics even on `Completed`, since a denied tool can leave the answer missing information.
 
 ## API migration
@@ -179,10 +190,11 @@ Use `Client::check` and the [support matrix](phase-1/evidence/README.md#optional
 | `ProfileConfig` and `ProfileConfig::transport()` | `ConnectorConfig` and `ConnectorConfig::connector()` |
 | `CodexProfileConfig`, `OllamaProfileConfig`, `TurnLimits` | `CodexConfig`, `OllamaConfig`, `RequestLimits` |
 | `Error::AdapterUnavailable` | `Error::ConnectorUnavailable` |
+| `ProviderOptions::Claude { model }` | `ProviderOptions::Claude { model, reasoning_effort: None }` preserves default effort in 1.1.0. Add `..` to patterns that inspect only the model. |
 
 `ConnectorId` retains the existing built-in variants. The `transport` field in `CheckReport` still reports transport compatibility. Outcome debug output and operation tracing use the `connector` label for connector provenance.
 
-Use a wildcard arm when matching a non-exhaustive enum from an application. This applies to `Provider`, `ConnectorId`, `ConnectorConfig`, `ProviderOptions`, `Capability`, `Diagnostic`, `Error`, `Event`, `ToolStatus`, and `FinalStatus`.
+Use a wildcard arm when matching a non-exhaustive enum from an application. This applies to `Provider`, `ConnectorId`, `ConnectorConfig`, `ProviderOptions`, `ClaudeReasoningEffort`, `Capability`, `Diagnostic`, `Error`, `Event`, `ToolStatus`, and `FinalStatus`.
 
 ```rust
 use alt_ai::ConnectorId;
@@ -193,6 +205,7 @@ fn connector_label(id: ConnectorId) -> &'static str {
         ConnectorId::CodexAppServer => "Codex App Server",
         ConnectorId::OllamaChat => "Ollama native chat",
         ConnectorId::QwenAcp => "Qwen Code ACP",
+        ConnectorId::QwenHeadless => "Qwen Code headless",
         _ => "Other connector",
     }
 }
