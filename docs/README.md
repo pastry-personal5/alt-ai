@@ -69,6 +69,8 @@ Find current support, architecture, and implementation plans here. See [AGENTS.m
 | [P1-M9 GU parity and cutover architecture plan](phase-1/milestone-09-gu-parity-cutover-architecture.md) | GU baseline, parity matrix, sync bridge, mappings, conditional alt-ai changes, and cutover sequence. |
 | [P1-M10 BU Ollama migration overview](phase-1/milestone-10-bu-ollama-migration-overview.md) | Scope, owner decisions, and acceptance checklist for BU’s migration. |
 | [P1-M10 BU Ollama migration architecture plan](phase-1/milestone-10-bu-ollama-migration-architecture.md) | BU baseline, connector gaps, worker integration, verification, and rollback. |
+| [P1-M15 security hardening overview](phase-1/milestone-15-security-hardening-overview.md) | Review findings, owner decisions, scope, and completion checklist for the 1.2.1 hardening. |
+| [P1-M15 security hardening architecture plan](phase-1/milestone-15-security-hardening-architecture.md) | CLI profile checks, affected modules, and release sequencing. |
 
 ## Archived research and design
 
