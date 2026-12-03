@@ -172,6 +172,8 @@ mod tests {
             "SANDBOX",
             "SANDBOX_FLAGS",
             "SEATBELT_PROFILE",
+            // TLS verification
+            "NODE_TLS_REJECT_UNAUTHORIZED",
             // Code loading
             "BASH_ENV",
             "DYLD_INSERT_LIBRARIES",
@@ -213,6 +215,25 @@ mod tests {
         ] {
             assert!(resolve_cli_profile(&dirs, provider, with_env(name, &dirs.second)).is_err());
         }
+        // The child reads `NAME=x` plus `=` and the value as variable `NAME`, so
+        // these names would get around the exact-name and suffix checks.
+        for provider in [Provider::Claude, Provider::Qwen, Provider::Codex] {
+            for name in [
+                "NODE_OPTIONS=--require=/x",
+                "OPENAI_API_KEY=sk",
+                "CODEX_HOME=/x",
+                "",
+                "A\0B",
+            ] {
+                assert!(
+                    matches!(
+                        resolve_cli_profile(&dirs, provider, with_env(name, "value")),
+                        Err(Error::InvalidProfile)
+                    ),
+                    "{provider:?} {name:?}"
+                );
+            }
+        }
         assert!(resolve_cli_profile(&dirs, Provider::Codex, credential).is_err());
         for name in reserved.into_iter().chain(["LANG", "USER"]) {
             let blocked = matches!(
@@ -222,6 +243,7 @@ mod tests {
                     | "DYLD_INSERT_LIBRARIES"
                     | "ENV"
                     | "NODE_OPTIONS"
+                    | "NODE_TLS_REJECT_UNAUTHORIZED"
                     | "ZDOTDIR"
             );
             assert_eq!(
@@ -230,6 +252,71 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    #[test]
+    fn rejects_executables_others_can_write() {
+        use crate::CodexFilesystem;
+        use std::os::unix::fs::PermissionsExt;
+
+        let dirs = FixtureDirs::new();
+        let (early, late) = (dirs.root.join("early"), dirs.root.join("late"));
+        for dir in [&early, &late] {
+            std::fs::create_dir(dir).unwrap();
+        }
+        let tool = |dir: &Path, mode| {
+            let path = dir.join("tool");
+            std::fs::write(&path, "#!/bin/sh\n").unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+            path
+        };
+        let resolves = |executable: PathBuf, search_path: Vec<PathBuf>| {
+            resolve_cli_profile(&dirs, Provider::Claude, |cli| {
+                cli.executable = executable;
+                cli.search_path = search_path;
+            })
+            .is_ok()
+        };
+        for (mode, ok) in [
+            (0o700, true),
+            (0o755, true),
+            (0o775, false),
+            (0o757, false),
+            (0o777, false),
+        ] {
+            assert_eq!(resolves(tool(&early, mode), vec![]), ok, "{mode:o}");
+        }
+        // A symlink is judged by its writable target.
+        let link = dirs.root.join("link");
+        symlink(early.join("tool"), &link).unwrap();
+        assert!(!resolves(link, vec![]));
+
+        // A bare name stops at the first executable match instead of skipping
+        // an unsafe one, but skips a non-executable file as a PATH lookup does.
+        tool(&late, 0o755);
+        let search = vec![early.clone(), late.clone()];
+        assert!(!resolves("tool".into(), search.clone()));
+        tool(&early, 0o755);
+        assert!(resolves("tool".into(), search.clone()));
+        tool(&early, 0o664);
+        assert!(resolves("tool".into(), search));
+
+        let codex = |mode| {
+            let command = tool(&late, mode);
+            let mut profile = resolve_cli_profile(&dirs, Provider::Codex, |_| {})
+                .unwrap()
+                .profile;
+            let ConnectorConfig::Codex(config) = &mut profile.config else {
+                unreachable!()
+            };
+            config.filesystem = Some(CodexFilesystem {
+                command,
+                extra_folders: Vec::new(),
+            });
+            ResolvedProfile::resolve(&profile).is_ok()
+        };
+        assert!(codex(0o755));
+        assert!(!codex(0o775));
     }
 
     #[test]

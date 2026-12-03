@@ -36,6 +36,7 @@ fn restrict_codex(codex: &mut CodexConfig) -> Result<(), Error> {
                     | "CODEX_API_KEY"
                     | "CODEX_ACCESS_TOKEN"
                     | "NODE_OPTIONS"
+                    | "NODE_TLS_REJECT_UNAUTHORIZED"
                     | "BASH_ENV"
                     | "ENV"
                     | "ZDOTDIR"

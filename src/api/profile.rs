@@ -14,6 +14,9 @@ pub struct CredentialRef(pub String);
 #[derive(Clone, Eq, Hash, PartialEq)]
 pub struct CliConfig {
     /// Executable path, or a binary name resolved within the captured search path.
+    ///
+    /// The resolved file, or a symlink's target, must not be writable by group
+    /// or other users. A binary name resolves to the first executable match.
     pub executable: PathBuf,
     /// Captured executable search directories, in order.
     pub search_path: Vec<PathBuf>,
@@ -27,6 +30,10 @@ pub struct CliConfig {
     /// Claude Code's existing login. The child environment is cleared before
     /// these additions are applied. For Qwen Code, `QWEN_HOME` names the
     /// configuration directory itself and defaults to `login_home/.qwen`.
+    ///
+    /// Names must be nonempty and can't contain `=` or NUL. Known credential,
+    /// policy, and code-loading names are rejected, but that check is a
+    /// blocklist, not an allowlist. See the user guide's security warnings.
     pub environment: BTreeMap<OsString, OsString>,
     /// Optional stable credential source reference.
     pub credential: Option<CredentialRef>,
@@ -104,7 +111,8 @@ pub struct CodexConfig {
 pub struct CodexFilesystem {
     /// Absolute path to a pinned, trusted executable supporting
     /// `@modelcontextprotocol/server-filesystem` 2.4.1 launch options.
-    /// Increment the profile revision when replacing it at the same path.
+    /// It must not be writable by group or other users. Increment the profile
+    /// revision when replacing it at the same path.
     pub command: PathBuf,
     /// Additional absolute, readable directories. Symlinks are resolved.
     pub extra_folders: Vec<PathBuf>,

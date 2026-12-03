@@ -3,6 +3,7 @@ use crate::{
 };
 use std::{
     ffi::{OsStr, OsString},
+    os::unix::ffi::OsStrExt,
     path::{Path, PathBuf},
 };
 
@@ -113,13 +114,14 @@ fn reserved_variable(name: &str) -> bool {
         "SEATBELT_",
     ];
     const SUFFIXES: [&str; 4] = ["_API_KEY", "_SANDBOX", "_SECRET", "_TOKEN"];
-    const NAMES: [&str; 9] = [
+    const NAMES: [&str; 10] = [
         "BASH_ENV",
         "DISABLE_AUTOUPDATER",
         "ENABLE_TOOL_SEARCH",
         "ENV",
         "HOME",
         "NODE_OPTIONS",
+        "NODE_TLS_REJECT_UNAUTHORIZED",
         "PATH",
         "SHELL",
         "ZDOTDIR",
@@ -188,25 +190,38 @@ fn login_paths(cli: &CliConfig, rules: &ProfileRules) -> Vec<PathBuf> {
     paths
 }
 
-pub(super) fn executable(path: &Path) -> Option<PathBuf> {
+/// Returns the canonical path and mode of an executable file.
+fn runnable(path: &Path) -> Option<(PathBuf, u32)> {
     use std::os::unix::fs::PermissionsExt;
 
     if !path.is_absolute() {
         return None;
     }
     let path = path.canonicalize().ok()?;
-    let meta = path.metadata().ok()?;
-    (meta.is_file() && meta.permissions().mode() & 0o111 != 0).then_some(path)
+    let meta = path.metadata().ok().filter(|meta| meta.is_file())?;
+    let mode = meta.permissions().mode();
+    (mode & 0o111 != 0).then_some((path, mode))
+}
+
+/// Accepts a file only if group and other users can't replace its contents.
+fn unshared((path, mode): (PathBuf, u32)) -> Option<PathBuf> {
+    (mode & 0o022 == 0).then_some(path)
+}
+
+pub(super) fn executable(path: &Path) -> Option<PathBuf> {
+    runnable(path).and_then(unshared)
 }
 
 pub(super) fn resolve_cli(cli: &mut CliConfig) -> Result<(), Error> {
     cli.executable = if cli.executable.is_absolute() {
         executable(&cli.executable)
     } else if cli.executable.file_name() == Some(cli.executable.as_os_str()) {
+        // Judge the first match a PATH lookup would run instead of skipping it.
         cli.search_path
             .iter()
             .filter(|dir| dir.is_absolute())
-            .find_map(|dir| executable(&dir.join(&cli.executable)))
+            .find_map(|dir| runnable(&dir.join(&cli.executable)))
+            .and_then(unshared)
     } else {
         None
     }
@@ -214,6 +229,14 @@ pub(super) fn resolve_cli(cli: &mut CliConfig) -> Result<(), Error> {
     cli.workspace = directory(&cli.workspace)?;
     cli.login_home = directory(&cli.login_home)?;
     if cli.search_path.iter().any(|path| !path.is_absolute()) {
+        return Err(Error::InvalidProfile);
+    }
+    // A name like `NODE_OPTIONS=x` reaches the child as `NODE_OPTIONS`,
+    // past every connector's exact-name and suffix checks.
+    if cli.environment.keys().any(|name| {
+        let name = name.as_bytes();
+        name.is_empty() || name.contains(&b'=') || name.contains(&0)
+    }) {
         return Err(Error::InvalidProfile);
     }
     Ok(())
