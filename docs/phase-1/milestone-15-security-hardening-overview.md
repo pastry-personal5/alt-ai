@@ -56,4 +56,4 @@ Recorded 2026-12-04 in the [Phase 1 changelog](changelog.md).
 
 At the release revision, the source passed formatting, Clippy, 206 offline tests with 15 ignored, and rustdoc with warnings denied. Cargo verified the 131-file archive. The extracted archive passed the same offline suite, and its VCS record matches the revision without a dirty marker. No public type changed, so the independent consumer check wasn't repeated.
 
-Live qualification carries forward from 1.2.0 because the connectors' launch, protocol, and terminal handling are unchanged. The reference installations and the pinned GU builds are mode `755` and resolve under the new checks.
+Live qualification carries forward from 1.2.0 because the connectors' launch, protocol, and terminal handling are unchanged. The executables of the reference installations and the pinned GU builds are mode `755`. GU's profile `environment` entries and any Codex filesystem server it configures weren't checked, so GU should check them against the new rejections before upgrading. BU uses only Ollama profiles and isn't affected.
