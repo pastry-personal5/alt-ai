@@ -6,4 +6,4 @@ Tracks project phases in order and records their status.
 
 | Phase | Title | Package version target | Status |
 |-------|-------|------------------------|--------|
-| P1 | [Project foundation](phase-1/phase-1.md) | `1.0.0`, then `1.1.0` for P1-M9, private `1.2.0` for P1-M10, and `1.2.1` for P1-M15 | Active |
+| P1 | [Project foundation](phase-1/phase-1.md) | `1.0.0`, then `1.1.0` for P1-M9, private `1.2.0` for P1-M10, and `1.2.1` for P1-M15 | Done |

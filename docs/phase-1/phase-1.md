@@ -1,6 +1,6 @@
 # Phase 1 — Project foundation
 
-Status: Active
+Status: Done
 
 Establish the project foundation, implement the four target connectors, and qualify the Rust package for version `1.0.0`. See [product scope](../product-scope.md) for the release scope and performance metrics.
 
