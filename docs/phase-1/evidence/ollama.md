@@ -2,7 +2,7 @@
 
 Status: Active
 
-Direct native `/api/chat` probes used the reference loopback endpoint, `http://127.0.0.1:8186`. The [P1-M4 qualification](#p1-m4-connector-verification) records checks through the public connector. A later [P1-M7 public connector check](optional-capabilities.md#qualified-scope) qualified one trailing PNG on this endpoint.
+Direct native `/api/chat` probes used the reference loopback endpoint, `http://127.0.0.1:8186`. The [P1-M4 qualification](#p1-m4-connector-verification) records checks through the public connector. A later [P1-M7 public connector check](optional-capabilities.md#qualified-scope) qualified one trailing PNG on this endpoint. [P1-M10 BU live parity](../milestone-10-bu-ollama-migration-overview.md#bu-live-parity) qualified one trailing JPEG on the local non-streaming profile at ports 8186, 11434, and a loopback override.
 
 - Profile `ollama-loopback-r1`: reference endpoint, model `qwen3.6:35b-a3b`, `think: false`, bounded `num_predict`.
 - Installed client: `0.40.3`. `GET /api/version` reported server version `0.40.3`.

@@ -1,6 +1,6 @@
 # P1-M10 — BU Ollama migration architecture
 
-Status: Active
+Status: Done
 
 Preserve BU’s existing behavior at the application ports and move its native Ollama exchanges to the shared connector. This plan uses BU’s `crates/buddi-ollama` implementation and the [qualified 1.1.0 candidate](milestone-09-gu-parity-cutover-overview.md#110-candidate-record) as the comparison baseline. The [overview](milestone-10-bu-ollama-migration-overview.md) holds the owner decisions and acceptance checklist.
 
