@@ -66,6 +66,8 @@ Find current support, architecture, and implementation plans here. See [AGENTS.m
 | [P1-M8 release qualification architecture plan](phase-1/milestone-08-release-qualification-architecture.md) | Candidate identity, compatibility matrix, timing checks, package verification, and GU handoff. |
 | [P1-M9 GU parity and cutover overview](phase-1/milestone-09-gu-parity-cutover-overview.md) | Scope, owner decisions, and completion checklist for switching GU to alt-ai. |
 | [P1-M9 GU parity and cutover architecture plan](phase-1/milestone-09-gu-parity-cutover-architecture.md) | GU baseline, parity matrix, sync bridge, mappings, conditional alt-ai changes, and cutover sequence. |
+| [P1-M10 BU Ollama migration overview](phase-1/milestone-10-bu-ollama-migration-overview.md) | Scope, owner decisions, and acceptance checklist for BU’s migration. |
+| [P1-M10 BU Ollama migration architecture plan](phase-1/milestone-10-bu-ollama-migration-architecture.md) | BU baseline, connector gaps, worker integration, verification, and rollback. |
 
 ## Archived research and design
 

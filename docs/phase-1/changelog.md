@@ -6,6 +6,10 @@ Records owner decisions and changes to the Phase 1 plan.
 
 ## Entries
 
+- 2026-12-03 — The owner approved private alt-ai 1.2.0 and restricting JPEG captions to the live-qualified Ollama version and model. Preserve the existing loopback address and port rules. [Qualification scope](milestone-10-bu-ollama-migration-overview.md#owner-decisions)
+
+- 2026-12-03 — The owner chose to run BU P2-M9 before the remaining speech and playback acceptance work, with captions and the dialogue writer in one cutover. Approved bounded non-streaming local Ollama chat, a vendored digest-verified private crate, and BU dependencies on alt-ai, Tokio, and the existing base64 version. Approved up to 30 synthetic chat requests, including warm-ups and retries, on cloud-disabled Ollama 0.40.3 with `qwen3.6:35b-a3b`. Cover the launcher port 8186, standard port 11434, and loopback overrides. Use existing application deadlines and compare timing with the BU baseline. Bring public API breaks, any loss of documented compatibility, and the private version back for approval. [P1-M10 overview](milestone-10-bu-ollama-migration-overview.md)
+
 - 2026-12-03 — The owner accepted the GU cutover dispositions: the alt-ai CLI requirements replace GU's version policies, and GU's lost CLI status details are accepted. The pinned builds moved to `~/.local/opt/alt-ai/`, the owner's GU config selects them, and the GU branch landed on GU `main` locally. P1-M9 is done. [Owner review](milestone-09-gu-parity-cutover-overview.md#owner-review).
 
 - 2026-12-03 — The owner selected the GU `xpp8` Codex home for the GU live parity runs. The GU cutover passed its gate, revert check and Codex and Claude live parity. Its dispositions await owner review. [GU cutover record](milestone-09-gu-parity-cutover-overview.md#gu-cutover-record).

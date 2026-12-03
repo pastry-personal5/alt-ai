@@ -64,6 +64,83 @@ pub(crate) const RED_PNG: &[u8] = &[
     0, 197, 30, 50, 195, 252, 46, 60, 190, 144, 144, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
 ];
 
+/// Checks JPEG container framing without decoding compressed pixels.
+pub(crate) fn is_jpeg(media_type: &str, bytes: &[u8]) -> bool {
+    let Some(mut remaining) = bytes.strip_prefix(b"\xff\xd8") else {
+        return false;
+    };
+    if media_type != "image/jpeg" {
+        return false;
+    }
+    let mut frame = false;
+    let mut scan = false;
+    while let Some(markers) = remaining.strip_prefix(&[0xff]) {
+        let Some(marker_at) = markers.iter().position(|byte| *byte != 0xff) else {
+            return false;
+        };
+        let (marker, rest) = markers[marker_at..].split_first().unwrap();
+        if *marker == 0xd9 {
+            return frame && scan && rest.is_empty();
+        }
+        if matches!(marker, 0x00 | 0x01 | 0xd0..=0xd8) {
+            return false;
+        }
+        let Some(length) = rest.first_chunk::<2>().copied().map(u16::from_be_bytes) else {
+            return false;
+        };
+        let Some((segment, next)) = rest.split_at_checked(usize::from(length)) else {
+            return false;
+        };
+        if segment.len() < 2 {
+            return false;
+        }
+        remaining = next;
+        match marker {
+            0xc0..=0xc3 | 0xc5..=0xc7 | 0xc9..=0xcb | 0xcd..=0xcf => {
+                if segment.len() < 11
+                    || segment[3..5] == [0, 0]
+                    || segment[5..7] == [0, 0]
+                    || segment[7] == 0
+                    || segment.len() != 8 + usize::from(segment[7]) * 3
+                {
+                    return false;
+                }
+                frame = true;
+            }
+            0xda => {
+                if !frame
+                    || segment.len() < 8
+                    || segment[2] == 0
+                    || segment.len() != 6 + usize::from(segment[2]) * 2
+                {
+                    return false;
+                }
+                let Some(end) = jpeg_scan_end(remaining) else {
+                    return false;
+                };
+                remaining = &remaining[end..];
+                scan = true;
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+fn jpeg_scan_end(bytes: &[u8]) -> Option<usize> {
+    let mut remaining = bytes;
+    loop {
+        let offset = remaining.iter().position(|byte| *byte == 0xff)?;
+        let marker = remaining[offset..].iter().position(|byte| *byte != 0xff)?;
+        let code = remaining[offset + marker];
+        if !matches!(code, 0 | 0xd0..=0xd7) {
+            let scan_length = bytes.len() - remaining.len() + offset;
+            return (scan_length != 0).then_some(scan_length);
+        }
+        remaining = &remaining[offset + marker + 1..];
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

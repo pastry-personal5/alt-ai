@@ -133,6 +133,11 @@ pub enum ConnectorConfig {
     Codex(CodexConfig),
     /// Ollama native chat profile.
     Ollama(OllamaConfig),
+    /// Bounded non-streaming native chat on an approved local-only Ollama server.
+    OllamaLocal {
+        /// Plain HTTP origin with a literal loopback IP and no credentials.
+        endpoint: String,
+    },
     #[cfg(test)]
     Echo,
 }
@@ -144,7 +149,7 @@ impl ConnectorConfig {
             Self::Qwen(_) | Self::QwenHeadless(_) => Provider::Qwen,
             Self::Claude(_) => Provider::Claude,
             Self::Codex(_) => Provider::Codex,
-            Self::Ollama(_) => Provider::Ollama,
+            Self::Ollama(_) | Self::OllamaLocal { .. } => Provider::Ollama,
             #[cfg(test)]
             Self::Echo => Provider::Echo,
         }
@@ -157,7 +162,7 @@ impl ConnectorConfig {
             Self::QwenHeadless(_) => ConnectorId::QwenHeadless,
             Self::Claude(_) => ConnectorId::ClaudePrint,
             Self::Codex(_) => ConnectorId::CodexAppServer,
-            Self::Ollama(_) => ConnectorId::OllamaChat,
+            Self::Ollama(_) | Self::OllamaLocal { .. } => ConnectorId::OllamaChat,
             #[cfg(test)]
             Self::Echo => ConnectorId::Echo,
         }

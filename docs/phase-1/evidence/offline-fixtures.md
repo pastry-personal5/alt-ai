@@ -121,3 +121,5 @@ The Claude terminal table combines sanitized observed frames and synthetic test 
 | Exact and over-limit request sizes count CLI separators and schema bytes | `request_byte_boundaries_include_cli_separators_and_schema` in [runtime tests](../../../src/runtime/tests.rs) |
 | Final Codex home handling overrides caller and connector overlays in both launch paths | `codex_home_overrides_launch_environment_for_pipe_and_probe` in [transport tests](../../../src/transport/tests.rs) |
 | Built-in registry extension exercised from the public client | [Echo one-shot and streaming tests](../../../src/connector/echo/mod.rs) |
+
+The local Ollama fixtures verify literal loopback address validation, separate warm-up and caption requests, exact JPEG bytes and generation settings, pre-dispatch checks for version and model digest changes, typed HTTP and terminal failures, and cumulative non-streaming reply limits. [Ollama tests](../../../src/connector/ollama/tests.rs)

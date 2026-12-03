@@ -28,7 +28,14 @@ impl Prepared {
             Some(_) => return Err(Error::InvalidRequest),
             None => &profile.model,
         };
-        if model.trim().is_empty() || (request.messages.is_empty() && !compact) {
+        let local = matches!(profile.config, ConnectorConfig::OllamaLocal { .. });
+        let warmup = matches!(request.options, ProviderOptions::OllamaWarmup { .. });
+        let local_options =
+            warmup || matches!(request.options, ProviderOptions::OllamaLocal { .. });
+        if model.trim().is_empty()
+            || local != local_options
+            || (request.messages.is_empty() && !compact && !warmup)
+        {
             return Err(Error::InvalidRequest);
         }
         let mut required = Vec::new();
@@ -44,7 +51,9 @@ impl Prepared {
                     Part::Image { media_type, bytes }
                         if !bytes.is_empty() && media_type.starts_with("image/") =>
                     {
-                        if !required.contains(&Capability::ImageInput) {
+                        // Local Ollama verifies the endpoint and model at connector startup,
+                        // so failed probes retain typed diagnostics in the final outcome.
+                        if !local && !required.contains(&Capability::ImageInput) {
                             required.push(Capability::ImageInput);
                         }
                         bytes.len().saturating_add(media_type.len())

@@ -66,6 +66,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 For a credentialed Ollama endpoint, set `credential` to a non-secret `CredentialRef` and create the client with `Client::with_credentials` and your application's `CredentialResolver`. The resolver is called once per credentialed check or admitted operation. Use a literal loopback IP in the endpoint, such as `127.0.0.1` or `[::1]`.
 
+### Local Ollama warm-up and JPEG
+
+Select `ConnectorConfig::OllamaLocal { endpoint }` for a server you control and run with cloud disabled. Use a plain HTTP literal loopback origin such as `http://127.0.0.1:8186` or `http://[::1]:11434`. The local profile has no credential field. The connector disables proxies, redirects, and retries, applies a two-second connect timeout, and appends `:local` to the wire model. It rejects replies with a different model or remote execution fields.
+
+Call `client.run` with an empty message list and `ProviderOptions::OllamaWarmup { num_ctx, keep_alive }` to load the model. Publish readiness after the operation completes with a validated load acknowledgement. `client.check` performs observational probes and does not load the model.
+
+For generation, use `ProviderOptions::OllamaLocal { num_ctx, keep_alive, think, prediction_limit, temperature }` and text output. Set `keep_alive` in signed seconds. Zero requests immediate unload and negative values request indefinite residency. The operation publishes final text only after validating the full JSON reply. Use the profile’s record and wire limits to bound the reply and the request limit to bound the serialized JSON.
+
+JPEG accepts one user message with a text part followed by one `Part::Image` with media type `image/jpeg`. Before dispatch, the connector checks JPEG container framing and the encoded body bound. It then verifies Ollama 0.40.3 and the live-qualified `qwen3.6:35b-a3b` model digest on the selected loopback origin. Other models and versions can use the local text operation, but they lack JPEG admission. [Qualification scope](phase-1/milestone-10-bu-ollama-migration-overview.md#owner-decisions)
+
 ## Configure Codex
 
 Replace the Ollama profile with a Codex profile. Supply the path to a trusted Codex executable, a workspace directory, the absolute login home, and a model available to the CLI's own login. Set `home` to an existing absolute Codex configuration and state directory, or use `None` for `.codex` under `login_home`. Pass required executable directories explicitly in `search_path`. Codex must report remote control as `disabled`.

@@ -18,8 +18,13 @@ use serde_json::{Value, json};
 use std::{collections::VecDeque, net::IpAddr, sync::Arc, time::Duration};
 use tokio::time::Instant;
 
+mod local;
+
+pub(super) use local::{resolve_local_endpoint, validate_local_request};
+
 pub(crate) struct Ollama {
     client: Option<Client>,
+    local_client: Option<Client>,
     resolver: Option<Arc<dyn CredentialResolver>>,
 }
 
@@ -32,6 +37,7 @@ impl Ollama {
                 .retry(reqwest::retry::never())
                 .build()
                 .ok(),
+            local_client: local::client(),
             resolver,
         }
     }
@@ -162,6 +168,12 @@ impl Connector for Ollama {
 
     fn open(&self, turn: Turn) -> Task<'_, Result<Box<dyn Exchange>, Diagnostic>> {
         Box::pin(async move {
+            if matches!(
+                turn.profile.profile.config,
+                ConnectorConfig::OllamaLocal { .. }
+            ) {
+                return local::open(self.local_client.as_ref(), turn).await;
+            }
             let image = image_input(&turn)?;
             let body = chat_body(&turn, image)?;
             let endpoint = self.endpoint(&turn.profile).await?;
@@ -189,6 +201,9 @@ impl Connector for Ollama {
 
     fn check<'a>(&'a self, profile: &'a ResolvedProfile) -> Task<'a, ConnectorCheck> {
         Box::pin(async move {
+            if matches!(profile.profile.config, ConnectorConfig::OllamaLocal { .. }) {
+                return local::check(self.local_client.as_ref(), profile).await;
+            }
             let ConnectorConfig::Ollama(config) = &profile.profile.config else {
                 unreachable!("runtime selected the Ollama connector");
             };
@@ -633,8 +648,8 @@ pub(super) fn resolve_endpoint(config: &mut OllamaConfig) -> Result<(), Error> {
     Ok(())
 }
 
-pub(super) fn endpoint_origin(config: &OllamaConfig) -> Option<String> {
-    reqwest::Url::parse(&config.endpoint)
+pub(super) fn endpoint_origin(endpoint: &str) -> Option<String> {
+    reqwest::Url::parse(endpoint)
         .ok()
         .map(|url| url.origin().ascii_serialization())
 }

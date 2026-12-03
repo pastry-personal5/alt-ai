@@ -142,6 +142,26 @@ pub enum ProviderOptions {
         /// Maximum number of predicted tokens.
         prediction_limit: Option<u32>,
     },
+    /// Generation settings for a local-only Ollama profile.
+    OllamaLocal {
+        /// Model context length in tokens.
+        num_ctx: u32,
+        /// Model residency in seconds. Negative values request indefinite residency.
+        keep_alive: i64,
+        /// Whether to request thinking.
+        think: bool,
+        /// Maximum number of predicted tokens.
+        prediction_limit: u32,
+        /// Finite nonnegative sampling temperature.
+        temperature: f64,
+    },
+    /// Warm up a local-only Ollama model. Use an empty message list and text output.
+    OllamaWarmup {
+        /// Model context length in tokens.
+        num_ctx: u32,
+        /// Model residency in seconds. Negative values request indefinite residency.
+        keep_alive: i64,
+    },
 }
 
 impl ProviderOptions {
@@ -152,6 +172,9 @@ impl ProviderOptions {
             Self::Claude { model, .. } => (Provider::Claude, model),
             Self::Codex { model, .. } => (Provider::Codex, model),
             Self::Ollama { model, .. } => (Provider::Ollama, model),
+            Self::OllamaLocal { .. } | Self::OllamaWarmup { .. } => {
+                return Some((Provider::Ollama, None));
+            }
         };
         Some((provider, model.as_deref()))
     }

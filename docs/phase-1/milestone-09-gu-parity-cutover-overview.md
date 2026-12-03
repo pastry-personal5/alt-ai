@@ -128,4 +128,4 @@ The owner accepted these dispositions on 2026-12-03, and the GU branch was merge
 
 ## P1-M10 handoff
 
-The GU bridge in `diary-infrastructure/src/agent/bridge.rs` is the reference for calling `alt_ai::Client` from blocking code: a current-thread runtime on a dedicated thread, a bounded event channel, and a cancel signal that is held through admission. Vendor archives outside the consumer's Cargo workspace directory. BU's Ollama migration is next.
+The GU bridge in `diary-infrastructure/src/agent/bridge.rs` is the reference for calling `alt_ai::Client` from blocking code. It uses a current-thread runtime on a dedicated thread, a bounded event channel, and a cancel signal held through admission. GU extracts its archive under `vendor/`, alongside the `src-tauri/` Cargo workspace. The [P1-M10 plan](milestone-10-bu-ollama-migration-overview.md) covers BU’s Ollama migration.

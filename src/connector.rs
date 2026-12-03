@@ -136,6 +136,7 @@ pub(crate) fn resolve_config(config: &mut ConnectorConfig) -> Result<Option<Path
         ConnectorConfig::QwenHeadless(config) => qwen::resolve_headless_config(config)?,
         ConnectorConfig::Codex(config) => return codex::resolve_config(config),
         ConnectorConfig::Ollama(config) => ollama::resolve_endpoint(config)?,
+        ConnectorConfig::OllamaLocal { endpoint } => ollama::resolve_local_endpoint(endpoint)?,
         #[cfg(test)]
         ConnectorConfig::Echo => {}
     }
@@ -147,7 +148,7 @@ pub(crate) fn policy(config: &ConnectorConfig) -> Option<&CliPolicy> {
         ConnectorConfig::Claude(claude) => Some(&claude.cli.policy),
         ConnectorConfig::Qwen(cli) | ConnectorConfig::QwenHeadless(cli) => Some(&cli.policy),
         ConnectorConfig::Codex(codex) => Some(&codex.cli.policy),
-        ConnectorConfig::Ollama(_) => None,
+        ConnectorConfig::Ollama(_) | ConnectorConfig::OllamaLocal { .. } => None,
         #[cfg(test)]
         ConnectorConfig::Echo => None,
     }
@@ -155,7 +156,8 @@ pub(crate) fn policy(config: &ConnectorConfig) -> Option<&CliPolicy> {
 
 pub(crate) fn endpoint_scope(config: &ConnectorConfig) -> Option<String> {
     match config {
-        ConnectorConfig::Ollama(config) => ollama::endpoint_origin(config),
+        ConnectorConfig::Ollama(config) => ollama::endpoint_origin(&config.endpoint),
+        ConnectorConfig::OllamaLocal { endpoint } => ollama::endpoint_origin(endpoint),
         ConnectorConfig::Claude(_)
         | ConnectorConfig::Qwen(_)
         | ConnectorConfig::QwenHeadless(_)
@@ -186,7 +188,8 @@ pub(crate) fn validate_message(config: &ConnectorConfig, message: &Message) -> R
         ConnectorConfig::Claude(_)
         | ConnectorConfig::Qwen(_)
         | ConnectorConfig::QwenHeadless(_)
-        | ConnectorConfig::Ollama(_) => Ok(()),
+        | ConnectorConfig::Ollama(_)
+        | ConnectorConfig::OllamaLocal { .. } => Ok(()),
         #[cfg(test)]
         ConnectorConfig::Echo => Ok(()),
     }
@@ -202,6 +205,9 @@ pub(crate) fn validate_request(
         ConnectorConfig::Claude(config) => claude::validate_request(config, request, size, limit),
         ConnectorConfig::Qwen(_) => qwen::validate_request(request, size, limit),
         ConnectorConfig::QwenHeadless(_) => qwen::validate_headless_request(request, size, limit),
+        ConnectorConfig::OllamaLocal { .. } => {
+            ollama::validate_local_request(request).map(|()| size)
+        }
         ConnectorConfig::Codex(_) | ConnectorConfig::Ollama(_) => Ok(size),
         #[cfg(test)]
         ConnectorConfig::Echo => Ok(size),
@@ -219,7 +225,8 @@ pub(crate) fn requires_terminal_on_stop_timeout(config: &ConnectorConfig) -> boo
         ConnectorConfig::Qwen(_)
         | ConnectorConfig::QwenHeadless(_)
         | ConnectorConfig::Codex(_)
-        | ConnectorConfig::Ollama(_) => false,
+        | ConnectorConfig::Ollama(_)
+        | ConnectorConfig::OllamaLocal { .. } => false,
         #[cfg(test)]
         ConnectorConfig::Echo => false,
     }

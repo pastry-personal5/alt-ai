@@ -1608,6 +1608,7 @@ async fn handles_client_construction_failure_without_dispatch() {
     let (listener, profile) = peer().await;
     let profile = ResolvedProfile::resolve(&profile).unwrap();
     let connector = Ollama {
+        local_client: None,
         client: None,
         resolver: None,
     };
@@ -1706,4 +1707,366 @@ fn ollama_image_output_requires_a_consistent_reported_model() {
             ..
         }
     ));
+}
+
+const LOCAL_MODEL: &str = "qwen3.6:35b-a3b";
+const LOCAL_JPEG: &[u8] = include_bytes!("../../../tests/fixtures/ollama/red-circle.jpg");
+
+async fn local_peer() -> (TcpListener, Profile) {
+    let (listener, mut profile) = peer().await;
+    profile.model = LOCAL_MODEL.to_owned();
+    profile.config = ConnectorConfig::OllamaLocal {
+        endpoint: format!("http://{}", listener.local_addr().unwrap()),
+    };
+    (listener, profile)
+}
+
+fn local_request() -> Request {
+    let mut request = Request::text("synthetic");
+    request.options = ProviderOptions::OllamaLocal {
+        num_ctx: 8192,
+        keep_alive: -1,
+        think: false,
+        prediction_limit: 300,
+        temperature: 0.2,
+    };
+    request
+}
+
+fn local_caption(bytes: &[u8], media_type: &str) -> Request {
+    let mut request = local_request();
+    request.messages[0].parts.push(Part::Image {
+        media_type: media_type.into(),
+        bytes: bytes.to_vec(),
+    });
+    request
+}
+
+async fn local_version(socket: &mut Socket, version: &str) {
+    let call = socket.call().await.unwrap();
+    assert_eq!(call.line, "GET /api/version HTTP/1.1");
+    assert_eq!(call.header("authorization"), None);
+    socket
+        .reply(200, &json!({"version":version}).to_string())
+        .await;
+}
+
+async fn local_show(socket: &mut Socket, model: &str) {
+    let call = socket.call().await.unwrap();
+    assert_eq!(call.line, "POST /api/show HTTP/1.1");
+    assert_eq!(call.json(), json!({"model": format!("{model}:local")}));
+    socket.reply(200, r#"{"capabilities":["vision"]}"#).await;
+}
+
+async fn local_tags(socket: &mut Socket, digest: &str) {
+    assert_eq!(socket.call().await.unwrap().line, "GET /api/tags HTTP/1.1");
+    let tags = json!({"models":[{"model":LOCAL_MODEL,"digest":digest}]});
+    socket.reply(200, &tags.to_string()).await;
+}
+
+async fn local_outcome(profile: Profile, request: Request) -> crate::Outcome {
+    Client::new()
+        .run(profile, request)
+        .await
+        .unwrap()
+        .result()
+        .await
+}
+
+#[test]
+fn local_endpoint_requires_literal_http_loopback() {
+    for endpoint in [
+        "http://127.0.0.1:11434",
+        "http://127.9.8.7:18186",
+        "http://[::1]:8186",
+    ] {
+        resolve_local_endpoint(&mut endpoint.to_owned()).unwrap();
+    }
+    for endpoint in [
+        "http://localhost:11434",
+        "http://127.1:8186",
+        "http://127.0.0.1:0",
+        "http://0.0.0.0",
+        "http://[::]",
+        "https://127.0.0.1",
+        "http://127.0.0.1/path",
+        "http://127.0.0.1:80@192.0.2.1",
+        "http://127.0.0.1:8186?x=y",
+    ] {
+        assert_eq!(
+            resolve_local_endpoint(&mut endpoint.to_owned()),
+            Err(Error::InvalidProfile),
+            "{endpoint}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn local_warmup_and_jpeg_are_non_streaming_and_preserve_settings() {
+    let (listener, profile) = local_peer().await;
+    let server = async {
+        let mut socket = accept(&listener).await;
+        local_version(&mut socket, "0.40.3").await;
+        local_show(&mut socket, LOCAL_MODEL).await;
+        let call = socket.call().await.unwrap();
+        assert_eq!(call.line, "POST /api/chat HTTP/1.1");
+        assert_eq!(
+            call.json(),
+            json!({
+                "model": format!("{LOCAL_MODEL}:local"), "messages": [], "stream": false,
+                "keep_alive": 0, "options": {"num_ctx": 8192},
+            })
+        );
+        socket.reply(200, &json!({"model": format!("{LOCAL_MODEL}:local"), "done": true, "done_reason": "load"}).to_string()).await;
+        local_version(&mut socket, "0.40.3").await;
+        local_show(&mut socket, LOCAL_MODEL).await;
+        local_tags(&mut socket, local::JPEG_MODEL_DIGEST).await;
+        let call = socket.call().await.unwrap();
+        assert_eq!(call.line, "POST /api/chat HTTP/1.1");
+        assert_eq!(
+            call.json(),
+            json!({
+                "model": format!("{LOCAL_MODEL}:local"),
+                "messages": [{"role": "user", "content": "synthetic", "images": [crate::media::base64(LOCAL_JPEG)]}],
+                "stream": false, "keep_alive": -1, "think": false,
+                "options": {"num_ctx": 8192, "num_predict": 300, "temperature": 0.2},
+            })
+        );
+        socket
+            .reply(
+                200,
+                &json!({
+                    "model": LOCAL_MODEL, "message": {"content": "A red circle."},
+                    "done": true, "done_reason": "stop", "prompt_eval_count": 10, "eval_count": 4,
+                })
+                .to_string(),
+            )
+            .await;
+    };
+    let consumer = async {
+        let client = Client::new();
+        let warmup = Request {
+            options: ProviderOptions::OllamaWarmup {
+                num_ctx: 8192,
+                keep_alive: 0,
+            },
+            ..Request::default()
+        };
+        let result = client
+            .run(profile.clone(), warmup)
+            .await
+            .unwrap()
+            .result()
+            .await;
+        assert_eq!(result.status, FinalStatus::Completed);
+        assert!(result.text.is_empty());
+        let result = client
+            .run(profile, local_caption(LOCAL_JPEG, "image/jpeg"))
+            .await
+            .unwrap()
+            .result()
+            .await;
+        assert_eq!(result.status, FinalStatus::Completed);
+        assert_eq!(result.text, "A red circle.");
+        assert_eq!(result.usage.output_tokens, Some(4));
+    };
+    timeout(TEST_TIMEOUT, async { tokio::join!(server, consumer) })
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn local_jpeg_rechecks_version_model_and_digest_before_dispatch() {
+    for (version, model, digest) in [
+        ("0.40.4", LOCAL_MODEL, None),
+        ("0.40.3", "other:1b", None),
+        ("0.40.3", LOCAL_MODEL, Some("different")),
+    ] {
+        let (listener, mut profile) = local_peer().await;
+        profile.model = model.to_string();
+        let server = async {
+            let mut socket = accept(&listener).await;
+            local_version(&mut socket, version).await;
+            local_show(&mut socket, model).await;
+            if let Some(digest) = digest {
+                local_tags(&mut socket, digest).await;
+            }
+            assert!(
+                timeout(Duration::from_millis(50), socket.call())
+                    .await
+                    .is_err()
+            );
+        };
+        let consumer = async {
+            let outcome = local_outcome(profile, local_caption(LOCAL_JPEG, "image/jpeg")).await;
+            assert_eq!(outcome.diagnostics, [Diagnostic::CapabilityUnverified]);
+            assert!(outcome.text.is_empty());
+        };
+        timeout(TEST_TIMEOUT, async { tokio::join!(server, consumer) })
+            .await
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn local_jpeg_rejects_wrong_media_truncation_and_oversized_encoded_request() {
+    let (listener, mut profile) = local_peer().await;
+    let client = Client::new();
+    for (bytes, media_type) in [
+        (LOCAL_JPEG, "image/png"),
+        (&LOCAL_JPEG[..LOCAL_JPEG.len() - 1], "image/jpeg"),
+    ] {
+        assert!(matches!(
+            client
+                .run(profile.clone(), local_caption(bytes, media_type))
+                .await,
+            Err(Error::InvalidRequest)
+        ));
+    }
+    let request = local_caption(LOCAL_JPEG, "image/jpeg");
+    let turn = Turn {
+        profile: ResolvedProfile::resolve(&profile).unwrap(),
+        request: request.clone(),
+        model: LOCAL_MODEL.into(),
+        operation_id: 1,
+        native_session: None,
+        compact: false,
+    };
+    let exact = local::local_body(&turn, LOCAL_MODEL, Some(LOCAL_JPEG)).len();
+    profile.limits.request_bytes = exact - 1;
+    let outcome = client
+        .run(profile.clone(), request.clone())
+        .await
+        .unwrap()
+        .result()
+        .await;
+    assert_eq!(outcome.diagnostics, [Diagnostic::RequestLimit]);
+    assert!(
+        timeout(Duration::from_millis(50), listener.accept())
+            .await
+            .is_err()
+    );
+
+    profile.limits.request_bytes = exact;
+    let server = async {
+        let mut socket = accept(&listener).await;
+        local_version(&mut socket, "0.40.3").await;
+        local_show(&mut socket, LOCAL_MODEL).await;
+        local_tags(&mut socket, local::JPEG_MODEL_DIGEST).await;
+        assert_eq!(socket.call().await.unwrap().body.len(), exact);
+        socket
+            .reply(
+                200,
+                &json!({"model":LOCAL_MODEL,"done":true,"message":{"content":"ok"}}).to_string(),
+            )
+            .await;
+    };
+    let consumer = async {
+        assert_eq!(
+            local_outcome(profile, request).await.status,
+            FinalStatus::Completed
+        );
+    };
+    timeout(TEST_TIMEOUT, async { tokio::join!(server, consumer) })
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn local_http_and_terminal_diagnostics_are_typed() {
+    let cases = [
+        (
+            404,
+            r#"{"error":"model 'qwen3.6:35b-a3b:local' not found"}"#,
+            Diagnostic::ModelUnavailable,
+        ),
+        (
+            404,
+            r#"{"error":"model 'other' not found"}"#,
+            Diagnostic::HttpStatus(404),
+        ),
+        (404, r#"{"error":"not found"}"#, Diagnostic::HttpStatus(404)),
+        (413, "{}", Diagnostic::HttpStatus(413)),
+        (415, "{}", Diagnostic::HttpStatus(415)),
+        (307, "{}", Diagnostic::HttpStatus(307)),
+        (
+            200,
+            r#"{"model":"qwen3.6:35b-a3b","done":false,"message":{"content":"private"}}"#,
+            Diagnostic::InvalidTerminal,
+        ),
+        (
+            200,
+            r#"{"model":"other","done":true,"message":{"content":"private"}}"#,
+            Diagnostic::ModelMismatch,
+        ),
+        (
+            200,
+            r#"{"model":"qwen3.6:35b-a3b","done":true,"remote_model":"other","message":{"content":"private"}}"#,
+            Diagnostic::RemoteModel,
+        ),
+        (
+            200,
+            r#"{"model":"qwen3.6:35b-a3b","done":true,"remote_host":{},"message":{"content":"private"}}"#,
+            Diagnostic::RemoteModel,
+        ),
+    ];
+    for (status, body, diagnostic) in cases {
+        let (listener, profile) = local_peer().await;
+        let server = async {
+            let mut socket = accept(&listener).await;
+            local_version(&mut socket, "fixture").await;
+            assert_eq!(socket.call().await.unwrap().line, "POST /api/chat HTTP/1.1");
+            socket.reply(status, body).await;
+        };
+        let consumer = async {
+            let result = local_outcome(profile, local_request()).await;
+            assert!(result.diagnostics.contains(&diagnostic), "{result:?}");
+            assert!(result.text.is_empty());
+        };
+        timeout(TEST_TIMEOUT, async { tokio::join!(server, consumer) })
+            .await
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn local_reply_ceiling_counts_every_chunk() {
+    for (limit, excess) in [
+        (16 * 1024, false),
+        (16 * 1024, true),
+        (64 * 1024, false),
+        (64 * 1024, true),
+    ] {
+        let (listener, mut profile) = local_peer().await;
+        profile.limits.record_bytes = limit;
+        profile.limits.wire_bytes = limit;
+        let server = async {
+            let mut socket = accept(&listener).await;
+            local_version(&mut socket, "fixture").await;
+            assert_eq!(socket.call().await.unwrap().line, "POST /api/chat HTTP/1.1");
+            socket.stream().await;
+            let response =
+                json!({"model":LOCAL_MODEL,"done":true,"message":{"content":"ok"}}).to_string();
+            socket.chunk(&response).await;
+            socket
+                .chunk(" ".repeat(limit - response.len() + usize::from(excess)))
+                .await;
+            socket.end().await;
+        };
+        let consumer = async {
+            let result = local_outcome(profile, local_request()).await;
+            if excess {
+                assert!(
+                    result.diagnostics.contains(&Diagnostic::WireLimit),
+                    "{result:?}"
+                );
+                assert!(result.text.is_empty());
+            } else {
+                assert_eq!(result.status, FinalStatus::Completed, "{result:?}");
+            }
+        };
+        timeout(TEST_TIMEOUT, async { tokio::join!(server, consumer) })
+            .await
+            .unwrap();
+    }
 }
