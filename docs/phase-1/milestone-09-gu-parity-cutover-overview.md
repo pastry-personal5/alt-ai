@@ -95,17 +95,17 @@ GU milestone P1-M49 holds the GU-side checklist, evidence and dispositions in `d
 
 | Item | Result |
 |---|---|
-| Revisions | Base `dba0038`, GU milestone plan `39112a7`, cutover `807cb91`, evidence docs `6329208` |
+| Revisions | Base `dba0038`, GU milestone plan `39112a7`, cutover `1231219`, evidence docs `50a524f` |
 | Baseline | One rendered prompt on stdin, no system role, asset pins as in the [GU baseline](milestone-09-gu-parity-cutover-architecture.md#gu-baseline). The `model: default` review assets are never dispatched. |
 | Archive | `vendor/alt-ai-1.1.0` in GU, extracted from the 1.1.0 archive with the recorded SHA-256. It is not a workspace member. GU keeps its own patch versions of 15 shared crates. |
 | Offline | 442 `diary-infrastructure` and `agent-connectors` tests passed, 20 ignored. Bridge tests cover plain and `spawn_blocking` callers, cancellation reaching a Codex turn, one App Server across three runs, workspace selection after a reload, and no worker after host close. |
 | GU gate | All seven lanes of `scripts/gate.sh` passed: 863 Cargo tests with 20 ignored, and 607 vitest tests. |
-| Revert | Reverting `807cb91` in a separate worktree reproduced the parent tree exactly, and the workspace built. |
-| Codex live | `codex-cli` 0.172.0 on the owner-selected GU profile home, `gpt-5.6-luna` at medium effort. The check, Generate candidate, Chat, Illustrated and cancel passed: three inference requests and one cancelled run. |
-| Claude live | Claude Code 2.1.334 on the default login, `claude-sonnet-4-6` at low effort. The same five checks passed with three inference requests and one cancelled run. The Chat prompt carried a synthetic email address and an `@` file reference. |
+| Revert | Reverting `1231219` in a separate worktree reproduced the parent tree exactly, and the workspace built. |
+| Codex live | `codex-cli` 0.172.0 on the owner-selected GU profile home, `gpt-5.6-luna` at medium effort. The check, Generate candidate, Chat, Illustrated and a mid-turn cancel passed in four requests. |
+| Claude live | Claude Code 2.1.334 on the default login, `claude-sonnet-4-6` at low effort. The same checks passed in four requests. The literal-input route accepted a Chat prompt with a synthetic email address and an `@` reference. Literal preservation rests on the [loopback probe](evidence/claude-code.md#p1-m9-schema-and-effort-preflight), not on this run. |
 | Qwen | Exempt: GPU throttling. GU's offline conformance, diagnostics, profile and log tests cover the literal-input headless route. |
 
-Both cancelled runs returned within 3 ms of admission, so the providers probably received no prompt.
+The first cancel tests fired at admission and ended within 3 ms, before any prompt was sent. GU now cancels at the first output. On rerun, both providers cancelled a live turn after about 1.8 s and left no process behind. The README and user guide changes are part of the cutover commit, so one revert restores them.
 
 ### Parity results
 
