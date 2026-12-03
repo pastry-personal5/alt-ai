@@ -29,6 +29,8 @@ cargo test
 
 ## Live tests
 
+`cargo test` runs only offline tests. Live suites are opt-in; see the [connector qualification records](phase-1/evidence/README.md) for each suite's setup.
+
 Where possible, run live tests with GPT-5.6-Luna or Sonnet 4.6. Use the one the connector can serve, such as GPT-5.6-Luna for Codex and Sonnet 4.6 for Claude Code. If a connector can serve neither, record the model you used in the test's evidence.
 
 ## Adding a connector
