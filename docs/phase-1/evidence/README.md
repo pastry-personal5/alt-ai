@@ -35,6 +35,6 @@ These capabilities are gated by the exact model, version, policy, and feature co
 | [Ollama](ollama.md) | Unsupported on the reference endpoint | One trailing PNG on the reference endpoint with `qwen3.6:35b-a3b` | Unsupported on native chat | Unsupported on native chat |
 | [Codex](codex.md) | One-shot on `0.172.0` with `gpt-5.6-luna` and tools off | One-shot inline PNG under the same scope | Retained with explicit persistence opt-in | Confirmed in retained sessions |
 | [Claude Code](claude-code.md) | P1-M9 one-shot on `2.1.334` with `claude-sonnet-4-6` and the isolated profile | Deferred | Disabled under the qualified tool policy | Deferred |
-| [Qwen Code](qwen-code.md) | Unqualified | Unqualified | Unqualified | Unqualified |
+| [Qwen Code](qwen-code.md) | P1-M9 headless one-shot on the `0.28.4-alt-ai-literal.1` build against a loopback endpoint, with GU's two schemas | Unqualified | Unqualified | Unqualified |
 
 The [offline fixture inventory](offline-fixtures.md) links deterministic tests and sanitized fixtures.

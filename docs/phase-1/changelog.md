@@ -6,6 +6,8 @@ Records owner decisions and changes to the Phase 1 plan.
 
 ## Entries
 
+- 2026-12-03 — The owner selected the GU `xpp8` Codex home for the GU live parity runs. The GU cutover passed its gate, revert check and Codex and Claude live parity. Its dispositions await owner review. [GU cutover record](milestone-09-gu-parity-cutover-overview.md#gu-cutover-record).
+
 - 2026-12-03 — The owner chose to qualify a Qwen build with literal input. The stock headless CLI expands file references ahead of its zero-tool budget. The separate build routes GU's prompt directly to text input and keeps the schema and tool budget behavior.
 
 - 2026-12-03 — The owner asked to fix the cutover blockers. Proceeding with a separate headless Qwen route for GU to preserve schema output and the zero-tool posture. The ACP profile retains its existing behavior. [P1-M9 checklist](milestone-09-gu-parity-cutover-overview.md#completion-checklist).
