@@ -131,7 +131,7 @@ Configure a model in Qwen Code using the same account that will run your applica
 
 Use `check()` to verify that ACP initializes. Authentication, model and inference readiness, and tool availability remain `Unknown`. On submission, the connector verifies the session's effective model and approval mode. It joins user-role text messages with a blank line and rejects a leading slash command. Read the [Qwen tool warning](#security-warnings) before submitting prompts.
 
-The P1-M9 headless candidate uses `ConnectorConfig::QwenHeadless` for isolated one-shot text or schema results. It uses Qwen's own login, requires an empty tool allowlist and disables recording. Build the separate `0.28.4-alt-ai-literal.1` executable from the reference macOS arm64 portable distribution and point `CliConfig::executable` at its `bin/qwen` launcher. The connector withholds prompts when the build check fails. Follow the [qualification record](phase-1/evidence/qwen-code.md#headless-fallback-evaluation) for acceptance evidence.
+The Qwen headless route, qualified in P1-M9 for GU, uses `ConnectorConfig::QwenHeadless` for isolated one-shot text or schema results. It uses Qwen's own login, requires an empty tool allowlist and disables recording. Build the separate `0.28.4-alt-ai-literal.1` executable from the reference macOS arm64 portable distribution and point `CliConfig::executable` at its `bin/qwen` launcher. The connector withholds prompts when the build check fails. Follow the [qualification record](phase-1/evidence/qwen-code.md#headless-fallback-evaluation) for acceptance evidence.
 
 ```sh
 python3 scripts/build-qwen-literal.py /path/to/qwen-code-0.28.4 /path/to/new-qwen-literal

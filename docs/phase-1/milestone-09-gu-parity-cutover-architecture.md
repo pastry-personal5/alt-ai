@@ -1,6 +1,6 @@
 # P1-M9 — GU parity and cutover architecture plan
 
-Status: Active
+Status: Done
 
 Map GU's CLI agent workflows to the `alt-ai` public API, close or dispose of each gap, and switch GU in one change. GU's `AgentRunner` port, prompt assets, validators, and job layer stay as they are. Only the CLI backend underneath changes.
 
@@ -30,7 +30,7 @@ A second read-only check at `dba0038fdf84d122528a6d3efc06ebc986a38c8f` found onl
 
 ## Parity matrix
 
-Close Codex and Claude cells with GU live evidence or a recorded owner disposition. Close Qwen cells with offline coverage under the GPU exemption or a recorded owner disposition. Keep the initial gaps here and link the eventual acceptance evidence by workflow.
+Close Codex and Claude cells with GU live evidence or a recorded owner disposition. Close Qwen cells with offline coverage under the GPU exemption or a recorded owner disposition. Keep the initial gaps here and link the eventual acceptance evidence by workflow. The [parity results](milestone-09-gu-parity-cutover-overview.md#parity-results) record how each cell closed.
 
 | Workflow | Codex | Claude Code | Qwen Code |
 |---|---|---|---|
@@ -74,7 +74,7 @@ Replace the `Backend::Cli` path in GU's `diary-infrastructure/src/agent/engine.r
 
 ## `alt-ai` changes
 
-The owner approved the Claude schema and Claude effort work, and probes for Qwen schema and tools-off. Don't change Qwen until the owner reviews the probe results.
+The owner approved the Claude schema and Claude effort work, and probes for Qwen schema and tools-off. The owner then reviewed the probe results and chose the separate literal-input headless route. See the [overview](milestone-09-gu-parity-cutover-overview.md#decisions-before-implementation).
 
 - **Claude schema (D1a):** when a tools-off profile requests `JsonSchema`, admit only the built-in `StructuredOutput` tool, and validate locally as Codex does. Add an offline fixture from a sanitized probe and live evidence on Claude Code 2.1.334 with `claude-sonnet-4-6`. Update the [optional capability evidence](evidence/optional-capabilities.md).
 - **Qwen schema (D1 fallback):** select a separate headless profile for GU. Qualify the CLI's native schema launch with both GU schemas. Require a complete headless terminal, a successful process exit, and local validation through the shared runtime.

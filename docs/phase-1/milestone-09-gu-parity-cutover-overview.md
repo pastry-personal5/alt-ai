@@ -1,6 +1,6 @@
 # P1-M9 — GU parity and cutover
 
-Status: Active
+Status: Done
 
 Replace GU's in-tree Qwen Code, Claude Code, and Codex adapters with the qualified `alt-ai` package in one cutover. First, each existing GU connector workflow must reach parity or get a disposition the owner accepts. See the [architecture plan](milestone-09-gu-parity-cutover-architecture.md) for the gap analysis, bridge design, and verification.
 
@@ -60,11 +60,11 @@ The [Claude qualification](evidence/claude-code.md#p1-m9-schema-and-effort-prefl
 - [x] Offline GU tests cover the mappings for profile checks, events, outputs, errors, and diagnostics. Fields with no `alt-ai` source are recorded as absent.
 - [x] Host shutdown drops the client. A test shows that no Codex worker or other connector process outlives it.
 - [x] GU's provider wire tests and their fixtures are removed or replaced, and references in `scripts/check-versions.mjs`, `tests/architecture.test.js`, and `.prettierignore` are updated.
-- [ ] Every cell of the [parity matrix](milestone-09-gu-parity-cutover-architecture.md#parity-matrix) is a pass with live evidence, a disposition the owner accepted, or, for Qwen, "exempt: GPU throttling" with offline coverage.
+- [x] Every cell of the [parity matrix](milestone-09-gu-parity-cutover-architecture.md#parity-matrix) is a pass with live evidence, a disposition the owner accepted, or, for Qwen, "exempt: GPU throttling" with offline coverage.
 - [x] GU's full gate passes on the cutover revision. In an isolated checkout, revert the cutover, verify that the tracked tree matches its parent, and build that tree.
 - [x] The [standard Cargo gate](../contribution-guide.md#required-validation) passed on the clean alt-ai candidate.
-- [ ] The owner accepts the [cutover dispositions](#owner-review) and approves landing the GU branch.
-- [ ] Docs are updated: GU docs under GU's rules, the `alt-ai` [support matrix](evidence/README.md) and user guide for any API or scope change, the P1-M9 status in [Phase 1](phase-1.md), and a handoff to P1-M10.
+- [x] The owner accepts the [cutover dispositions](#owner-review) and approves landing the GU branch. Accepted on 2026-12-03.
+- [x] Docs are updated: GU docs under GU's rules, the `alt-ai` [support matrix](evidence/README.md) and user guide for any API or scope change, the P1-M9 status in [Phase 1](phase-1.md), and a handoff to P1-M10.
 
 ## Interim verification
 
@@ -91,11 +91,11 @@ Formatting, offline Clippy, offline tests, rustdoc with warnings denied, and Car
 
 ## GU cutover record
 
-GU milestone P1-M49 holds the GU-side checklist, evidence and dispositions in `docs/phase-1/milestone-49-alt-ai-cutover-overview.md`. The branch `p1-m49-alt-ai-cutover` is not merged.
+GU milestone P1-M49 holds the GU-side checklist, evidence and dispositions in `docs/archive/milestones/p1-m49/milestone-49-alt-ai-cutover-overview.md`. The branch `p1-m49-alt-ai-cutover` is merged into GU `main` locally and has not been pushed.
 
 | Item | Result |
 |---|---|
-| Revisions | Base `dba0038`, GU milestone plan `39112a7`, cutover `1231219`, evidence docs `50a524f` |
+| Revisions | Base `dba0038`, GU milestone plan `39112a7`, cutover `1231219`, evidence docs `50a524f`, milestone closure `419565c` |
 | Baseline | One rendered prompt on stdin, no system role, asset pins as in the [GU baseline](milestone-09-gu-parity-cutover-architecture.md#gu-baseline). The `model: default` review assets are never dispatched. |
 | Archive | `vendor/alt-ai-1.1.0` in GU, extracted from the 1.1.0 archive with the recorded SHA-256. It is not a workspace member. GU keeps its own patch versions of 15 shared crates. |
 | Offline | 442 `diary-infrastructure` and `agent-connectors` tests passed, 20 ignored. Bridge tests cover plain and `spawn_blocking` callers, cancellation reaching a Codex turn, one App Server across three runs, workspace selection after a reload, and no worker after host close. |
@@ -116,11 +116,11 @@ The first cancel tests fired at admission and ended within 3 ms, before any prom
 | Illustrated | Pass, live | Pass, live | Exempt: GPU throttling. Offline pass. |
 | Profile check | Pass, live | Pass, live | Offline pass. A stock CLI reports an unsupported version. |
 | Cancellation | Pass, live | Pass, live | Offline pass |
-| Version policy | Owner review | Owner review | Owner review |
+| Version policy | Accepted disposition | Accepted disposition | Accepted disposition |
 
 ### Owner review
 
-These dispositions await the owner. The GU record has the full list.
+The owner accepted these dispositions on 2026-12-03, and the GU branch was merged into GU `main` locally. The pinned Claude 2.1.334 binary and the Qwen literal-input build were copied to `~/.local/opt/alt-ai/`, outside Claude's updater and Cargo's `target/`. The owner's GU profiles select those copies. The GU record has the full list.
 
 - Codex needs `codex-cli` 0.172.0 or newer, and its schema actions are qualified only on 0.172.0. This replaces GU's 0.167.0 minimum. An older CLI fails the check as `failed`, not `unsupported_version`.
 - Claude schema actions and prompts with `@` need the 2.1.334 binary, selected by the GU profile's `executable`. Qwen needs the `0.28.4-alt-ai-literal.1` build, selected the same way.
@@ -128,4 +128,4 @@ These dispositions await the owner. The GU record has the full list.
 
 ## P1-M10 handoff
 
-The GU bridge in `diary-infrastructure/src/agent/bridge.rs` is the reference for calling `alt_ai::Client` from blocking code: a current-thread runtime on a dedicated thread, a bounded event channel, and a cancel signal that is held through admission. Vendor archives outside the consumer's Cargo workspace directory. BU's Ollama migration can start after the owner accepts the dispositions above.
+The GU bridge in `diary-infrastructure/src/agent/bridge.rs` is the reference for calling `alt_ai::Client` from blocking code: a current-thread runtime on a dedicated thread, a bounded event channel, and a cancel signal that is held through admission. Vendor archives outside the consumer's Cargo workspace directory. BU's Ollama migration is next.
