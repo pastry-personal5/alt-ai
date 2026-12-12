@@ -51,11 +51,6 @@ impl CapabilityEvidence {
     }
 }
 
-/// Whether a live experiment enabled an unqualified candidate. Never in normal builds.
-pub(crate) fn candidate(name: &str) -> bool {
-    cfg!(test) && std::env::var_os("ALT_AI_CANDIDATE").is_some_and(|value| value == name)
-}
-
 pub(crate) async fn check_connector(
     connector: Option<Arc<dyn Connector>>,
     profile: &ResolvedProfile,

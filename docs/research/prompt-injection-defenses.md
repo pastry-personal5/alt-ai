@@ -51,7 +51,7 @@ Apply the same checks to successful, partial, failed and cancelled output. A fin
 
 **The application** owns the task, approved data, file selection, recipient, workflow order, rendering and final effects. Keep the approval UI separate from generated content. Bind approval to the exact action, input version, resource, destination, user and expiry. Changes require a new decision. Do not expose a privileged action as an arbitrary model-generated command.
 
-**alt-ai** should report the actual [profile restrictions and evidence](../phase-2/milestone-03-backend-capabilities-architecture.md#application-policy). Check literal input handling, effective model, tool policy and session identity at the relevant connector boundary. Reject incompatible combinations. A tool event or cancellation arrives too late to serve as advance authorization.
+**alt-ai** should report the actual [profile restrictions and evidence](../archive/phases/phase-2/milestone-03-backend-capabilities-architecture.md#application-policy). Check literal input handling, effective model, tool policy and session identity at the relevant connector boundary. Reject incompatible combinations. A tool event or cancellation arrives too late to serve as advance authorization.
 
 **The provider or deployment** controls actions hidden inside a CLI or server. If the app cannot establish a required restriction before releasing sensitive input, choose another approved workflow or explain why the request cannot run. A tool-free request still sends data to its inference service.
 

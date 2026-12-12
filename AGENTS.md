@@ -26,7 +26,7 @@ See [README.md](README.md) for the overview and [docs/product-scope.md](docs/pro
 
 Add open product and architecture questions here.
 
-- **Phase 2 release version and timing:** Deferred by the owner. Do not bump, tag, or publish. See [P2-M4](docs/phase-2/milestone-04-capability-experiments-overview.md#prerequisites).
+- **Phase 2 release version and timing:** Deferred by the owner. Do not bump, tag, or publish. See [P2-M4](docs/archive/phases/phase-2/milestone-04-capability-experiments-overview.md#prerequisites).
 
 ## Environment and commands
 

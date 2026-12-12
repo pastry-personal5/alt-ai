@@ -229,8 +229,11 @@ async fn connector_and_policy_limits_hold_while_the_provider_is_offline() {
     cases.push((listed, text_shape(), POLICY));
 
     let acp = cli_profile(ConnectorConfig::Qwen);
-    cases.extend(sessions().map(|(shape, support)| (acp.clone(), shape, support)));
     cases.extend([
+        (acp.clone(), turn_shape(true), POLICY),
+        (acp.clone(), turn_shape(false), NO_PATH),
+        (acp.clone(), compaction(true), NO_PATH),
+        (acp.clone(), compaction(false), NO_PATH),
         (acp.clone(), png(), NO_PATH),
         (acp.clone(), schema_shape(), NO_PATH),
         (acp, text_shape(), Support::Baseline),
@@ -511,7 +514,8 @@ async fn access_is_local_and_reports_hide_private_values() {
         (ConnectorConfig::Qwen, true),
         (ConnectorConfig::QwenHeadless, false),
     ] {
-        let access = fixture(config).access().unwrap();
+        let profile = fixture(config);
+        let access = profile.access().unwrap();
         for limit in [
             access.files,
             access.commands,
@@ -529,7 +533,12 @@ async fn access_is_local_and_reports_hide_private_values() {
             }
         }
         assert_eq!(access.readable_folders, (!delegated).then_some(0));
-        assert_eq!(access.history.provider_stored, HistorySupport::Unavailable);
+        let retention = if matches!(profile.config, ConnectorConfig::Qwen(_)) {
+            HistorySupport::NeedsPersistence
+        } else {
+            HistorySupport::Unavailable
+        };
+        assert_eq!(access.history.provider_stored, retention);
         private(format!("{access:?}"));
     }
     assert!(!started.exists());

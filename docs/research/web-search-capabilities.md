@@ -2,7 +2,7 @@
 
 Status: Archived
 
-As of 2026-12-12, Codex is the only alt-ai connector with a verified web search opt-in, and it uses cached results. This review compares the connector code at `5c2b5cf`, existing qualification runs and upstream documentation for [P2-M3](../phase-2/milestone-03-backend-capabilities-overview.md). No new inference or provider search calls were made.
+As of 2026-12-12, Codex is the only alt-ai connector with a verified web search opt-in, and it uses cached results. This review compares the connector code at `5c2b5cf`, existing qualification runs and upstream documentation for [P2-M3](../archive/phases/phase-2/milestone-03-backend-capabilities-overview.md). No new inference or provider search calls were made.
 
 ## What an application can request today
 

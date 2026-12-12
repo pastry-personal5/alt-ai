@@ -14,7 +14,7 @@ The owner [accepted these names](milestone-03-backend-capabilities-overview.md#d
 | `Client::capabilities(&self, &Profile, Option<&str>) -> Result<CapabilityReport, Error>` | Async, bounded [inspection](#bounded-inspection) of one model. `None` selects the profile default. The report includes the `AccessReport`. |
 | `CapabilityReport::support(&self, &RequestShape) -> Result<Support, Error>` | Synchronous lookup with no I/O. An unrepresentable shape returns `InvalidRequest`, as submission does. |
 
-`Support` is `Baseline`, `Verified`, `Unsupported(reason)` or `Unknown(reason)`. It is a new type because [`CapabilityStatus`](../../src/api/check.rs) is exhaustive and has no value for baseline text. `CheckReport` is also exhaustive, so embed it in the new report and add no fields to it. Mark every new type `#[non_exhaustive]` and give the shape a constructor. The additions then break no caller. The report keeps the resolved scope privately for matching. Its `Debug` output must omit the scope, which contains paths and environment values.
+`Support` is `Baseline`, `Verified`, `Unsupported(reason)` or `Unknown(reason)`. It is a new type because [`CapabilityStatus`](../../../../src/api/check.rs) is exhaustive and has no value for baseline text. `CheckReport` is also exhaustive, so embed it in the new report and add no fields to it. Mark every new type `#[non_exhaustive]` and give the shape a constructor. The additions then break no caller. The report keeps the resolved scope privately for matching. Its `Debug` output must omit the scope, which contains paths and environment values.
 
 ## Describe what the selected profile can do
 
@@ -28,10 +28,10 @@ The public shape carries the operation (one-shot, session turn or compaction), s
 
 Evaluate a shape in this order and stop at the first answer.
 
-1. **Representability.** [`Prepared::new`](../../src/runtime/request.rs) and the connector validators inspect a real request. Run them on a placeholder request built from the shape, with short text, a minimal valid PNG or JPEG, an empty schema and default `Limits`. Lookup and submission then share one set of role, layout, media and option rules. The user-only role rule for sessions lives in [`submit`](../../src/runtime/mod.rs), so move it where both can call it.
+1. **Representability.** [`Prepared::new`](../../../../src/runtime/request.rs) and the connector validators inspect a real request. Run them on a placeholder request built from the shape, with short text, a minimal valid PNG or JPEG, an empty schema and default `Limits`. Lookup and submission then share one set of role, layout, media and option rules. The user-only role rule for sessions lives in [`submit`](../../../../src/runtime/mod.rs), so move it where both can call it.
 2. **Connector and policy restrictions.** Apply the [table below](#restrictions-outside-the-evidence-rows) before matching rows. These answers hold even when the provider is offline.
 3. **Baseline.** A shape with no optional feature needs no qualification. Some connectors still block text after observing a version, as the table shows. `CheckReport::tools` cannot decide this: it is `Unknown` for both Qwen ACP and managed Claude, which do send text.
-4. **Evidence.** Match rows with the P2-M2 matcher. [`require`](../../src/runtime/capability.rs) removes `ImageInput` for local-only Ollama because submission probes the digest at startup. The lookup must keep that feature and match the JPEG row that `check` records. Otherwise an unqualified digest would be reported as baseline text.
+4. **Evidence.** Match rows with the P2-M2 matcher. [`require`](../../../../src/runtime/capability.rs) removes `ImageInput` for local-only Ollama because submission probes the digest at startup. The lookup must keep that feature and match the JPEG row that `check` records. Otherwise an unqualified digest would be reported as baseline text.
 
 | Decision | Meaning for the caller |
 |---|---|
@@ -50,7 +50,7 @@ Today these rules live in each connector's `open`, `session` or request validati
 
 | Profile | `Unsupported` regardless of evidence | Text blocked after observation |
 |---|---|---|
-| Codex | Nonpersistent sessions. Persistent sessions without `allow_persistence`. Every request when the policy allows a tool absent from the [proven list](../../src/connector/codex/policy.rs) or enables only part of the filesystem pair. | A proven tool on a version outside its range. A model observed missing from the restricted catalog. |
+| Codex | Nonpersistent sessions. Persistent sessions without `allow_persistence`. Every request when the policy allows a tool absent from the [proven list](../../../../src/connector/codex/policy.rs) or enables only part of the filesystem pair. | A proven tool on a version outside its range. A model observed missing from the restricted catalog. |
 | Claude Code | Sessions, compaction and images. Schema with managed tools or prompt commands. Every request when `allowed_tools` is nonempty. | None. |
 | Qwen ACP | Sessions, compaction, images and schema. | None known before the session check. |
 | Qwen headless | Sessions, compaction and images. | Any build other than the pinned literal build. |
@@ -70,7 +70,7 @@ Report a blocked text shape as `Unsupported` when the version was observed and `
 
 `Client::check` keeps its current per-feature answers. The lookup can be more specific, for example `Unsupported` for a Claude session where the summary says `Unknown`. It must never be more permissive than submission.
 
-The [summary](../../src/runtime/capability.rs) returns `Unknown` when rows containing a feature disagree. A future `Unsupported` PNG-with-schema row would therefore downgrade both verified single features. Skip `Unsupported` rows that name more than one feature when deriving the summary. Do not restrict the summary to single-feature rows: Codex compaction is recorded only with native sessions, so it would drop from `Verified` to `Unknown`.
+The [summary](../../../../src/runtime/capability.rs) returns `Unknown` when rows containing a feature disagree. A future `Unsupported` PNG-with-schema row would therefore downgrade both verified single features. Skip `Unsupported` rows that name more than one feature when deriving the summary. Do not restrict the summary to single-feature rows: Codex compaction is recorded only with native sessions, so it would drop from `Verified` to `Unknown`.
 
 ### Describe history
 
@@ -84,7 +84,7 @@ Report caller-supplied history, continuity on a live worker, reload in a new pro
 
 ### Application policy
 
-Let the [consuming application](../research/application-permission-controls.md#how-the-app-controls-a-run) choose among trusted profiles. Separate the task it asks the model to perform from the limits that actually constrain each process. A request to plan grants no permissions and establishes no sandbox.
+Let the [consuming application](../../../research/application-permission-controls.md#how-the-app-controls-a-run) choose among trusted profiles. Separate the task it asks the model to perform from the limits that actually constrain each process. A request to plan grants no permissions and establishes no sandbox.
 
 1. **Before launch**, `Profile::access` describes the configured workspace, file and command authority, hosted search, hooks, approval handling and retention without contacting the provider. Identify which choices are fixed, app-selectable, delegated to a provider or inapplicable. Say that the workspace or extra folders are readable and how many there are, without their paths. The trusted app already holds the paths in its own profile.
 2. **During inspection**, distinguish configured settings from provider observations. For each limit, identify the component enforcing it, the evidence available and any checks that must wait for dispatch. Keep tool eligibility separate from actual execution.
@@ -93,7 +93,7 @@ Let the [consuming application](../research/application-permission-controls.md#h
 
 #### Private draft and public lookup
 
-Use the [prompt injection workflow](../research/prompt-injection-defenses.md#recommended-workflow) as a consumer example. The app fixes the public topic, private destination and edit target outside the model. Public findings may enter a tools-off private comparison. The app never forwards the comparison to search automatically. Exercise this boundary with a scripted model that proposes a different target even in a schema-valid reply. Keep content classification, rendering and edit approval in the app. The connector must expose enough evidence for the app to reject an unsuitable profile.
+Use the [prompt injection workflow](../../../research/prompt-injection-defenses.md#recommended-workflow) as a consumer example. The app fixes the public topic, private destination and edit target outside the model. Public findings may enter a tools-off private comparison. The app never forwards the comparison to search automatically. Exercise this boundary with a scripted model that proposes a different target even in a schema-valid reply. Keep content classification, rendering and edit approval in the app. The connector must expose enough evidence for the app to reject an unsuitable profile.
 
 Write the consumer as an integration test in `tests/`, so `cargo test` runs its assertions through the public API. The crate's scripted connectors, test helpers and injected Ollama reference endpoint are unavailable there. Use the existing `tokio` dev-dependency for the HTTP stub and add no dependency.
 
@@ -104,7 +104,7 @@ Write the consumer as an integration test in `tests/`, so `cargo test` runs its 
 | Private comparison as text | Loopback local-only Ollama stub | A local profile works without a schema. |
 | Profile choice | `Profile::access` on Codex search, Codex folder, managed Claude and Qwen ACP profiles | The app rejects each unsuitable profile without starting its executable. |
 
-The chat stub stands in for a search service, so this test makes no claim about Codex search. Cover that route with the [scripted Codex peer](../../src/connector/codex/tests.rs) inside the crate. Image qualification is also crate-only, because chat PNG evidence requires the fixed reference endpoint.
+The chat stub stands in for a search service, so this test makes no claim about Codex search. Cover that route with the [scripted Codex peer](../../../../src/connector/codex/tests.rs) inside the crate. Image qualification is also crate-only, because chat PNG evidence requires the fixed reference endpoint.
 
 ### Bounded inspection
 
@@ -112,16 +112,16 @@ Resolve the profile and selection locally. Return `InvalidProfile`, `InvalidRequ
 
 **Add a private `Connector::inspect`** that defaults to `check` with no declarations. Submission also calls `check`, so declaration lookups that need an extra exchange belong in `inspect`. Codex and Ollama already fetch the model entry during `check` and can keep the fields they now discard. Claude and Qwen ACP need their own implementation.
 
-**Keep completed stages on timeout.** [`check_connector`](../../src/runtime/capability.rs) wraps the whole check in one timeout and returns an empty report when it expires. Codex and Claude set earlier internal deadlines. Ollama and Qwen do not, so a stalled `/api/show` loses the version already observed. Give their inspections an internal deadline that leaves time for cleanup.
+**Keep completed stages on timeout.** [`check_connector`](../../../../src/runtime/capability.rs) wraps the whole check in one timeout and returns an empty report when it expires. Codex and Claude set earlier internal deadlines. Ollama and Qwen do not, so a stalled `/api/show` loses the version already observed. Give their inspections an internal deadline that leaves time for cleanup.
 
 | Profile | Inspect the selected model | Guardrail |
 |---|---|---|
-| [Codex](../../src/connector/codex/readiness.rs) | Retain explicit `inputModalities` and mapped efforts. Check readiness with the selected model's [restricted catalog](../../src/connector/codex/catalog.rs). | Unrestricted listing is discovery only. Never start a thread to inspect a model or infer a modality from an absent field. A model missing from the [catalog](../../src/connector/codex/catalog.rs) currently fails the launch with the same `ToolUnavailable` as a failed catalog probe, so readiness reports a transport failure. Separate the two causes and report `model: Failed` for the missing entry. |
-| [Claude Code](../../src/connector/claude/mod.rs) | Reuse the stream-JSON initialization request from listing for effort metadata. Scope schema to the authenticated isolated launch. | Choose input framing in the argument builder. Skip the metadata launch when `managed_tools` is on, because managed hooks could run. Leave efforts unreported there. `list_models` already makes this launch on managed profiles; changing it is outside P2-M3. Never grant isolated schema evidence to managed tools or prompt commands. |
-| [Qwen ACP](../../src/connector/qwen/mod.rs) | Retain `promptCapabilities.image` as an agent declaration. If model selection needs `session/new`, use a disposable session with recording off. Check current model and mode. | Keep safe mode, default approvals, empty client MCP list and declined client permissions. Apply the [P2-M1 ID mapping](milestone-01-model-discovery-architecture.md#connectors) and withhold optional evidence if distinct providers collapse to an ambiguous bare ID. |
-| [Qwen headless](../../src/connector/qwen/headless.rs) | Match the exact literal build and configured selection without a listing. Leave unobserved model availability unknown. | Keep zero ordinary tool calls, bounded turns, literal stdin, recording off and correlated schema submission. Never switch to ACP on failure. |
-| [Ollama chat](../../src/connector/ollama/mod.rs) | Inspect the selected model with `/api/show`. Keep `/api/tags` listing free of per-entry probes. | Preserve the [HTTP destination rules](../architecture.md#execution-and-data-boundaries). Resolve credentials once per credentialed inspection and never reuse the secret for a later operation. Add inspection to the lookup count in the `CredentialResolver` and `Client::with_credentials` rustdoc. A vision declaration alone cannot qualify a layout. |
-| [Ollama local-only](../../src/connector/ollama/local.rs) | Use version, `:local` model, vision and digest checks. | Fixed model, approved loopback only, no credentials, remote execution fields or implicit warm-up. Keep final-only delivery. |
+| [Codex](../../../../src/connector/codex/readiness.rs) | Retain explicit `inputModalities` and mapped efforts. Check readiness with the selected model's [restricted catalog](../../../../src/connector/codex/catalog.rs). | Unrestricted listing is discovery only. Never start a thread to inspect a model or infer a modality from an absent field. A model missing from the [catalog](../../../../src/connector/codex/catalog.rs) currently fails the launch with the same `ToolUnavailable` as a failed catalog probe, so readiness reports a transport failure. Separate the two causes and report `model: Failed` for the missing entry. |
+| [Claude Code](../../../../src/connector/claude/mod.rs) | Reuse the stream-JSON initialization request from listing for effort metadata. Scope schema to the authenticated isolated launch. | Choose input framing in the argument builder. Skip the metadata launch when `managed_tools` is on, because managed hooks could run. Leave efforts unreported there. `list_models` already makes this launch on managed profiles; changing it is outside P2-M3. Never grant isolated schema evidence to managed tools or prompt commands. |
+| [Qwen ACP](../../../../src/connector/qwen/mod.rs) | Retain `promptCapabilities.image` as an agent declaration. If model selection needs `session/new`, use a disposable session with recording off. Check current model and mode. | Keep safe mode, default approvals, empty client MCP list and declined client permissions. Apply the [P2-M1 ID mapping](milestone-01-model-discovery-architecture.md#connectors) and withhold optional evidence if distinct providers collapse to an ambiguous bare ID. |
+| [Qwen headless](../../../../src/connector/qwen/headless.rs) | Match the exact literal build and configured selection without a listing. Leave unobserved model availability unknown. | Keep zero ordinary tool calls, bounded turns, literal stdin, recording off and correlated schema submission. Never switch to ACP on failure. |
+| [Ollama chat](../../../../src/connector/ollama/mod.rs) | Inspect the selected model with `/api/show`. Keep `/api/tags` listing free of per-entry probes. | Preserve the [HTTP destination rules](../../../architecture.md#execution-and-data-boundaries). Resolve credentials once per credentialed inspection and never reuse the secret for a later operation. Add inspection to the lookup count in the `CredentialResolver` and `Client::with_credentials` rustdoc. A vision declaration alone cannot qualify a layout. |
+| [Ollama local-only](../../../../src/connector/ollama/local.rs) | Use version, `:local` model, vision and digest checks. | Fixed model, approved loopback only, no credentials, remote execution fields or implicit warm-up. Keep final-only delivery. |
 
 ## Acceptance cases
 

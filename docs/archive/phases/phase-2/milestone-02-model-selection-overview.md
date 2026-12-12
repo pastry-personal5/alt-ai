@@ -12,13 +12,13 @@ A user selects a listed model and attaches a PNG. The request runs when that mod
 
 [P2-M1](milestone-01-model-discovery-overview.md#completion-checklist) is done. Preserve the [`1.3.0` contract](milestone-01-model-discovery-architecture.md#public-contract) as the migration baseline.
 
-Qualifications apply to exact provider versions. The reference host had these versions during planning on 2026-12-12. The [pinned copies](../phase-1/milestone-09-gu-parity-cutover-overview.md) for GU live in `~/.local/opt/alt-ai/`, outside `PATH`.
+Qualifications apply to exact provider versions. The reference host had these versions during planning on 2026-12-12. The [pinned copies](../../../phase-1/milestone-09-gu-parity-cutover-overview.md) for GU live in `~/.local/opt/alt-ai/`, outside `PATH`.
 
 | Provider | Installed | Effect on this milestone |
 |---|---|---|
 | Codex | `0.172.0` | Matches the optional-capability rows. |
-| Claude Code | `2.1.346` on `PATH`, `2.1.334` pinned | The [schema row](../../src/connector/claude/mod.rs) requires `2.1.334`. Schema stays withheld on newer versions until requalified. A tools-off prompt containing `@` also requires exactly `2.1.334` and otherwise fails with `ToolUnavailable`. Use the pinned binary for both regressions. |
-| Qwen Code | `0.29.4` on `PATH`, `0.28.4-alt-ai-literal.1` pinned | Use the pinned [literal build](../phase-1/evidence/qwen-code.md#literal-input-build) for headless. ACP text was last qualified on stock `0.28.4`. P2-M1 listing and text passed on `0.29.4` with a disposable `openai-responses` configuration for local Ollama. Use the same setup for the ACP reload experiment. |
+| Claude Code | `2.1.346` on `PATH`, `2.1.334` pinned | The [schema row](../../../../src/connector/claude/mod.rs) requires `2.1.334`. Schema stays withheld on newer versions until requalified. A tools-off prompt containing `@` also requires exactly `2.1.334` and otherwise fails with `ToolUnavailable`. Use the pinned binary for both regressions. |
+| Qwen Code | `0.29.4` on `PATH`, `0.28.4-alt-ai-literal.1` pinned | Use the pinned [literal build](../../../phase-1/evidence/qwen-code.md#literal-input-build) for headless. ACP text was last qualified on stock `0.28.4`. P2-M1 listing and text passed on `0.29.4` with a disposable `openai-responses` configuration for local Ollama. Use the same setup for the ACP reload experiment. |
 | Ollama | `0.40.3` | The reference endpoint on port 8186 answered a version request. |
 
 These are version observations, not qualification results. Recheck them before each live run. P2-M2 and P2-M3 share one [inference budget](milestone-04-capability-experiments-overview.md#inference-budget).
@@ -44,11 +44,11 @@ Each change includes its tests and affected documentation.
 2. **Public types.** Add `Request::model`, `SessionOptions::model` and the [settings structs](milestone-02-model-selection-architecture.md#settings-structs). Update callers, tests and the migration guide together.
 3. **Request matching.** Derive the ordered request shape and share one matcher across preparation, admission and dispatch.
 
-**Outside P2-M2** are capability reports, the consumer example, live experiments, new effort levels and a release. Preserve [existing product decisions](../product-scope.md#decided--ask-before-changing).
+**Outside P2-M2** are capability reports, the consumer example, live experiments, new effort levels and a release. Preserve [existing product decisions](../../../product-scope.md#decided--ask-before-changing).
 
 ## Switch dispositions
 
-The [backend comparison](../research/backend-capabilities.md#switches-and-arguments-worth-revisiting) proposed changes to generation controls and launch flags.
+The [backend comparison](../../../research/backend-capabilities.md#switches-and-arguments-worth-revisiting) proposed changes to generation controls and launch flags.
 
 | Route | Disposition |
 |---|---|
@@ -61,29 +61,29 @@ The [backend comparison](../research/backend-capabilities.md#switches-and-argume
 
 ## Completion checklist
 
-- [x] Verify a session pin and its original default independently through clone resume and turn submission. [Session identity fixtures](../phase-1/evidence/offline-fixtures.md#p2-m2-model-selection-cases)
-- [x] Recheck queued optional work before dispatch and reject expired evidence. [Runtime fixtures](../phase-1/evidence/offline-fixtures.md#p2-m2-model-selection-cases)
-- [x] Accept qualified overrides under unqualified defaults and withhold the reverse for Codex PNG and schema, Claude schema, Qwen headless schema, and Ollama chat PNG. Share the profile admission budget. [Scripted and loopback cases](../phase-1/evidence/offline-fixtures.md#p2-m2-model-selection-cases)
-- [x] Round-trip listed model IDs and typed efforts. Preserve omission and explicit false. Display unsupported Codex effort names. [Fixture inventory](../phase-1/evidence/offline-fixtures.md#p2-m2-model-selection-cases) and [live tests](#opt-in-regressions)
+- [x] Verify a session pin and its original default independently through clone resume and turn submission. [Session identity fixtures](../../../phase-1/evidence/offline-fixtures.md#p2-m2-model-selection-cases)
+- [x] Recheck queued optional work before dispatch and reject expired evidence. [Runtime fixtures](../../../phase-1/evidence/offline-fixtures.md#p2-m2-model-selection-cases)
+- [x] Accept qualified overrides under unqualified defaults and withhold the reverse for Codex PNG and schema, Claude schema, Qwen headless schema, and Ollama chat PNG. Share the profile admission budget. [Scripted and loopback cases](../../../phase-1/evidence/offline-fixtures.md#p2-m2-model-selection-cases)
+- [x] Round-trip listed model IDs and typed efforts. Preserve omission and explicit false. Display unsupported Codex effort names. [Fixture inventory](../../../phase-1/evidence/offline-fixtures.md#p2-m2-model-selection-cases) and [live tests](#opt-in-regressions)
 - [x] Record each proposed switch and argument disposition. [Switch dispositions](#switch-dispositions)
 - [x] Pass the shape and qualification cases, including Codex PNG layouts, fixed models, stale or conflicting observations, queued work and post-dispatch mismatch. [Acceptance cases and evidence](#verification-evidence)
-- [x] Verify CLI arguments, stdin frames, HTTP bodies, byte limits, redaction and credential lookup counts. [Wire and diagnostic fixtures](../phase-1/evidence/offline-fixtures.md#p2-m2-model-selection-cases)
+- [x] Verify CLI arguments, stdin frames, HTTP bodies, byte limits, redaction and credential lookup counts. [Wire and diagnostic fixtures](../../../phase-1/evidence/offline-fixtures.md#p2-m2-model-selection-cases)
 - [x] Verify retained Codex sessions through clone resume, compaction, clear and cancellation with a pinned model. [Opt-in regressions](#opt-in-regressions)
-- [x] Run the pinned Claude schema and literal-mention checks and Qwen headless checks. Verify the normal build and link regression evidence. [Support matrix](../phase-1/evidence/README.md#optional-capability-evidence) and [verification evidence](#verification-evidence)
-- [x] Compile model selection, session, GU schema and BU generation and warm-up examples. Update rustdoc, README, user and troubleshooting guides and architecture. [API migration](../user-guide.md#api-migration) and [Cargo gate](#cargo-gate)
+- [x] Run the pinned Claude schema and literal-mention checks and Qwen headless checks. Verify the normal build and link regression evidence. [Support matrix](../../../phase-1/evidence/README.md#optional-capability-evidence) and [verification evidence](#verification-evidence)
+- [x] Compile model selection, session, GU schema and BU generation and warm-up examples. Update rustdoc, README, user and troubleshooting guides and architecture. [API migration](../../../user-guide.md#api-migration) and [Cargo gate](#cargo-gate)
 - [x] Record turns against the shared inference budget. [Inference accounting](#inference-accounting)
 - [x] Pass the standard Cargo gate and update phase status, changelog and index. [Cargo gate](#cargo-gate) and [phase plan](phase-2.md#milestones)
 
 ### Review follow-up
 
-- [x] Withhold chat when Ollama image probes are incomplete, contradictory or change before dispatch. [Loopback tests](../phase-1/evidence/offline-fixtures.md#p2-m2-model-selection-cases)
-- [x] Reject invalid profile model IDs before connector checks, listing, sessions and turns. [Runtime tests](../../src/runtime/tests.rs)
-- [x] Retain observed model IDs on interrupted Codex, Claude and Qwen schema turns. Withhold structured results after a model change. [Scripted cases](../phase-1/evidence/offline-fixtures.md#p2-m2-model-selection-cases)
-- [x] Update the fixture inventory and [caller guidance](../troubleshooting-guide.md#readiness-and-configuration), then pass the [Cargo gate](#cargo-gate).
+- [x] Withhold chat when Ollama image probes are incomplete, contradictory or change before dispatch. [Loopback tests](../../../phase-1/evidence/offline-fixtures.md#p2-m2-model-selection-cases)
+- [x] Reject invalid profile model IDs before connector checks, listing, sessions and turns. [Runtime tests](../../../../src/runtime/tests.rs)
+- [x] Retain observed model IDs on interrupted Codex, Claude and Qwen schema turns. Withhold structured results after a model change. [Scripted cases](../../../phase-1/evidence/offline-fixtures.md#p2-m2-model-selection-cases)
+- [x] Update the fixture inventory and [caller guidance](../../../troubleshooting-guide.md#readiness-and-configuration), then pass the [Cargo gate](#cargo-gate).
 
 ## Verification evidence
 
-The scripted and loopback cases are indexed in the [offline fixture inventory](../phase-1/evidence/offline-fixtures.md#p2-m2-model-selection-cases). They cover model selection in both directions, request shape, admission and dispatch, wire and CLI arguments, and session identity. The normal library build excludes the injected Ollama test endpoint and the matcher fixture's combined qualification.
+The scripted and loopback cases are indexed in the [offline fixture inventory](../../../phase-1/evidence/offline-fixtures.md#p2-m2-model-selection-cases). They cover model selection in both directions, request shape, admission and dispatch, wire and CLI arguments, and session identity. The normal library build excludes the injected Ollama test endpoint and the matcher fixture's combined qualification.
 
 ### Opt-in regressions
 
@@ -100,7 +100,7 @@ The runs used the P2-M2 working tree based on `012daf3b44e6be87269c1ddc5182bfb7f
 
 The review reran `cargo test --lib -- --ignored --test-threads=1 optional_live::ollama_images_live qwen_headless_literal_schema_live` with the same local profiles and versions. Both PNG colors and the Qwen schema result passed. The Qwen process groups exited. Hosted tests were not repeated during review.
 
-The [qualified layouts](../phase-1/evidence/optional-capabilities.md#qualified-scope) for Codex PNG are text followed by one or two images. The scripted regression also preserves PNG, text, PNG order. The matcher keeps the Codex PNG row unconstrained by part order or count. PNG with schema still requires its own qualification.
+The [qualified layouts](../../../phase-1/evidence/optional-capabilities.md#qualified-scope) for Codex PNG are text followed by one or two images. The scripted regression also preserves PNG, text, PNG order. The matcher keeps the Codex PNG row unconstrained by part order or count. PNG with schema still requires its own qualification.
 
 ### Inference accounting
 
@@ -113,4 +113,4 @@ The [qualified layouts](../phase-1/evidence/optional-capabilities.md#qualified-s
 
 ### Cargo gate
 
-`cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, and `cargo test` passed. The standard suite passed 220 offline tests. The 30 opt-in tests were excluded from that count. `cargo build` passed, and `rustdoc --test` compiled all eight Rust examples in the [user guide](../user-guide.md), including the four migration workflows.
+`cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, and `cargo test` passed. The standard suite passed 220 offline tests. The 30 opt-in tests were excluded from that count. `cargo build` passed, and `rustdoc --test` compiled all eight Rust examples in the [user guide](../../../user-guide.md), including the four migration workflows.

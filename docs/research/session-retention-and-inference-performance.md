@@ -1,8 +1,8 @@
 # Session retention and inference performance
 
-Status: Proposal
+Status: Archived
 
-This follow-up to the [backend comparison](backend-capabilities.md) explores how an application could continue a conversation and spend less time waiting for each answer. The measurements below come from earlier project runs. No new inference or retention tests were run for this proposal.
+This follow-up to the [backend comparison](backend-capabilities.md) proposes ways for applications to continue conversations and reduce waiting. The [completed experiments](../archive/phases/phase-2/milestone-04-capability-experiments-findings.md) record the later live tests and dispositions.
 
 ## What to try first
 
@@ -75,7 +75,7 @@ Keep [server parallelism and memory settings](https://docs.ollama.com/faq) under
 
 ### Run a paired comparison
 
-1. Choose the [experiment and primary metric](../phase-2/milestone-04-capability-experiments-architecture.md#3-measure-and-reduce-waiting), expected answers, limits and sample count before running. Each pair uses the same host, build, provider version, model, policy and synthetic task. Change only the setting under test. Alternate which arm runs first.
+1. Choose the [experiment and primary metric](../archive/phases/phase-2/milestone-04-capability-experiments-architecture.md#3-measure-and-reduce-waiting), expected answers, limits and sample count before running. Each pair uses the same host, build, provider version, model, policy and synthetic task. Change only the setting under test. Alternate which arm runs first.
 2. Start each arm from its specified state. Recreate equivalent histories in separate sessions so the second arm cannot benefit from the first answer. Verify process replacement or model residency independently of latency. Keep cold and warm samples separate.
 3. Start a clock before the public call. Record the first new visible text and final validated result. [Current first-text timing](../../src/runtime/supervisor.rs) starts at dispatch and can miss preparation, queueing and startup. For final-only profiles record only the final wait. Separately time the full batch including setup, warm-up, retries and cleanup.
 4. Measure peak memory over the same process set and interval in both arms. Record the measurement method. Separate loading, prompt evaluation and generation. When [Ollama counters](https://docs.ollama.com/api/chat) exist and duration is positive, divide `eval_count` by `eval_duration` in seconds for tokens per second. Leave model-only speed unknown for CLI profiles without equivalent counters. Keep cumulative usage separate from per-turn measurements.

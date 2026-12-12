@@ -2655,6 +2655,15 @@ async fn codex_inspection_agrees_with_submission() {
     else {
         panic!("{:?}", report.support(&combined));
     };
+    combined.options = ProviderOptions::Codex(CodexOptions {
+        reasoning_effort: Some(ReasoningEffort::Low),
+    });
+    assert_eq!(report.support(&combined), Ok(Support::Verified));
+    combined.messages[0].parts.reverse();
+    assert_eq!(
+        report.support(&combined),
+        Ok(Support::Unknown(UnknownReason::Unqualified(expected)))
+    );
     let mut request = Request::text("synthetic");
     request.messages[0]
         .parts

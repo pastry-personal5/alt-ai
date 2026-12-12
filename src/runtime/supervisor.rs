@@ -425,7 +425,13 @@ impl Supervisor {
 
     fn observe_model(&mut self, model: String) {
         // A later matching frame cannot requalify a turn that changed models.
-        if self.qualified && model != self.outcome.requested_model {
+        if self.qualified
+            && !crate::connector::matches_model(
+                self.outcome.connector,
+                &self.outcome.requested_model,
+                &model,
+            )
+        {
             self.diagnostic(Diagnostic::ModelUnavailable);
         }
         self.outcome.effective_model = Some(model);

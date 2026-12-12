@@ -22,7 +22,6 @@ fn combined_request() -> Request {
 }
 
 #[tokio::test]
-#[ignore = "needs ALT_AI_CANDIDATE=codex-image-schema until the live run qualifies it"]
 async fn codex_image_with_schema_sends_one_exact_turn_and_checks_the_result() {
     let dirs = FixtureDirs::new();
     let mut profile = profile(&dirs);
@@ -94,7 +93,6 @@ async fn codex_image_with_schema_sends_one_exact_turn_and_checks_the_result() {
 }
 
 #[tokio::test]
-#[ignore = "needs ALT_AI_CANDIDATE=codex-image-schema until the live run qualifies it"]
 async fn codex_image_with_schema_rejects_every_other_request_before_a_turn() {
     let dirs = FixtureDirs::new();
     let mut profile = profile(&dirs);
@@ -104,6 +102,10 @@ async fn codex_image_with_schema_rejects_every_other_request_before_a_turn() {
     reversed.messages[0].parts.reverse();
     let mut extra = combined_request();
     extra.messages[0].parts.push(Part::png(CIRCLE).unwrap());
+    let mut high_effort = combined_request();
+    high_effort.options = ProviderOptions::Codex(CodexOptions {
+        reasoning_effort: Some(ReasoningEffort::High),
+    });
     // These fail on content, not on evidence.
     let image = |media_type: &str, bytes: &[u8]| {
         let mut request = combined_request();
@@ -118,6 +120,7 @@ async fn codex_image_with_schema_rejects_every_other_request_before_a_turn() {
     for (request, limit, unqualified) in [
         (reversed, None, true),
         (extra, None, true),
+        (high_effort, None, true),
         (truncated, None, false),
         (wrong_type, None, false),
         // Larger than the raw image and smaller than its encoded turn.
@@ -212,26 +215,42 @@ async fn retained_workers_stay_with_their_session_and_reload_after_eviction() {
         // Opening each session runs its own check.
         inspected(&mut launches, "alt-ai/0.172.0", entry()).await;
         inspected(&mut launches, "alt-ai/0.172.0", entry()).await;
+        // Each turn also checks current evidence before dispatch.
+        inspected(&mut launches, "alt-ai/0.172.0", entry()).await;
         let mut first = launches.recv().await.unwrap();
         first.initialize("alt-ai/0.172.0").await;
         turn(&mut first, "thread-a", Conversation::Retained).await;
         first.complete("thread-a", "turn", "completed").await;
         first.unsubscribe("thread-a").await;
         // The other session can't take the parked worker.
+        inspected(&mut launches, "alt-ai/0.172.0", entry()).await;
         let mut second = launches.recv().await.unwrap();
         second.initialize("alt-ai/0.172.0").await;
         turn(&mut second, "thread-b", Conversation::Retained).await;
+        second
+            .notify(
+                "item/agentMessage/delta",
+                scoped(
+                    "thread-b",
+                    "turn",
+                    json!({"itemId":"answer","phase":"final_answer",
+                    "delta":"second session"}),
+                ),
+            )
+            .await;
         let interrupt = second.expect("turn/interrupt").await;
         second.reply(&interrupt, json!({})).await;
         second.complete("thread-b", "turn", "interrupted").await;
         // Cancellation ends that worker and leaves the first one parked.
         second.closed().await;
+        inspected(&mut launches, "alt-ai/0.172.0", entry()).await;
         let start = turn(&mut first, "thread-a", Conversation::Resume("thread-a")).await;
         assert_eq!(start["params"]["input"][0]["text"], "again");
         first.complete("thread-a", "turn", "completed").await;
         first.unsubscribe("thread-a").await;
         first.closed().await;
         // After eviction the same conversation reloads in a new process.
+        inspected(&mut launches, "alt-ai/0.172.0", entry()).await;
         let mut reloaded = launches.recv().await.unwrap();
         reloaded.initialize("alt-ai/0.172.0").await;
         turn(&mut reloaded, "thread-a", Conversation::Resume("thread-a")).await;
@@ -258,7 +277,10 @@ async fn retained_workers_stay_with_their_session_and_reload_after_eviction() {
     run(&first, "seed").await;
     let operation = second.run(Request::text("other")).await.unwrap();
     let mut events = operation.events().unwrap();
-    assert!(events.recv().await.is_some());
+    assert_eq!(
+        events.recv().await,
+        Some(Event::Text("second session".into()))
+    );
     operation.cancel().await;
     assert_eq!(operation.result().await.status, FinalStatus::Cancelled);
     run(&first, "again").await;
@@ -279,6 +301,7 @@ async fn codex_retained_worker_paired_live() {
     let mut turns = 0;
     for index in 0..10usize {
         for kept in [index % 2 == 0, index % 2 != 0] {
+            let started = Instant::now();
             let dirs = FixtureDirs::new();
             let launched = Arc::new(AtomicUsize::new(0));
             let counter = Arc::clone(&launched);
@@ -317,13 +340,13 @@ async fn codex_retained_worker_paired_live() {
             turns += 1;
             let question =
                 "Reply only with the exact marker I asked you to remember. If absent, reply NONE.";
-            let before = launched.load(Ordering::Relaxed);
+            let setup_launches = launched.load(Ordering::Relaxed);
             let idle = descendants(std::process::id());
             let memory = PeakMemory::start(std::process::id());
             let answer = timed(session.run(ask(question))).await;
             let peak = memory.stop();
             turns += 1;
-            let launches = launched.load(Ordering::Relaxed) - before;
+            let launches = launched.load(Ordering::Relaxed) - setup_launches;
             let mut reloaded = None;
             if kept && index % 5 == 0 {
                 workers.evict();
@@ -331,8 +354,10 @@ async fn codex_retained_worker_paired_live() {
                 let again = timed(session.run(ask(question))).await;
                 turns += 1;
                 reloaded = Some(
-                    again.outcome.text.trim() == marker
-                        && launched.load(Ordering::Relaxed) == before + 1,
+                    again.outcome.status == FinalStatus::Completed
+                        && again.outcome.text.trim() == marker
+                        // One readiness probe and one fresh worker for the turn.
+                        && launched.load(Ordering::Relaxed) == before + 2,
                 );
             }
             drop((session, client, workers));
@@ -355,7 +380,9 @@ async fn codex_retained_worker_paired_live() {
                     "first_text_ms":answer.first_text.map(|time| time.as_millis() as u64),
                     "total_ms":answer.total.as_millis() as u64,
                     "startup_ms":answer.outcome.timings.startup.map(|time| time.as_millis() as u64),
-                    "launches":launches,"idle_processes":idle.0,"idle_kib":idle.1,"peak_kib":peak,
+                    "launches":launches,"setup_launches":setup_launches,
+                    "arm_ms":started.elapsed().as_millis() as u64,
+                    "idle_processes":idle.0,"idle_kib":idle.1,"peak_kib":peak,
                     "reloaded_after_eviction":reloaded,"processes_left":left,"turns":turns})
             );
         }

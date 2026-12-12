@@ -12,7 +12,7 @@ Start with a model-specific capability query and a one-shot test that returns a 
 
 ## What applications can use today
 
-These are the [recorded connector results](../phase-1/evidence/README.md) and the [P2-M1 discovery results](../phase-2/milestone-01-model-discovery-overview.md#completion-checklist). “Unverified” means alt-ai withholds that use. It leaves open what another version, model or protocol can do.
+These are the [recorded connector results](../phase-1/evidence/README.md) and the [P2-M1 discovery results](../archive/phases/phase-2/milestone-01-model-discovery-overview.md#completion-checklist). “Unverified” means alt-ai withholds that use. It leaves open what another version, model or protocol can do.
 
 | Profile | Conversation and delivery | Selection and generation controls | JSON Schema | Image recognition |
 |---|---|---|---|---|
@@ -79,6 +79,6 @@ These can be tested independently after the common model and capability work.
 |---|---|---|
 | Codex | Report per-turn token use in retained sessions. [Thread totals are currently omitted](../phase-1/evidence/optional-capabilities.md#qualified-scope). | Compare successive turns across resume and compaction. Expose counts only when the provider can attribute them to the matching turn without double counting. |
 | Claude Code | Give parallel tool calls distinct identifiers in [tool events](../../src/api/outcome.rs). | Interleave two calls with the same name, deny one and finish the other. Verify a caller can pair each event without seeing tool arguments or results. |
-| Qwen ACP | Distinguish authentication failure, a missing model and a failed session when listing. | Replay the [P2-M1 authentication failure](../phase-2/milestone-01-model-discovery-overview.md#completion-checklist) and a model mismatch. Offer different recovery guidance without exposing login details. |
+| Qwen ACP | Distinguish authentication failure, a missing model and a failed session when listing. | Replay the [P2-M1 authentication failure](../archive/phases/phase-2/milestone-01-model-discovery-overview.md#completion-checklist) and a model mismatch. Offer different recovery guidance without exposing login details. |
 | Qwen headless | Retire the private patch if a stock build preserves literal prompts. | Repeat the [literal-input checks](../phase-1/evidence/qwen-code.md#literal-input-build) with an existing file reference, email address, both schema fixtures and a rejected ordinary tool call. |
 | Ollama | Let callers distinguish an installed model from a loaded one before deciding to warm it. | Compare the [running model list](https://docs.ollama.com/api/ps) with tags before and after an explicit warm-up. Inspecting either list should leave residency unchanged. |

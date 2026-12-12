@@ -3,7 +3,7 @@ use crate::{
     Capability, DeclarationSource, ImageDeclaration, MessageShape, ModelInfo, ModelReasoning,
     PartShape, ReasoningEffort, Role, StageStatus,
     profile::ResolvedProfile,
-    runtime::{CapabilityEvidence, Mode, OperationKind, TurnShape, candidate},
+    runtime::{CapabilityEvidence, Mode, OperationKind, TurnShape},
 };
 use serde_json::{Value, json};
 
@@ -35,30 +35,29 @@ pub(super) fn optional_evidence(
         .filter(|(mode, _)| *mode != Mode::Retained || config.cli.policy.allow_persistence)
         .map(|&(mode, features)| CapabilityEvidence::verified(profile, "0.172.0", mode, features))
         .collect();
-    if candidate("codex-image-schema") {
-        rows.push(CapabilityEvidence {
-            shape: Some(TurnShape {
-                operation: OperationKind::Generate,
-                mode: Mode::OneShot,
-                messages: vec![MessageShape::new(
-                    Role::User,
-                    vec![
-                        PartShape::Text,
-                        PartShape::Image {
-                            media_type: "image/png".into(),
-                        },
-                    ],
-                )],
-                schema: true,
-            }),
-            ..CapabilityEvidence::verified(
-                profile,
-                "0.172.0",
-                Mode::OneShot,
-                &[Capability::ImageInput, Capability::StructuredOutput],
-            )
-        });
-    }
+    rows.push(CapabilityEvidence {
+        shape: Some(TurnShape {
+            operation: OperationKind::Generate,
+            mode: Mode::OneShot,
+            messages: vec![MessageShape::new(
+                Role::User,
+                vec![
+                    PartShape::Text,
+                    PartShape::Image {
+                        media_type: "image/png".into(),
+                    },
+                ],
+            )],
+            schema: true,
+            codex_effort: Some(ReasoningEffort::Low),
+        }),
+        ..CapabilityEvidence::verified(
+            profile,
+            "0.172.0",
+            Mode::OneShot,
+            &[Capability::ImageInput, Capability::StructuredOutput],
+        )
+    });
     rows
 }
 

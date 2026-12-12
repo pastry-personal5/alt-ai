@@ -2,7 +2,7 @@
 
 Status: Proposal
 
-A desktop app using alt-ai should let a user choose a task, see what the selected backend could access and refuse a run that needs broader permissions. This proposal compares the six profiles in [P2-M3](../phase-2/milestone-03-backend-capabilities-overview.md) using [connector evidence](../phase-1/evidence/README.md) and upstream documentation reviewed on 2026-12-12. No new provider probes were run.
+A desktop app using alt-ai should let a user choose a task, see what the selected backend could access and refuse a run that needs broader permissions. This proposal compares the six profiles in [P2-M3](../archive/phases/phase-2/milestone-03-backend-capabilities-overview.md) using [connector evidence](../phase-1/evidence/README.md) and upstream documentation reviewed on 2026-12-12. No new provider probes were run.
 
 ## Start with a concrete task
 
@@ -97,7 +97,7 @@ The middle column describes upstream options. The last column describes the curr
 
 ### What P2-M3 could add
 
-Extend the [selected-model report](../phase-2/milestone-03-backend-capabilities-architecture.md#describe-what-the-selected-profile-can-do) with policy information. Keep permission to use a feature separate from proof that the feature works.
+Extend the [selected-model report](../archive/phases/phase-2/milestone-03-backend-capabilities-architecture.md#describe-what-the-selected-profile-can-do) with policy information. Keep permission to use a feature separate from proof that the feature works.
 
 | Information the app needs | Example answer |
 |---|---|

@@ -19,8 +19,8 @@ mod supervisor;
 pub(crate) use admission::Reservation;
 pub(crate) use admission::Runtime;
 pub(crate) use capability::{
-    CapabilityEvidence, Mode, candidate, check_connector, needs_evidence, qualification_diagnostic,
-    require, status,
+    CapabilityEvidence, Mode, check_connector, needs_evidence, qualification_diagnostic, require,
+    status,
 };
 pub(crate) use inspect::Observation;
 pub(crate) use request::{OperationKind, TurnShape};

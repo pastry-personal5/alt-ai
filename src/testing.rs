@@ -74,6 +74,11 @@ pub(crate) fn live_profile(
 }
 
 pub(crate) fn use_local_qwen_inference(dirs: &FixtureDirs, cli: &mut CliConfig, model: &str) {
+    let address: std::net::SocketAddr = std::env::var("ALT_AI_QWEN_OLLAMA_ADDRESS")
+        .unwrap_or_else(|_| "127.0.0.1:8186".into())
+        .parse()
+        .expect("numeric loopback address for the disposable Ollama server");
+    assert!(address.ip().is_loopback());
     let config = dirs.first.join("qwen-config");
     fs::create_dir(&config).unwrap();
     fs::write(
@@ -81,7 +86,7 @@ pub(crate) fn use_local_qwen_inference(dirs: &FixtureDirs, cli: &mut CliConfig, 
         serde_json::json!({
             "security":{"auth":{"selectedType":"openai-responses"}},
             "modelProviders":{"openai-responses":[{
-                "id":model,"baseUrl":"http://127.0.0.1:8186/v1",
+                "id":model,"baseUrl":format!("http://{address}/v1"),
                 "envKey":"ALT_AI_OLLAMA_FIXTURE_KEY"
             }]}
         })

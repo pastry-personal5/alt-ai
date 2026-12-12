@@ -1,6 +1,6 @@
 # Phase 2 — Model discovery and backend capabilities
 
-Status: Active
+Status: Done
 
 Let applications discover a profile's models, choose supported request and session options, and assess ways to reduce inference time. P2-M1 targets `1.3.0`. P2-M2 changes the request and session API, P2-M3 adds inspection, and P2-M4 runs the live experiments. No release is planned yet.
 
@@ -18,4 +18,4 @@ Let applications discover a profile's models, choose supported request and sessi
 | P2-M1 | Model discovery ([overview](milestone-01-model-discovery-overview.md), [architecture plan](milestone-01-model-discovery-architecture.md)) | Done | [Standard gate and per-connector evidence](milestone-01-model-discovery-overview.md#completion-checklist) |
 | P2-M2 | Model selection and request rules ([overview](milestone-02-model-selection-overview.md), [architecture plan](milestone-02-model-selection-architecture.md)) | Done | [Selected-model evidence, API migration and session model](milestone-02-model-selection-overview.md#completion-checklist) |
 | P2-M3 | Capability inspection ([overview](milestone-03-backend-capabilities-overview.md), [architecture plan](milestone-03-backend-capabilities-architecture.md)) | Done | [Capability report and consumer example](milestone-03-backend-capabilities-overview.md#completion-checklist) |
-| P2-M4 | Capability experiments ([overview](milestone-04-capability-experiments-overview.md), [architecture plan](milestone-04-capability-experiments-architecture.md)) | Active | [Recognition, retention and performance results](milestone-04-capability-experiments-overview.md#completion-checklist) |
+| P2-M4 | Capability experiments ([overview](milestone-04-capability-experiments-overview.md), [architecture plan](milestone-04-capability-experiments-architecture.md)) | Done | [Recognition, retention and performance results](milestone-04-capability-experiments-findings.md) |

@@ -480,7 +480,7 @@ async fn inspects_every_profile_live() {
     }
 }
 
-/// Four combined turns, plus three image and two schema turns as controls.
+/// Four combined turns. Run the separate image and schema controls alongside this test.
 #[tokio::test]
 #[ignore = "live Codex inference"]
 async fn codex_image_schema_live() {
@@ -566,6 +566,13 @@ async fn qwen_retained_live() {
         found
     };
     let client = Client::new();
+    let report = client.capabilities(&profile, None).await.unwrap();
+    let retained_text = RequestShape::new(
+        OperationShape::SessionTurn { persistent: true },
+        vec![MessageShape::new(Role::User, vec![PartShape::Text])],
+    );
+    assert_eq!(report.support(&retained_text), Ok(Support::Verified));
+    assert!(recordings().is_empty());
     let ask = async |session: &crate::Session, text: &str| {
         let outcome = session
             .run(Request::text(text))
@@ -574,6 +581,12 @@ async fn qwen_retained_live() {
             .result()
             .await;
         assert_eq!(outcome.status, FinalStatus::Completed, "{outcome:?}");
+        assert_eq!(outcome.provider_status, Some(FinalStatus::Completed));
+        assert_eq!(outcome.requested_model, MODEL);
+        assert_eq!(
+            outcome.effective_model.as_deref(),
+            Some("qwen3.6:35b-a3b(openai-responses)")
+        );
         outcome.text.trim().trim_end_matches('.').to_owned()
     };
 

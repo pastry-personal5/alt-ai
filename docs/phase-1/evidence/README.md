@@ -15,7 +15,7 @@ See [P1-M8 release qualification](../milestone-08-release-qualification-overview
 | [Claude Code](claude-code.md#p1-m14-managed-tools-qualification) | Print-mode stream JSON | Claude Code `2.1.334` with `claude-sonnet-4-6`. Readiness, one-shot text, and streaming with tools off. | Provider-confirmed in the live text check. |
 | [Qwen Code](qwen-code.md#qwen-code-0284-requalification) | Stock ACP over stdio | Qwen Code `0.28.4` with `qwen3.6:35b-a3b`. Readiness, one-shot text, and streaming under Qwen’s default tool policy. | Provider-confirmed through the built-in connector. |
 
-Qwen Code owns permissions for its built-in tools. Qwen profiles with any alt-ai allowed tool fail configuration validation. A successful `Client::check` verifies ACP initialization and leaves authentication, model, inference, tools, and optional capabilities unknown. See the [user guide warning](../../user-guide.md#security-warnings).
+Qwen Code owns permissions for its built-in tools. Qwen profiles with any alt-ai allowed tool fail configuration validation. A successful `Client::check` verifies ACP initialization and leaves authentication, model, inference and tools unknown. The scoped native-session row requires an advertised resume path. See the [user guide warning](../../user-guide.md#security-warnings).
 
 Claude Code profiles require an empty `allowed_tools` set. The project owner
 deferred all alt-ai-selected Claude tools for 1.0.0 after the P1-M12 managed-hook investigation.
@@ -33,12 +33,14 @@ These capabilities are gated by the exact model, version, policy, and feature co
 | Connector | Structured output | Image input | Native resume | Compaction |
 |---|---|---|---|---|
 | [Ollama](ollama.md) | Unsupported on the reference endpoint | One trailing PNG on the original reference profile. One trailing JPEG on the local non-streaming profile with Ollama `0.40.3` and the [qualified model digest](../milestone-10-bu-ollama-migration-overview.md#baseline-verification). [BU live parity](../milestone-10-bu-ollama-migration-overview.md#bu-live-parity) | Unsupported on native chat | Unsupported on native chat |
-| [Codex](codex.md) | One-shot on `0.172.0` with `gpt-5.6-luna` and tools off | One-shot inline PNG under the same scope | Retained with explicit persistence opt-in | Confirmed in retained sessions |
+| [Codex](codex.md) | One-shot on `0.172.0` with `gpt-5.6-luna` and tools off | One-shot inline PNG. Schema also qualifies with exactly one text part followed by one PNG and explicit low effort. | Retained with explicit persistence opt-in | Confirmed in retained sessions |
 | [Claude Code](claude-code.md) | P1-M9 one-shot on `2.1.334` with `claude-sonnet-4-6` and the isolated profile | Deferred | Disabled under the qualified tool policy | Deferred |
-| [Qwen Code](qwen-code.md) | P1-M9 headless one-shot on the `0.28.4-alt-ai-literal.1` build against a loopback endpoint, with GU's two schemas | Unqualified | Unqualified | Unqualified |
+| [Qwen Code](qwen-code.md) | P1-M9 headless one-shot on the `0.28.4-alt-ai-literal.1` build against a loopback endpoint, with GU's two schemas | Unqualified | Stock ACP `0.29.4`, `qwen3.6:35b-a3b(openai-responses)`, default approvals and both persistence opt-ins. Verified on local Ollama. | Unqualified |
 
-`Client::capabilities` reports the same rows for a whole request shape, together with the connector restrictions that rows do not record. [Inspection evidence](../../phase-2/milestone-03-backend-capabilities-overview.md#verification-evidence).
+`Client::capabilities` reports the same rows for a whole request shape, together with the connector restrictions that rows do not record. [Inspection evidence](../../archive/phases/phase-2/milestone-03-backend-capabilities-overview.md#verification-evidence).
 
 The [offline fixture inventory](offline-fixtures.md) links deterministic tests and sanitized fixtures.
 
-The [P2-M2 model-selection record](../../phase-2/milestone-02-model-selection-overview.md#verification-evidence) links the scripted, loopback and live regressions for the selected-model API.
+The [P2-M2 model-selection record](../../archive/phases/phase-2/milestone-02-model-selection-overview.md#verification-evidence) links the scripted, loopback and live regressions for the selected-model API.
+
+The [capability experiments](../../archive/phases/phase-2/milestone-04-capability-experiments-findings.md) record combined recognition, retention dispositions and paired performance results.

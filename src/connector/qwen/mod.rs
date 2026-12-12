@@ -9,7 +9,7 @@ use crate::{
     connector::cli::{account_prompt, joined_prompt},
     connector::{
         Connector, ConnectorCheck, ConnectorEvent, ConnectorEventKind, Exchange, Inspection,
-        SessionSetup, Task, Turn,
+        SessionSetup, Task, Turn, matches_model,
     },
     profile::ResolvedProfile,
     runtime::{
@@ -142,6 +142,7 @@ async fn request(
 struct Initialized {
     version: Option<String>,
     image_input: Option<ImageDeclaration>,
+    resume_supported: bool,
 }
 
 async fn initialize(pipe: &mut CliPipe) -> Result<Initialized, Diagnostic> {
@@ -166,6 +167,7 @@ async fn initialize(pipe: &mut CliPipe) -> Result<Initialized, Diagnostic> {
                 supported,
                 source: DeclarationSource::Agent,
             }),
+        resume_supported: result["agentCapabilities"]["sessionCapabilities"]["resume"].is_object(),
     })
 }
 
@@ -215,7 +217,7 @@ async fn open_session(
         .as_str()
         .ok_or(Diagnostic::TransportFailed)?;
     // Qwen 0.26.4 appends the provider type to the bare Responses model ID.
-    if effective != model && effective.strip_suffix("(openai-responses)") != Some(model) {
+    if !matches_model(ConnectorId::QwenAcp, model, effective) {
         return Err(Diagnostic::ModelUnavailable);
     }
     let mut routes: Vec<_> = session["models"]["availableModels"]
@@ -263,13 +265,14 @@ impl Connector for Qwen {
             } else {
                 StageStatus::Failed
             };
+            let resume_supported = init.as_ref().is_ok_and(|init| init.resume_supported);
             let provider_version = match init {
                 Ok(Initialized { version: None, .. }) => fallback_version(profile).await,
                 Ok(Initialized { version, .. }) => version,
                 Err(_) => None,
             };
             ConnectorCheck {
-                evidence: evidence(profile, provider_version.as_deref()),
+                evidence: evidence(profile, provider_version.as_deref(), resume_supported),
                 report: CheckReport {
                     transport,
                     provider_version,
@@ -289,6 +292,7 @@ impl Connector for Qwen {
             let deadline = Instant::now() + limits.startup * 3 / 4;
             let mut inspection = Inspection::default();
             let report = &mut inspection.checked.report;
+            let mut resume_supported = false;
             let Ok(mut pipe) = CliPipe::spawn(
                 launch(profile, &environment(profile)),
                 &arguments(&profile.profile.model, false),
@@ -302,6 +306,7 @@ impl Connector for Qwen {
                     report.transport = StageStatus::Failed;
                 })?;
                 report.transport = StageStatus::Passed;
+                resume_supported = initialized.resume_supported;
                 inspection.image_input = initialized.image_input;
                 report.provider_version = match initialized.version {
                     Some(version) => Some(version),
@@ -311,7 +316,10 @@ impl Connector for Qwen {
                     match open_session(&mut pipe, &cli.workspace, &profile.profile.model, None)
                         .await
                     {
-                        Ok((_, _, false)) => StageStatus::Passed,
+                        Ok((_, model, false)) => {
+                            resume_supported &= retained_route(&model, false);
+                            StageStatus::Passed
+                        }
                         Err(Diagnostic::ModelUnavailable) => StageStatus::Failed,
                         Ok((_, _, true)) | Err(_) => StageStatus::Unknown,
                     };
@@ -324,6 +332,7 @@ impl Connector for Qwen {
                 inspection.checked.evidence = evidence(
                     profile,
                     inspection.checked.report.provider_version.as_deref(),
+                    resume_supported,
                 );
             }
             inspection
@@ -355,7 +364,8 @@ impl Connector for Qwen {
             )
             .map_err(|_| Diagnostic::TransportFailed)?;
             let preflight = async {
-                let version = match initialize(&mut pipe).await?.version {
+                let init = initialize(&mut pipe).await?;
+                let version = match init.version {
                     Some(version) => version,
                     None => fallback_version(profile)
                         .await
@@ -366,13 +376,17 @@ impl Connector for Qwen {
                     .as_ref()
                     .and_then(SessionIdentity::provider_id);
                 if turn.native_session.is_some() {
-                    require(&observation(profile, version), profile, &turn.shape)
-                        .map_err(qualification_diagnostic)?;
+                    require(
+                        &observation(profile, version, init.resume_supported),
+                        profile,
+                        &turn.shape,
+                    )
+                    .map_err(qualification_diagnostic)?;
                 }
                 let (id, model, ambiguous) =
                     open_session(&mut pipe, &cli.workspace, &turn.model, resume).await?;
                 // Recorded history must not reach a provider the bare ID can't identify.
-                if ambiguous && turn.native_session.is_some() {
+                if turn.native_session.is_some() && !retained_route(&model, ambiguous) {
                     return Err(Diagnostic::ModelUnavailable);
                 }
                 Ok((id, model))
@@ -432,7 +446,16 @@ impl Connector for Qwen {
             )
             .map_err(|_| Error::SessionUnavailable)?;
             let opened = async {
-                initialize(&mut pipe).await?;
+                let init = initialize(&mut pipe).await?;
+                let version = match init.version {
+                    Some(version) => version,
+                    None => fallback_version(profile)
+                        .await
+                        .ok_or(Diagnostic::TransportFailed)?,
+                };
+                if !retained_scope(profile, Some(&version), init.resume_supported) {
+                    return Err(Diagnostic::CapabilityUnverified);
+                }
                 open_session(&mut pipe, &cli.workspace, model, Some(id)).await
             }
             .await;
@@ -440,7 +463,9 @@ impl Connector for Qwen {
                 .shutdown(profile.profile.limits.cleanup.default / 2)
                 .await;
             match opened {
-                Ok((id, _, false)) if cleaned => Ok(id),
+                Ok((id, model, ambiguous)) if cleaned && retained_route(&model, ambiguous) => {
+                    Ok(id)
+                }
                 _ => Err(Error::SessionUnavailable),
             }
         })
@@ -739,15 +764,29 @@ pub(super) fn restriction(policy: &CliPolicy, shape: &TurnShape) -> Option<Unsup
 const RETAINED_VERSION: &str = "0.29.4";
 const RETAINED_MODEL: &str = "qwen3.6:35b-a3b";
 
-fn evidence(profile: &ResolvedProfile, version: Option<&str>) -> Vec<CapabilityEvidence> {
-    let persistent = profile
-        .policy()
-        .is_some_and(|policy| policy.allow_persistence);
-    if !persistent
-        || version != Some(RETAINED_VERSION)
-        || profile.profile.model != RETAINED_MODEL
-        || !crate::runtime::candidate("qwen-retained")
-    {
+fn retained_scope(
+    profile: &ResolvedProfile,
+    version: Option<&str>,
+    resume_supported: bool,
+) -> bool {
+    resume_supported
+        && version == Some(RETAINED_VERSION)
+        && profile.profile.model == RETAINED_MODEL
+        && profile
+            .policy()
+            .is_some_and(|policy| policy.allow_persistence)
+}
+
+fn retained_route(observed: &str, ambiguous: bool) -> bool {
+    !ambiguous && observed.strip_suffix("(openai-responses)") == Some(RETAINED_MODEL)
+}
+
+fn evidence(
+    profile: &ResolvedProfile,
+    version: Option<&str>,
+    resume_supported: bool,
+) -> Vec<CapabilityEvidence> {
+    if !retained_scope(profile, version, resume_supported) {
         return Vec::new();
     }
     vec![CapabilityEvidence::verified(
@@ -758,9 +797,13 @@ fn evidence(profile: &ResolvedProfile, version: Option<&str>) -> Vec<CapabilityE
     )]
 }
 
-fn observation(profile: &ResolvedProfile, version: String) -> ConnectorCheck {
+fn observation(
+    profile: &ResolvedProfile,
+    version: String,
+    resume_supported: bool,
+) -> ConnectorCheck {
     ConnectorCheck {
-        evidence: evidence(profile, Some(&version)),
+        evidence: evidence(profile, Some(&version), resume_supported),
         report: CheckReport {
             provider_version: Some(version),
             ..CheckReport::default()

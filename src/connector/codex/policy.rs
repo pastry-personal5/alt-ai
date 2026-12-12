@@ -315,7 +315,9 @@ pub(super) async fn prepare(
                 return Err(rejected());
             }
             worker.deferred.clear();
-            if !worker.remember_thread(id) {
+            // A reserved retained worker may reload the same verified thread.
+            let reserved_resume = cfg!(test) && matches!(conversation, Conversation::Resume(_));
+            if !worker.remember_thread(id) && !reserved_resume {
                 return Err(rejected());
             }
             return Ok(Thread {

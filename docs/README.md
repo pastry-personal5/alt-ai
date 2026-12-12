@@ -23,7 +23,7 @@ Find current support, architecture, and implementation plans here. See [AGENTS.m
 | [architecture.md](architecture.md) | Consolidated 1.0.0 software architecture, public contract, connector boundaries, lifecycle, security, and evidence strategy. |
 | [roadmap.md](roadmap.md) | Phase order and status. |
 | [Phase 1 plan](phase-1/phase-1.md) | Milestone order, status, prerequisites, and exit gates. |
-| [Phase 2 plan](phase-2/phase-2.md) | Model discovery, backend capabilities, exit criteria, and milestones. |
+| [Phase 2 plan](archive/phases/phase-2/phase-2.md) | Model discovery, backend capabilities, exit criteria, and milestones. |
 | [Development process](development-process.md) | Phase and milestone status, plan formats, and completion criteria. |
 | [Contribution guide](contribution-guide.md) | Rust setup, Cargo validation, and commit conventions. |
 
@@ -40,19 +40,20 @@ Find current support, architecture, and implementation plans here. See [AGENTS.m
 | [P1-M7 optional capability evidence](phase-1/evidence/optional-capabilities.md) | Qualified schema, PNG, and retained-session scopes and disabled candidates. |
 | [Offline fixture inventory](phase-1/evidence/offline-fixtures.md) | Deterministic tests and sanitized fixtures for the runtime and connectors. |
 
-## Phase 2 milestone plans
+## Archived Phase 2 plans and findings
 
 | Doc | What it covers |
 |---|---|
-| [Phase 2 changelog](phase-2/changelog.md) | Owner decisions and changes to the Phase 2 plan. |
-| [P2-M1 model discovery overview](phase-2/milestone-01-model-discovery-overview.md) | Scope and completion checklist for `Client::list_models`. |
-| [P2-M1 model discovery architecture plan](phase-2/milestone-01-model-discovery-architecture.md) | Public types and how each connector lists models. |
-| [P2-M2 model selection overview](phase-2/milestone-02-model-selection-overview.md) | Owner decisions, verification evidence, provider turn counts and completion checklist. |
-| [P2-M2 model selection architecture plan](phase-2/milestone-02-model-selection-architecture.md) | API migration, selected-model evidence, request matching and session identity. |
-| [P2-M3 capability inspection overview](phase-2/milestone-03-backend-capabilities-overview.md) | Owner decisions, scope, completion checklist and live inspection results. |
-| [P2-M3 capability inspection architecture plan](phase-2/milestone-03-backend-capabilities-architecture.md) | Public contract, support rules, application policy, connector inspection and acceptance cases. |
-| [P2-M4 capability experiments overview](phase-2/milestone-04-capability-experiments-overview.md) | Prerequisites, evidence dispositions and completion checklist for the live experiments. |
-| [P2-M4 capability experiments architecture plan](phase-2/milestone-04-capability-experiments-architecture.md) | Combined Codex recognition, retention candidates and paired measurements. |
+| [Phase 2 changelog](archive/phases/phase-2/changelog.md) | Owner decisions and changes to the Phase 2 plan. |
+| [P2-M1 model discovery overview](archive/phases/phase-2/milestone-01-model-discovery-overview.md) | Scope and completion checklist for `Client::list_models`. |
+| [P2-M1 model discovery architecture plan](archive/phases/phase-2/milestone-01-model-discovery-architecture.md) | Public types and how each connector lists models. |
+| [P2-M2 model selection overview](archive/phases/phase-2/milestone-02-model-selection-overview.md) | Owner decisions, verification evidence, provider turn counts and completion checklist. |
+| [P2-M2 model selection architecture plan](archive/phases/phase-2/milestone-02-model-selection-architecture.md) | API migration, selected-model evidence, request matching and session identity. |
+| [P2-M3 capability inspection overview](archive/phases/phase-2/milestone-03-backend-capabilities-overview.md) | Owner decisions, scope, completion checklist and live inspection results. |
+| [P2-M3 capability inspection architecture plan](archive/phases/phase-2/milestone-03-backend-capabilities-architecture.md) | Public contract, support rules, application policy, connector inspection and acceptance cases. |
+| [P2-M4 capability experiments overview](archive/phases/phase-2/milestone-04-capability-experiments-overview.md) | Prerequisites, evidence dispositions and completion checklist for the live experiments. |
+| [P2-M4 capability experiments architecture plan](archive/phases/phase-2/milestone-04-capability-experiments-architecture.md) | Combined Codex recognition, retention candidates and paired measurements. |
+| [P2-M4 capability experiments findings](archive/phases/phase-2/milestone-04-capability-experiments-findings.md) | Live qualification results and paired performance measurements. |
 | [P2-M3 application permission controls](research/application-permission-controls.md) | Desktop app workflows, sandbox boundaries, task modes, tool permissions and approval options across six profiles. |
 | [P2-M3 prompt injection defenses](research/prompt-injection-defenses.md) | Separate private and public work, constrain actions and test both protection and task completion. |
 | [P2-M4 sessions and inference performance](research/session-retention-and-inference-performance.md) | Retention experiments and paired benchmarks for latency, throughput and recall. |

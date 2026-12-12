@@ -24,6 +24,7 @@ pub(crate) struct TurnShape {
     pub(crate) mode: Mode,
     pub(crate) messages: Vec<MessageShape>,
     pub(crate) schema: bool,
+    pub(crate) codex_effort: Option<ReasoningEffort>,
 }
 
 impl TurnShape {
@@ -56,6 +57,10 @@ impl TurnShape {
                 })
                 .collect(),
             schema: matches!(request.output, OutputMode::JsonSchema(_)),
+            codex_effort: match &request.options {
+                ProviderOptions::Codex(options) => options.reasoning_effort,
+                _ => None,
+            },
         }
     }
 

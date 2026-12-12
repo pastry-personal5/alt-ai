@@ -107,7 +107,7 @@ Use `Request::model` to select a model or omit it to use the session pin or prof
 
 Capability evidence binds the observed provider version, resolved profile scope, model, operation mode, and exact feature combination. The runtime rechecks it after admission and connectors verify the effective policy before dispatch. `verified` means a qualifying live probe passed in that scope. `unsupported` means the connector lacks the operation or the tested combination rejected its support. `unknown` covers absent, stale, or out-of-scope evidence. Reject requests that require optional capabilities before dispatch unless the evidence verifies them in the applicable scope. Apply the capability gate to model overrides as well as to profile defaults.
 
-`CapabilityReport` answers for a whole request shape. The lookup validates placeholder content with submission's own validators, applies each connector's fixed restrictions, and then matches evidence with the submission matcher. It sends no content, and submission still decides for itself. See the [support rules](phase-2/milestone-03-backend-capabilities-architecture.md#decide-support).
+`CapabilityReport` answers for a whole request shape. The lookup validates placeholder content with submission's own validators, applies each connector's fixed restrictions, and then matches evidence with the submission matcher. It sends no content, and submission still decides for itself. See the [support rules](archive/phases/phase-2/milestone-03-backend-capabilities-architecture.md#decide-support).
 
 ### Outcomes and provenance
 

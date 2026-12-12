@@ -175,6 +175,13 @@ pub(crate) fn access(profile: &ResolvedProfile) -> AccessReport {
     access::access(profile)
 }
 
+/// Qwen ACP may append the Responses route to the selected bare model ID.
+pub(crate) fn matches_model(connector: ConnectorId, requested: &str, observed: &str) -> bool {
+    observed == requested
+        || (connector == ConnectorId::QwenAcp
+            && observed.strip_suffix("(openai-responses)") == Some(requested))
+}
+
 /// Limits that evidence rows don't record. These answers never expire.
 pub(crate) fn restriction(
     profile: &ResolvedProfile,
