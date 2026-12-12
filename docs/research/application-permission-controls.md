@@ -2,7 +2,7 @@
 
 Status: Proposal
 
-A desktop app using alt-ai should let a user choose a task, see what the selected backend could access and refuse a run that needs broader permissions. This proposal compares the six profiles in [P2-M2](../phase-2/milestone-02-backend-capabilities-overview.md) using [connector evidence](../phase-1/evidence/README.md) and upstream documentation reviewed on 2026-12-12. No new provider probes were run.
+A desktop app using alt-ai should let a user choose a task, see what the selected backend could access and refuse a run that needs broader permissions. This proposal compares the six profiles in [P2-M3](../phase-2/milestone-03-backend-capabilities-overview.md) using [connector evidence](../phase-1/evidence/README.md) and upstream documentation reviewed on 2026-12-12. No new provider probes were run.
 
 ## Start with a concrete task
 
@@ -95,9 +95,9 @@ The middle column describes upstream options. The last column describes the curr
 4. **Submit and observe.** Bind consent to one request or an explicitly chosen session and its profile revision, workspace, model, tool grants and destination. Validate that binding immediately before submission. Use [operation events](../../src/api/outcome.rs) for progress and the final outcome for completion. Report tool denial, violation and uncertain execution separately. Avoid logging prompts, raw paths, credentials, arguments or results.
 5. **Change or revoke.** Stop new submissions under the old selection. Remove pending work from the app's queue. For submitted work request [cancellation](../../src/operation.rs) and wait for the outcome. Already submitted work can race cancellation and prior effects may remain. Retire the old profile revision and handles in the app. Recheck under a fresh scope before continuing. Never copy previous history into a new destination without explicit consent.
 
-### What P2-M2 could add
+### What P2-M3 could add
 
-Extend the [selected-model report](../phase-2/milestone-02-backend-capabilities-architecture.md#2-describe-what-the-selected-profile-can-do) with policy information. Keep permission to use a feature separate from proof that the feature works.
+Extend the [selected-model report](../phase-2/milestone-03-backend-capabilities-architecture.md#describe-what-the-selected-profile-can-do) with policy information. Keep permission to use a feature separate from proof that the feature works.
 
 | Information the app needs | Example answer |
 |---|---|
@@ -126,4 +126,4 @@ For a separately approved experiment, start with one provider operation that dem
 | 3. Native modes and approvals | Evaluate one scoped control at a time, starting with a disposable Codex thread or an explicitly advertised Qwen mode. | Capture the effective mode before input. With synthetic files, prove a permitted action succeeds and an unapproved action has no effect. Test stale responses, timeouts, disconnects and spillover into the next turn. |
 | 4. Stronger isolation | Compare a dedicated low-privilege worker with a disposable VM for jobs requiring direct commands or writes. Keep the app's own login, documents and secrets outside the worker's granted resources. | Verify files, network destinations, child processes, tool servers, cleanup and restart on the target Mac. Test allowed and forbidden access independently. Document anything the deployment cannot establish. |
 
-Stages 1 and 2 are the recommended starting point. Treat the app as a consumer example for P2-M2. Leave a separate app build, new native modes, tool grants, interactive approval and worker deployment as future decisions. Keep the [existing product decisions](../product-scope.md#decided--ask-before-changing) in force.
+Stages 1 and 2 are the recommended starting point. Treat the app as a consumer example for P2-M3. Leave a separate app build, new native modes, tool grants, interactive approval and worker deployment as future decisions. Keep the [existing product decisions](../product-scope.md#decided--ask-before-changing) in force.

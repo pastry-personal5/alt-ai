@@ -47,13 +47,15 @@ Find current support, architecture, and implementation plans here. See [AGENTS.m
 | [Phase 2 changelog](phase-2/changelog.md) | Owner decisions and changes to the Phase 2 plan. |
 | [P2-M1 model discovery overview](phase-2/milestone-01-model-discovery-overview.md) | Scope and completion checklist for `Client::list_models`. |
 | [P2-M1 model discovery architecture plan](phase-2/milestone-01-model-discovery-architecture.md) | Public types and how each connector lists models. |
-| [P2-M2 backend capabilities overview](phase-2/milestone-02-backend-capabilities-overview.md) | Open decisions, scope, sequence and completion checklist. |
-| [P2-M2 backend capabilities architecture plan](phase-2/milestone-02-backend-capabilities-architecture.md) | Proposed API migration, selected-model evidence, connector rules and acceptance cases. |
-| [P2-M3 capability experiments overview](phase-2/milestone-03-capability-experiments-overview.md) | Prerequisites, evidence dispositions and completion checklist for the live experiments. |
-| [P2-M3 capability experiments architecture plan](phase-2/milestone-03-capability-experiments-architecture.md) | Combined Codex recognition, retention candidates and paired measurements. |
-| [P2-M2 application permission controls](research/application-permission-controls.md) | Desktop app workflows, sandbox boundaries, task modes, tool permissions and approval options across six profiles. |
-| [P2-M2 prompt injection defenses](research/prompt-injection-defenses.md) | Separate private and public work, constrain actions and test both protection and task completion. |
-| [P2-M3 sessions and inference performance](research/session-retention-and-inference-performance.md) | Retention experiments and paired benchmarks for latency, throughput and recall. |
+| [P2-M2 model selection overview](phase-2/milestone-02-model-selection-overview.md) | Owner decisions, provider versions, sequence and completion checklist. |
+| [P2-M2 model selection architecture plan](phase-2/milestone-02-model-selection-architecture.md) | API migration, selected-model evidence, request matching and session identity. |
+| [P2-M3 capability inspection overview](phase-2/milestone-03-backend-capabilities-overview.md) | Open decisions, scope, sequence and completion checklist. |
+| [P2-M3 capability inspection architecture plan](phase-2/milestone-03-backend-capabilities-architecture.md) | Capability report, application policy, connector inspection rules and acceptance cases. |
+| [P2-M4 capability experiments overview](phase-2/milestone-04-capability-experiments-overview.md) | Prerequisites, evidence dispositions and completion checklist for the live experiments. |
+| [P2-M4 capability experiments architecture plan](phase-2/milestone-04-capability-experiments-architecture.md) | Combined Codex recognition, retention candidates and paired measurements. |
+| [P2-M3 application permission controls](research/application-permission-controls.md) | Desktop app workflows, sandbox boundaries, task modes, tool permissions and approval options across six profiles. |
+| [P2-M3 prompt injection defenses](research/prompt-injection-defenses.md) | Separate private and public work, constrain actions and test both protection and task completion. |
+| [P2-M4 sessions and inference performance](research/session-retention-and-inference-performance.md) | Retention experiments and paired benchmarks for latency, throughput and recall. |
 
 ## Phase 1 milestone plans
 
@@ -94,7 +96,7 @@ Find current support, architecture, and implementation plans here. See [AGENTS.m
 | Doc | What it covers |
 |---|---|
 | [P2-M2 backend comparison](research/backend-capabilities.md) | Snapshot of six profiles, recognition evidence, switches and improvement ideas. |
-| [P2-M2 web search comparison](research/web-search-capabilities.md) | Search availability on six profiles, provider limits and evidence of tool execution. |
+| [P2-M3 web search comparison](research/web-search-capabilities.md) | Search availability on six profiles, provider limits and evidence of tool execution. |
 | [P1-M12 CLI tool qualification architecture](archive/milestone-12-cli-tool-qualification-architecture.md) | Superseded design for Claude tool admission, launch policy, wire handling, and live qualification. |
 | [P1-M6 Codex findings](phase-1/milestone-06-codex-app-server-findings.md) | Pre-qualification startup, MCP, filesystem, web search, and process reuse results for Codex App Server. |
 | [P1-M6 Codex design notes](archive/milestone-06-codex-app-server-design-notes.md) | Earlier design rationale and the CLI supervision handoff. |

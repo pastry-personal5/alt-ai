@@ -2,7 +2,7 @@
 
 Status: Archived
 
-As of 2026-12-12, Codex is the only alt-ai connector with a verified web search opt-in, and it uses cached results. This review compares the connector code at `5c2b5cf`, existing qualification runs and upstream documentation for [P2-M2](../phase-2/milestone-02-backend-capabilities-overview.md). No new inference or provider search calls were made.
+As of 2026-12-12, Codex is the only alt-ai connector with a verified web search opt-in, and it uses cached results. This review compares the connector code at `5c2b5cf`, existing qualification runs and upstream documentation for [P2-M3](../phase-2/milestone-03-backend-capabilities-overview.md). No new inference or provider search calls were made.
 
 ## What an application can request today
 
@@ -26,7 +26,7 @@ These limits count different things. None describes the remaining allowance on a
 | [Qwen Code](https://qwenlm.github.io/qwen-code-docs/en/developers/tools/web-search/) | Eligible DashScope configurations and Qwen subscriptions can supply built-in search. Both [0.28.4](https://github.com/QwenLM/qwen-code/blob/v0.28.4/docs/developers/tools/web-search.md) and [0.29.4](https://github.com/QwenLM/qwen-code/blob/v0.29.4/docs/developers/tools/web-search.md) disable it in safe mode. | When enabled upstream, `maxPerSession` defaults to 200 calls and accepts up to 10,000. Neither alt-ai launch enables it. |
 | [Ollama](https://docs.ollama.com/capabilities/web-search) | A separate hosted `POST https://ollama.com/api/web_search` requires an Ollama API key. The application can pass results to a model through a [tool loop](https://docs.ollama.com/capabilities/tool-calling). | `max_results` defaults to five and caps results at ten per query. [Rate limits](https://ollama.com/blog/web-search) apply separately. |
 
-## Implications for P2-M2
+## Implications for P2-M3
 
 - **Permission.** Report the effective profile policy and search mode separately from model metadata. [Readiness](../../src/api/check.rs) reports a tools stage. It cannot promise that a turn will search. Keep [Codex schema, image and retained modes](../../src/connector/codex/readiness.rs) tools-off under their current qualifications.
 - **Execution.** A caller can observe `Event::Tool` for `web_search`. [Codex maps completion](../../src/connector/codex/turn.rs) to `Finished { succeeded: None }`. The [live test](../../tests/codex_live.rs) checks the tool event and final turn, without verifying the returned page. A missing event in a bounded stream is inconclusive if delivery overflowed.

@@ -1,21 +1,21 @@
-# P2-M3 architecture — Capability experiments
+# P2-M4 architecture — Capability experiments
 
 Status: Proposal
 
-Test one combined Codex workflow, two retention candidates and ways to reduce waiting. The [overview](milestone-03-capability-experiments-overview.md) gives the sequence, dispositions and completion criteria.
+Test one combined Codex workflow, two retention candidates and ways to reduce waiting. The [overview](milestone-04-capability-experiments-overview.md) gives the sequence, dispositions and completion criteria.
 
 ## 1. Qualify one combined workflow
 
 Start from the [separate Codex scopes](../phase-1/evidence/optional-capabilities.md#qualified-scope). Limit the candidate to one ephemeral tools-off turn, restricted catalog, one user message with one text part then one PNG, and JSON Schema output. Pin the model, observed version and tested effort. Do not infer a maximum image count from a successful example.
 
-1. **Before promotion**, reproduce the combined rejection with both individual capabilities verified. Confirm that preparation and Codex dispatch both use the [P2-M2 matcher](milestone-02-backend-capabilities-architecture.md#3-share-the-decision-with-submission). Test both feature permutations and a reversed part order.
+1. **Before promotion**, reproduce the combined rejection with both individual capabilities verified. Confirm that preparation and Codex dispatch both use the [P2-M2 matcher](milestone-02-model-selection-architecture.md#2-match-the-whole-request). Test both feature permutations and a reversed part order.
 2. **Script the exchange.** Inspect a single [`turn/start`](../../src/connector/codex/mod.rs) for decoded bytes, part order, `outputSchema`, model, effort and effective tool policy across launch and turn. Cover truncated images, wrong MIME, encoded overflow, rerouting, mismatched terminal, invalid final object and provisional JSON without completion.
 3. **Run the [opt-in public-client suite](../../src/runtime/tests/optional_live.rs)** with the candidate enabled only in that test. Keep prompt and schema fixed. Swap a red circle for two blue squares with no answers in text, metadata or schema. For each image, drain the event stream on one run and await only the result on another. Require the selected effective model, matching completed terminal, locally valid final object and exact color, shape and count on all four runs.
 4. **Promote only the proven combination.** Repeat the separate PNG and schema controls. A failed control invalidates the comparison. A reproducible combined failure keeps that case disabled. After success add the exact row to the normal qualification table and rerun without test-only evidence. JPEG, multi-image schema, retained and tools-enabled combinations remain unqualified.
 
 ## 2. Test retention candidates
 
-Follow the [session identity rules](milestone-02-backend-capabilities-architecture.md#4-keep-session-identity) from P2-M2.
+Follow the [session identity rules](milestone-02-model-selection-architecture.md#3-keep-session-identity) from P2-M2.
 
 Use disposable workspaces, synthetic facts and a separate test-only candidate for each [retention experiment](../research/session-retention-and-inference-performance.md#retention-opportunities-by-profile). Nothing in inspection or one-shot execution enables recording.
 
@@ -37,7 +37,7 @@ For the Codex prototype, keep the [one-shot pool](../../src/connector/codex/pool
 
 ## Acceptance cases
 
-These extend the [P2-M2 cases](milestone-02-backend-capabilities-architecture.md#acceptance-cases).
+These extend the [P2-M2 cases](milestone-02-model-selection-architecture.md#acceptance-cases).
 
 | Case | Expected result |
 |---|---|

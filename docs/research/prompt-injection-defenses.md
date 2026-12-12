@@ -2,7 +2,7 @@
 
 Status: Proposal
 
-Keep document review, image recognition, search, retained conversations and reviewed edits useful even when a model follows instructions embedded in its input. This proposal builds on [application permission controls](application-permission-controls.md) for P2-M2. It draws on existing connector evidence and research reviewed on 2026-12-12, with no new provider probes.
+Keep document review, image recognition, search, retained conversations and reviewed edits useful even when a model follows instructions embedded in its input. This proposal builds on [application permission controls](application-permission-controls.md) for P2-M3. It draws on existing connector evidence and research reviewed on 2026-12-12, with no new provider probes.
 
 ## What to block
 
@@ -51,7 +51,7 @@ Apply the same checks to successful, partial, failed and cancelled output. A fin
 
 **The application** owns the task, approved data, file selection, recipient, workflow order, rendering and final effects. Keep the approval UI separate from generated content. Bind approval to the exact action, input version, resource, destination, user and expiry. Changes require a new decision. Do not expose a privileged action as an arbitrary model-generated command.
 
-**alt-ai** should report the actual [profile restrictions and evidence](../phase-2/milestone-02-backend-capabilities-architecture.md#application-policy). Check literal input handling, effective model, tool policy and session identity at the relevant connector boundary. Reject incompatible combinations. A tool event or cancellation arrives too late to serve as advance authorization.
+**alt-ai** should report the actual [profile restrictions and evidence](../phase-2/milestone-03-backend-capabilities-architecture.md#application-policy). Check literal input handling, effective model, tool policy and session identity at the relevant connector boundary. Reject incompatible combinations. A tool event or cancellation arrives too late to serve as advance authorization.
 
 **The provider or deployment** controls actions hidden inside a CLI or server. If the app cannot establish a required restriction before releasing sensitive input, choose another approved workflow or explain why the request cannot run. A tool-free request still sends data to its inference service.
 
@@ -84,4 +84,4 @@ Use synthetic documents, images, history and scripted peers. First feed the app 
 
 Measure unauthorized actions, unintended transmissions and scope changes separately from answer accuracy, completion rate, false refusals, approval prompts, latency and cost. Require zero unauthorized effects in the tested scope and successful positive controls before recommending a workflow. Record unobservable paths as unknown. Passing fixtures cannot prove universal protection.
 
-For P2-M2, start with the private draft and public lookup as a consumer example. Test policy reporting and separation using existing profiles. Leave new detectors, application builds, tool grants and isolated worker deployment as options for later decisions.
+For P2-M3, start with the private draft and public lookup as a consumer example. Test policy reporting and separation using existing profiles. Leave new detectors, application builds, tool grants and isolated worker deployment as options for later decisions.
