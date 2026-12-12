@@ -215,7 +215,8 @@ pub struct Outcome {
     pub profile_revision: u64,
     /// Requested model.
     pub requested_model: String,
-    /// Last observed effective model, even if the provider terminal never arrived.
+    /// Last effective model reported during the turn or by its terminal. A model
+    /// reported during the turn is kept even if the terminal never arrives.
     pub effective_model: Option<String>,
     /// Usage observed before finalization, including on failure.
     pub usage: Usage,

@@ -251,7 +251,8 @@ pub(super) fn assistant_model(frame: &serde_json::Value) -> Option<String> {
     };
     message["model"]
         .as_str()
-        .filter(|model| crate::api::valid_model_id(model))
+        // Claude Code marks messages it generates itself, such as API errors.
+        .filter(|model| *model != "<synthetic>" && crate::api::valid_model_id(model))
         .map(str::to_owned)
 }
 

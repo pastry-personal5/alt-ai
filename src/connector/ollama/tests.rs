@@ -285,6 +285,16 @@ async fn stream_result(frames: &str) -> crate::Outcome {
 }
 
 #[tokio::test]
+async fn interrupted_text_turn_keeps_the_reported_model() {
+    let frame = "{\"model\":\"effective\",\"message\":{\"content\":\"partial\"}}\n";
+    let outcome = stream_result(frame).await;
+    assert_eq!(outcome.status, FinalStatus::Uncertain);
+    assert_eq!(outcome.provider_status, None);
+    assert_eq!(outcome.text, "partial");
+    assert_eq!(outcome.effective_model.as_deref(), Some("effective"));
+}
+
+#[tokio::test]
 async fn handles_all_ollama_frame_types_without_partial_malformed_records() {
     let combined = concat!(
         "\r\n \t\n",
@@ -1822,6 +1832,7 @@ fn ollama_image_output_requires_a_consistent_reported_model() {
     let mut chat = OllamaExchange {
         state: ChatState::Closed,
         required_model: Some("qualified".into()),
+        reported_model: None,
         model_unverified: false,
         operation_id: 1,
         error_body_limit: 1024,

@@ -243,6 +243,7 @@ impl Connector for Ollama {
             Ok(Box::new(OllamaExchange {
                 state: ChatState::Ready(endpoint.post("chat", body)),
                 required_model: has_image.then_some(turn.model),
+                reported_model: None,
                 model_unverified: false,
                 operation_id: turn.operation_id,
                 error_body_limit: limits.record_bytes.min(limits.wire_bytes),
@@ -448,6 +449,7 @@ enum ChatState {
 struct OllamaExchange {
     state: ChatState,
     required_model: Option<String>,
+    reported_model: Option<String>,
     model_unverified: bool,
     operation_id: u64,
     error_body_limit: usize,
@@ -520,10 +522,15 @@ impl OllamaExchange {
             let model = field(&frame["model"], Value::as_str)?;
             let reason = field(&frame["done_reason"], Value::as_str)?;
             let done = field(&frame["done"], Value::as_bool)?.unwrap_or(false);
+            // The terminal record carries the model of a final frame.
+            if !done
+                && let Some(observed) =
+                    model.filter(|id| self.reported_model.as_deref() != Some(*id))
+            {
+                self.reported_model = Some(observed.to_owned());
+                records.push(ConnectorEventKind::Model(observed.to_owned()));
+            }
             if let Some(expected) = self.required_model.as_deref() {
-                if !done && let Some(observed) = model.filter(|id| *id != expected) {
-                    records.push(ConnectorEventKind::Model(observed.to_owned()));
-                }
                 self.model_unverified |= (done || model.is_some()) && model != Some(expected);
             }
             let thinking = field(&message["thinking"], Value::as_str)?;

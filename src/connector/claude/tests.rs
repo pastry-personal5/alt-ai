@@ -229,6 +229,30 @@ async fn schema_admission_is_scoped_and_final_output_is_validated() {
         assert!(outcome.diagnostics.contains(&Diagnostic::ModelUnavailable));
         assert_eq!(outcome.structured, None);
     }
+    let api_error = json!({
+        "type": "assistant", "session_id": "session", "message": {
+            "model": "<synthetic>", "content": [{"type": "text", "text": "API Error"}]
+        }
+    });
+    let limited = json!({
+        "type": "result", "session_id": "session", "terminal_reason": "api_error",
+        "is_error": true, "api_error_status": 429
+    });
+    fs::write(
+        dirs.second.join("replay"),
+        format!("{init}\n{api_error}\n{limited}\n"),
+    )
+    .unwrap();
+    let outcome = client
+        .run(profile.clone(), schema_request())
+        .await
+        .unwrap()
+        .result()
+        .await;
+    assert_eq!(outcome.status, FinalStatus::Failed);
+    assert_eq!(outcome.diagnostics, [Diagnostic::RateLimited]);
+    assert_eq!(outcome.effective_model.as_deref(), Some(SCHEMA_MODEL));
+    assert_eq!(outcome.structured, None);
     fs::write(dirs.second.join("replay"), format!("{init}\n{terminal}\n")).unwrap();
     let outcome = client
         .run(profile.clone(), schema_request())
