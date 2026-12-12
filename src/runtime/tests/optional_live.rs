@@ -319,3 +319,36 @@ const BLUE: &[u8] = &[
     224, 73, 176, 58, 75, 252, 46, 110, 254, 205, 142, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96,
     130,
 ];
+
+#[tokio::test]
+#[ignore = "requires Codex App Server login and uses one low-effort live turn"]
+async fn codex_model_list_and_selection_live() {
+    let dirs = FixtureDirs::new();
+    // A different profile model proves the listed override selects the turn's model.
+    let mut profile = codex_profile(&dirs, false);
+    profile.model = "gpt-6-luna".into();
+    let client = Client::new();
+    let models = client.list_models(&profile).await.unwrap();
+    assert!(
+        models.iter().any(|model| model.model == profile.model),
+        "{models:?}"
+    );
+    let luna = models
+        .iter()
+        .find(|model| model.model == "gpt-5.6-luna")
+        .expect("listed live model");
+    let crate::ModelReasoning::Codex { supported, .. } = &luna.reasoning else {
+        panic!("{luna:?}");
+    };
+    assert!(supported.contains(&ReasoningEffort::Low), "{luna:?}");
+    let request = Request {
+        options: ProviderOptions::Codex {
+            model: Some(luna.model.clone()),
+            reasoning_effort: Some(ReasoningEffort::Low),
+        },
+        ..Request::text("Reply with the single word SYNTHETIC.")
+    };
+    let outcome = client.run(profile, request).await.unwrap().result().await;
+    assert_eq!(outcome.status, FinalStatus::Completed, "{outcome:?}");
+    assert_eq!(outcome.effective_model.as_deref(), Some("gpt-5.6-luna"));
+}

@@ -2069,3 +2069,45 @@ async fn local_reply_ceiling_counts_every_chunk() {
             .unwrap();
     }
 }
+
+#[tokio::test]
+async fn lists_tagged_models_without_reasoning_levels() {
+    let (listener, profile) = peer().await;
+    let server = async {
+        let mut socket = accept(&listener).await;
+        let call = socket.call().await.unwrap();
+        assert_eq!(call.line, "GET /proxy/api/tags HTTP/1.1");
+        socket
+            .reply(
+                200,
+                r#"{"models":[{"model":"first:latest","name":"first:latest"},{"name":"second"},{"model":""}]}"#,
+            )
+            .await;
+    };
+    let client = Client::new();
+    let (_, models) = tokio::join!(server, client.list_models(&profile));
+    assert_eq!(
+        models
+            .unwrap()
+            .into_iter()
+            .map(|model| (model.model, model.reasoning))
+            .collect::<Vec<_>>(),
+        [
+            ("first:latest".to_owned(), ModelReasoning::Unreported),
+            ("second".to_owned(), ModelReasoning::Unreported),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn model_list_fails_on_an_error_status() {
+    let (listener, profile) = peer().await;
+    let server = async {
+        let mut socket = accept(&listener).await;
+        socket.call().await.unwrap();
+        socket.reply(500, "{}").await;
+    };
+    let client = Client::new();
+    let (_, models) = tokio::join!(server, client.list_models(&profile));
+    assert_eq!(models, Err(Error::ModelListUnavailable));
+}

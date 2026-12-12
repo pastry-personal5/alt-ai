@@ -61,6 +61,8 @@ pub enum Error {
     SessionScopeMismatch,
     /// Session creation or resumption failed.
     SessionUnavailable,
+    /// The connector can't list models, or the provider didn't return a list.
+    ModelListUnavailable,
 }
 
 impl fmt::Display for Error {
@@ -75,6 +77,7 @@ impl fmt::Display for Error {
             Self::QueueFull => f.write_str("connector queue is full"),
             Self::SessionScopeMismatch => f.write_str("native session scope mismatch"),
             Self::SessionUnavailable => f.write_str("native session unavailable"),
+            Self::ModelListUnavailable => f.write_str("model list unavailable"),
         }
     }
 }

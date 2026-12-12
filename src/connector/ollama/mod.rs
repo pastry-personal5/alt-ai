@@ -1,7 +1,7 @@
 use crate::{
     Capability, CapabilityStatus, CheckReport, ConnectorConfig, ConnectorId, CredentialResolver,
-    Diagnostic, Error, FinalStatus, OllamaConfig, OutputMode, Part, ProviderOptions,
-    ProviderTimings, Role, StageStatus, Usage,
+    Diagnostic, Error, FinalStatus, ModelInfo, ModelReasoning, OllamaConfig, OutputMode, Part,
+    ProviderOptions, ProviderTimings, Role, StageStatus, Usage,
     connector::{
         Connector, ConnectorCheck, ConnectorEvent, ConnectorEventKind, Exchange, SessionSetup,
         Task, Turn,
@@ -303,6 +303,46 @@ impl Connector for Ollama {
 
     fn session(&self, _: SessionSetup) -> Task<'_, Result<String, Error>> {
         Box::pin(async { Err(Error::SessionUnavailable) })
+    }
+
+    // Local-only profiles take no model override, so they don't list.
+    fn models<'a>(
+        &'a self,
+        profile: &'a ResolvedProfile,
+    ) -> Task<'a, Result<Vec<ModelInfo>, Error>> {
+        Box::pin(async move {
+            if !matches!(profile.profile.config, ConnectorConfig::Ollama(_)) {
+                return Err(Error::ModelListUnavailable);
+            }
+            let endpoint = self
+                .endpoint(profile)
+                .await
+                .map_err(|_| Error::ModelListUnavailable)?;
+            let mut response = endpoint
+                .request(reqwest::Method::GET, "tags")
+                .send()
+                .await
+                .map_err(|_| Error::ModelListUnavailable)?;
+            if response.status() != StatusCode::OK {
+                return Err(Error::ModelListUnavailable);
+            }
+            let tags = http_json(&mut response, endpoint.wire_limit)
+                .await
+                .map_err(|_| Error::ModelListUnavailable)?;
+            let entries = tags["models"]
+                .as_array()
+                .ok_or(Error::ModelListUnavailable)?;
+            Ok(entries
+                .iter()
+                .filter_map(|entry| entry["model"].as_str().or_else(|| entry["name"].as_str()))
+                .filter(|model| !model.is_empty())
+                .map(|model| ModelInfo {
+                    model: model.to_owned(),
+                    display_name: None,
+                    reasoning: ModelReasoning::Unreported,
+                })
+                .collect())
+        })
     }
 }
 

@@ -234,3 +234,37 @@ impl fmt::Debug for OutputMode {
         })
     }
 }
+
+/// A model reported by a profile's connector.
+#[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub struct ModelInfo {
+    /// Value for the model field of the matching [`ProviderOptions`] variant.
+    pub model: String,
+    /// Name the provider shows for the model, when reported.
+    pub display_name: Option<String>,
+    /// Reasoning levels the model accepts.
+    pub reasoning: ModelReasoning,
+}
+
+/// Reasoning levels a listed model accepts, typed for its [`ProviderOptions`] variant.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum ModelReasoning {
+    /// The provider reports no settable levels.
+    #[default]
+    Unreported,
+    /// Levels for [`ProviderOptions::Codex`]. Levels that [`ReasoningEffort`]
+    /// can't express, such as `max` and `ultra`, are left out.
+    Codex {
+        /// Accepted levels.
+        supported: Vec<ReasoningEffort>,
+        /// The provider's default level, when it is one of `supported`.
+        default: Option<ReasoningEffort>,
+    },
+    /// Levels for [`ProviderOptions::Claude`]. Empty when the model takes no effort setting.
+    Claude {
+        /// Accepted levels.
+        supported: Vec<ClaudeReasoningEffort>,
+    },
+}

@@ -825,3 +825,75 @@ async fn qwen_text_live_cancellation() {
     assert_eq!(outcome.provider_status, Some(FinalStatus::Cancelled));
     crate::testing::assert_live_process_groups_cleaned(&dirs);
 }
+
+#[tokio::test]
+async fn lists_available_models_from_a_new_session_without_a_prompt() {
+    let dirs = FixtureDirs::new();
+    let init = STARTUP.lines().next().unwrap();
+    let session = r#"{"jsonrpc":"2.0","id":2,"result":{"sessionId":"session","models":{"currentModelId":"fixture-model(openai-responses)","availableModels":[{"modelId":"fixture-model(openai-responses)","name":"Fixture"},{"modelId":"fixture-model","name":"Duplicate"},{"modelId":"other(openai)","name":"Rejected suffix"},{"modelId":"plain","name":"Plain"},{"name":"malformed"}]}}}"#;
+    let script = format!(
+        r#"
+        IFS= read -r request
+        printf '%s\n' '{init}'
+        IFS= read -r request
+        printf '%s\n' "$request" > session
+        printf '%s\n' '{session}'
+        cat > rest
+    "#
+    );
+    let profile = profile(&dirs, ConnectorConfig::Qwen, &executable(&dirs, &script));
+    let models = Client::new().list_models(&profile).await.unwrap();
+    assert_eq!(
+        models
+            .iter()
+            .map(|model| (
+                model.model.as_str(),
+                model.display_name.as_deref(),
+                &model.reasoning
+            ))
+            .collect::<Vec<_>>(),
+        [
+            (
+                "fixture-model",
+                Some("Fixture"),
+                &ModelReasoning::Unreported
+            ),
+            ("plain", Some("Plain"), &ModelReasoning::Unreported),
+        ]
+    );
+    let session: Value =
+        serde_json::from_str(&fs::read_to_string(dirs.second.join("session")).unwrap()).unwrap();
+    assert_eq!(session["method"], "session/new");
+    assert_eq!(
+        fs::read_to_string(dirs.second.join("rest")).unwrap_or_default(),
+        ""
+    );
+}
+
+#[tokio::test]
+async fn headless_qwen_cannot_list_models() {
+    let dirs = FixtureDirs::new();
+    let profile = profile(
+        &dirs,
+        ConnectorConfig::QwenHeadless,
+        &executable(&dirs, "touch started"),
+    );
+    assert_eq!(
+        Client::new().list_models(&profile).await,
+        Err(Error::ModelListUnavailable)
+    );
+    assert!(!dirs.second.join("started").exists());
+}
+
+#[tokio::test]
+#[ignore = "requires a configured Qwen CLI; sends no prompt"]
+async fn qwen_model_list_live() {
+    let dirs = FixtureDirs::new();
+    let profile = live_profile(&dirs);
+    let models = Client::new().list_models(&profile).await.unwrap();
+    crate::testing::assert_live_process_groups_cleaned(&dirs);
+    assert!(
+        models.iter().any(|model| model.model == profile.model),
+        "{models:?}"
+    );
+}

@@ -23,6 +23,7 @@ Find current support, architecture, and implementation plans here. See [AGENTS.m
 | [architecture.md](architecture.md) | Consolidated 1.0.0 software architecture, public contract, connector boundaries, lifecycle, security, and evidence strategy. |
 | [roadmap.md](roadmap.md) | Phase order and status. |
 | [Phase 1 plan](phase-1/phase-1.md) | Milestone order, status, prerequisites, and exit gates. |
+| [Phase 2 plan](phase-2/phase-2.md) | Model discovery goal, exit criteria, and milestones. |
 | [Development process](development-process.md) | Phase and milestone status, plan formats, and completion criteria. |
 | [Contribution guide](contribution-guide.md) | Rust setup, Cargo validation, and commit conventions. |
 
@@ -38,6 +39,14 @@ Find current support, architecture, and implementation plans here. See [AGENTS.m
 | [Codex evidence](phase-1/evidence/codex.md) | Codex App Server probes and capability scope. |
 | [P1-M7 optional capability evidence](phase-1/evidence/optional-capabilities.md) | Qualified schema, PNG, and retained-session scopes and disabled candidates. |
 | [Offline fixture inventory](phase-1/evidence/offline-fixtures.md) | Deterministic tests and sanitized fixtures for the runtime and connectors. |
+
+## Phase 2 milestone plans
+
+| Doc | What it covers |
+|---|---|
+| [Phase 2 changelog](phase-2/changelog.md) | Owner decisions and changes to the Phase 2 plan. |
+| [P2-M1 model discovery overview](phase-2/milestone-01-model-discovery-overview.md) | Scope and completion checklist for `Client::list_models`. |
+| [P2-M1 model discovery architecture plan](phase-2/milestone-01-model-discovery-architecture.md) | Public types and how each connector lists models. |
 
 ## Phase 1 milestone plans
 

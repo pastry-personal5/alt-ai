@@ -92,6 +92,22 @@ impl Client {
         checked.report
     }
 
+    /// Lists the models the profile's connector reports, and the reasoning
+    /// levels each accepts.
+    ///
+    /// Like [`Client::check`], this skips admission and runs within the
+    /// profile's startup limit. It sends no prompt. Returns
+    /// [`Error::InvalidProfile`] for an invalid profile and
+    /// [`Error::ModelListUnavailable`] when the connector can't list models or
+    /// the provider fails.
+    pub async fn list_models(&self, profile: &Profile) -> Result<Vec<ModelInfo>, Error> {
+        let profile = ResolvedProfile::resolve(profile)?;
+        let connector = self.connector(&profile)?;
+        timeout(profile.profile.limits.startup, connector.models(&profile))
+            .await
+            .map_err(|_| Error::ModelListUnavailable)?
+    }
+
     /// Submits a one-shot request and returns its single operation handle.
     pub async fn run(&self, profile: Profile, request: Request) -> Result<Operation, Error> {
         let received = Instant::now();

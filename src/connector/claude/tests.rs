@@ -2106,3 +2106,68 @@ async fn reconciles_correlated_headless_command_rejection() {
         assert_eq!(outcome.diagnostics, [Diagnostic::InvalidTerminal]);
     }
 }
+
+#[tokio::test]
+async fn claude_lists_models_from_initialize_without_a_prompt() {
+    let dirs = FixtureDirs::new();
+    let response = r#"{"type":"control_response","response":{"subtype":"success","request_id":"models","response":{"account":{"email":"redacted"},"models":[{"value":"default","displayName":"Default"},{"value":"sonnet","displayName":"Sonnet","supportsEffort":true,"supportedEffortLevels":["low","max","future"]},{"value":"claude-haiku-fixture","displayName":"Haiku"},{"displayName":"malformed"}]}}}"#;
+    let script = format!(
+        r#"
+        printf '%s\n' "$@" > args
+        IFS= read -r request
+        printf '%s\n' "$request" > request
+        printf '%s\n' '{INIT}' '{response}'
+        cat > rest
+        "#
+    );
+    let profile = profile(&dirs, crate::testing::claude, &executable(&dirs, &script));
+    let models = Client::new().list_models(&profile).await.unwrap();
+    assert_eq!(
+        models,
+        [
+            ModelInfo {
+                model: "sonnet".into(),
+                display_name: Some("Sonnet".into()),
+                reasoning: ModelReasoning::Claude {
+                    supported: vec![ClaudeReasoningEffort::Low, ClaudeReasoningEffort::Max],
+                },
+            },
+            ModelInfo {
+                model: "claude-haiku-fixture".into(),
+                display_name: Some("Haiku".into()),
+                reasoning: ModelReasoning::Claude { supported: vec![] },
+            },
+        ]
+    );
+    let args = fs::read_to_string(dirs.second.join("args")).unwrap();
+    assert!(args.contains("--input-format\nstream-json\n"), "{args}");
+    assert!(args.contains("--restricted\n") && args.contains("--strict-mcp-config\n"));
+    let request: Value =
+        serde_json::from_str(&fs::read_to_string(dirs.second.join("request")).unwrap()).unwrap();
+    assert_eq!(request["request"]["subtype"], "initialize");
+    // Nothing follows the control request: no prompt reached the CLI.
+    assert_eq!(
+        fs::read_to_string(dirs.second.join("rest")).unwrap_or_default(),
+        ""
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires a logged-in Claude CLI; sends no prompt"]
+async fn claude_model_list_live() {
+    let dirs = FixtureDirs::new();
+    let mut profile = crate::testing::live_profile("CLAUDE", crate::testing::claude, &dirs);
+    let ConnectorConfig::Claude(ClaudeConfig { cli, .. }) = &mut profile.config else {
+        unreachable!()
+    };
+    crate::testing::record_live_processes(&dirs, cli);
+    let models = Client::new().list_models(&profile).await.unwrap();
+    crate::testing::assert_live_process_groups_cleaned(&dirs);
+    assert!(
+        models
+            .iter()
+            .any(|model| matches!(&model.reasoning, ModelReasoning::Claude { supported } if !supported.is_empty())),
+        "{models:?}"
+    );
+    assert!(models.iter().all(|model| model.model != "default"));
+}

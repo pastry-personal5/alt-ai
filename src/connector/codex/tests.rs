@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
-    CliConfig, CliPolicy, Client, CodexConfig, ConnectorConfig, Event, Limits, Profile,
-    ReasoningEffort, Request, testing::FixtureDirs,
+    CliConfig, CliPolicy, Client, CodexConfig, ConnectorConfig, Event, Limits, ModelReasoning,
+    Profile, ReasoningEffort, Request, testing::FixtureDirs,
 };
 use std::{collections::BTreeMap, os::unix::process::ExitStatusExt, process::ExitStatus};
 use tokio::{
@@ -12,6 +12,7 @@ use tokio::{
 struct Peer {
     incoming: BufReader<ReadHalf<DuplexStream>>,
     outgoing: WriteHalf<DuplexStream>,
+    catalog: bool,
 }
 
 impl Peer {
@@ -145,7 +146,7 @@ impl Peer {
 
 fn fixture() -> (Codex, mpsc::UnboundedReceiver<Peer>) {
     let (send, recv) = mpsc::unbounded_channel();
-    let launch: Arc<Launch> = Arc::new(move |profile: &ResolvedProfile, _: &str| {
+    let launch: Arc<Launch> = Arc::new(move |profile: &ResolvedProfile, model: Option<&str>| {
         let args = policy::launch_args(profile, None);
         assert!(args.starts_with(&["app-server".into(), "--listen".into(), "stdio://".into()]));
         let (client, server) = tokio::io::duplex(1024);
@@ -154,6 +155,7 @@ fn fixture() -> (Codex, mpsc::UnboundedReceiver<Peer>) {
         send.send(Peer {
             incoming: BufReader::new(input_from_client),
             outgoing,
+            catalog: model.is_some(),
         })
         .ok()
         .unwrap();
@@ -796,7 +798,7 @@ async fn worker_rejects_unmatched_responses_and_keeps_notifications() {
     let dirs = FixtureDirs::new();
     let (connector, mut launches) = fixture();
     let profile = ResolvedProfile::resolve(&profile(&dirs)).unwrap();
-    let mut worker = (connector.launch)(&profile, &profile.profile.model)
+    let mut worker = (connector.launch)(&profile, Some(&profile.profile.model))
         .await
         .unwrap();
     let mut peer = launches.recv().await.unwrap();
@@ -1396,7 +1398,7 @@ async fn worker_writes_large_prompt_while_reading_notifications() {
     let dirs = FixtureDirs::new();
     let (connector, mut launches) = fixture();
     let profile = ResolvedProfile::resolve(&profile(&dirs)).unwrap();
-    let mut worker = (connector.launch)(&profile, &profile.profile.model)
+    let mut worker = (connector.launch)(&profile, Some(&profile.profile.model))
         .await
         .unwrap();
     let mut peer = launches.recv().await.unwrap();
@@ -1507,7 +1509,7 @@ async fn pool_enforces_idle_capacity_and_deadline() {
             profile.revision = if same_key { 0 } else { revision as u64 };
             let key = work(&profile, Request::text("synthetic")).worker_key();
             let profile = ResolvedProfile::resolve(&profile).unwrap();
-            let mut worker = (connector.launch)(&profile, &profile.profile.model)
+            let mut worker = (connector.launch)(&profile, Some(&profile.profile.model))
                 .await
                 .unwrap();
             let mut peer = launches.recv().await.unwrap();
@@ -2163,7 +2165,7 @@ async fn codex_preserves_inline_image_order_and_enforces_the_encoded_limit() {
         ])
     );
     let (connector, _launches) = fixture();
-    let worker = (connector.launch)(&work.profile, &work.model)
+    let worker = (connector.launch)(&work.profile, Some(&work.model))
         .await
         .unwrap();
     let frame_bytes = json!({"id":1,"method":"turn/start","params":params})
@@ -2349,5 +2351,78 @@ async fn codex_schema_validates_the_completed_item_independently_of_streamed_tex
     assert_eq!(outcome.status, FinalStatus::Completed);
     assert_eq!(outcome.structured, Some(json!(42)));
     drop(client);
+    provider.await.unwrap();
+}
+
+#[tokio::test]
+async fn codex_lists_models_without_the_catalog_or_a_turn() {
+    let dirs = FixtureDirs::new();
+    let (connector, mut launches) = fixture();
+    let client = Client::test_connector(connector);
+    let provider = tokio::spawn(async move {
+        let mut peer = launches.recv().await.unwrap();
+        assert!(!peer.catalog);
+        peer.initialize("alt-ai/0.172.0").await;
+        let models = peer.expect("model/list").await;
+        peer.reply(
+            &models,
+            json!({"data":[{"model":"first","displayName":"First",
+                "supportedReasoningEfforts":[{"reasoningEffort":"low"},{"reasoningEffort":"xhigh"},
+                    {"reasoningEffort":"ultra"}],"defaultReasoningEffort":"ultra"},
+                {"displayName":"malformed"}],"nextCursor":"next"}),
+        )
+        .await;
+        let models = peer.expect("model/list").await;
+        assert_eq!(models["params"]["cursor"], "next");
+        peer.reply(
+            &models,
+            json!({"data":[{"model":"second","supportedReasoningEfforts":[{"reasoningEffort":"medium"}],
+                "defaultReasoningEffort":"medium"}],"nextCursor":null}),
+        )
+        .await;
+        peer.closed().await;
+    });
+    let models = client.list_models(&profile(&dirs)).await.unwrap();
+    provider.await.unwrap();
+    assert_eq!(
+        models,
+        [
+            ModelInfo {
+                model: "first".into(),
+                display_name: Some("First".into()),
+                reasoning: ModelReasoning::Codex {
+                    supported: vec![ReasoningEffort::Low, ReasoningEffort::ExtraHigh],
+                    default: None,
+                },
+            },
+            ModelInfo {
+                model: "second".into(),
+                display_name: None,
+                reasoning: ModelReasoning::Codex {
+                    supported: vec![ReasoningEffort::Medium],
+                    default: Some(ReasoningEffort::Medium),
+                },
+            },
+        ]
+    );
+}
+
+#[tokio::test]
+async fn codex_model_list_fails_on_a_failed_page() {
+    let dirs = FixtureDirs::new();
+    let (connector, mut launches) = fixture();
+    let client = Client::test_connector(connector);
+    let provider = tokio::spawn(async move {
+        let mut peer = launches.recv().await.unwrap();
+        peer.initialize("alt-ai/0.172.0").await;
+        let models = peer.expect("model/list").await;
+        peer.send(json!({"id":models["id"],"error":{"code":-32603,"message":"failed"}}))
+            .await;
+        peer.closed().await;
+    });
+    assert_eq!(
+        client.list_models(&profile(&dirs)).await,
+        Err(Error::ModelListUnavailable)
+    );
     provider.await.unwrap();
 }

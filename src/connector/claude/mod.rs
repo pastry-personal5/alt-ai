@@ -3,7 +3,8 @@
 use super::cli::{ProfileRules, join_prompt, overlaps_login, resolve_cli, restrict_cli};
 use crate::{
     Capability, CheckReport, ClaudeConfig, ClaudeReasoningEffort, ConnectorId, Diagnostic, Error,
-    FinalStatus, OutputMode, Part, ProviderOptions, Request, StageStatus, ToolStatus,
+    FinalStatus, ModelInfo, ModelReasoning, OutputMode, Part, ProviderOptions, Request,
+    StageStatus, ToolStatus,
     connector::cli::{ProvenTools, Version, check_tools, tool_stage},
     connector::cli::{account_prompt, joined_prompt, prompt_start},
     connector::{
@@ -187,6 +188,93 @@ impl Connector for Claude {
     fn session(&self, _: SessionSetup) -> Task<'_, Result<String, Error>> {
         Box::pin(async { Err(Error::SessionUnavailable) })
     }
+
+    fn models<'a>(
+        &'a self,
+        profile: &'a ResolvedProfile,
+    ) -> Task<'a, Result<Vec<ModelInfo>, Error>> {
+        Box::pin(list_models(profile))
+    }
+}
+
+/// Reads the model list from the stream-json `initialize` control response.
+/// Sends no prompt.
+async fn list_models(profile: &ResolvedProfile) -> Result<Vec<ModelInfo>, Error> {
+    let limits = &profile.profile.limits;
+    let settings = json!({"permissions":{"blockReadsOutsideWorkingDirectories":true}});
+    let mut args = arguments(
+        &profile.profile.model,
+        config(profile),
+        &settings,
+        &Request::text(""),
+    );
+    let format = args
+        .iter()
+        .position(|arg| arg == "--input-format")
+        .expect("input format argument");
+    args[format + 1] = "stream-json".into();
+    let mut pipe = CliPipe::spawn(launch(profile, &environment()), &args)
+        .map_err(|_| Error::ModelListUnavailable)?;
+    pipe.queue_prompt(
+        b"{\"type\":\"control_request\",\"request_id\":\"models\",\"request\":{\"subtype\":\"initialize\"}}\n"
+            .to_vec(),
+    );
+    let listed = tokio::time::timeout(limits.startup * 3 / 4, async {
+        while let Ok(Some(line)) = pipe.next().await {
+            let Ok(record) = serde_json::from_slice::<Value>(&line) else {
+                continue;
+            };
+            let response = &record["response"];
+            if record["type"] == "control_response" && response["request_id"] == "models" {
+                return (response["subtype"] == "success")
+                    .then(|| {
+                        response["response"]["models"]
+                            .as_array()
+                            .map(|m| claude_models(m))
+                    })
+                    .flatten();
+            }
+        }
+        None
+    })
+    .await
+    .ok()
+    .flatten();
+    let budget = limits.cleanup.default / 2;
+    let _ = pipe.shutdown(budget).await;
+    listed.ok_or(Error::ModelListUnavailable)
+}
+
+fn claude_models(entries: &[Value]) -> Vec<ModelInfo> {
+    entries
+        .iter()
+        .filter_map(|entry| {
+            // `default` is a picker entry, not a `--model` value; its target is listed too.
+            let model = entry["value"]
+                .as_str()
+                .filter(|value| !value.is_empty() && *value != "default")?;
+            let supported = entry["supportedEffortLevels"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|level| {
+                    Some(match level.as_str()? {
+                        "low" => ClaudeReasoningEffort::Low,
+                        "medium" => ClaudeReasoningEffort::Medium,
+                        "high" => ClaudeReasoningEffort::High,
+                        "xhigh" => ClaudeReasoningEffort::ExtraHigh,
+                        "max" => ClaudeReasoningEffort::Max,
+                        _ => return None,
+                    })
+                })
+                .collect();
+            Some(ModelInfo {
+                model: model.to_owned(),
+                display_name: entry["displayName"].as_str().map(str::to_owned),
+                reasoning: ModelReasoning::Claude { supported },
+            })
+        })
+        .collect()
 }
 
 async fn check_profile(profile: &ResolvedProfile, proven: &ProvenTools) -> ConnectorCheck {

@@ -173,6 +173,32 @@ For a stop button, keep the operation handle and call `operation.cancel().await`
 
 Claude Code requires a matching result, a complete stream, and a zero exit code to report `Completed`. An unexpected tool result triggers `ToolViolation` unless the CLI confirms that the tool was unavailable. A reported denial adds `ToolDenied`. Both the tools-off and managed-tools profiles reject a nonempty alt-ai `allowed_tools` set with `ToolUnavailable` before Claude receives the prompt. [Claude profile support](phase-1/evidence/README.md#built-in-connector-support).
 
+## List and choose models
+
+`Client::list_models` returns the models a profile's connector reports and the reasoning levels each accepts. It sends no prompt and, like `check`, runs within the profile's startup limit. Pass `ModelInfo::model` and one of its levels back through the matching `ProviderOptions` variant:
+
+```rust,ignore
+let models = client.list_models(&profile).await?;
+let choice = &models[0];
+let reasoning_effort = match &choice.reasoning {
+    ModelReasoning::Codex { supported, default } => default.or(supported.first().copied()),
+    _ => None,
+};
+let request = Request {
+    options: ProviderOptions::Codex { model: Some(choice.model.clone()), reasoning_effort },
+    ..Request::text("Hello")
+};
+```
+
+| Connector | Models | Reasoning levels | Live-tested |
+|---|---|---|---|
+| Codex | App Server `model/list` | `ModelReasoning::Codex`. Levels `ReasoningEffort` can't express, such as `max` and `ultra`, are left out. | Codex 0.172.0 |
+| Claude Code | The CLI's `initialize` response. The `default` picker entry is left out. | `ModelReasoning::Claude`. Empty for models without an effort setting. | Claude Code 2.1.340 (listing) |
+| Qwen Code ACP | `availableModels` from a new ACP session, as bare model IDs. IDs with a provider suffix other than `(openai-responses)` are left out, because the connector can't select them. | `Unreported`. Qwen has no reasoning setting. | No, offline tests only |
+| Ollama | `/api/tags` | `Unreported`. Use `think` in `ProviderOptions::Ollama`. | No, offline tests only |
+
+Qwen headless and local-only Ollama profiles return `Error::ModelListUnavailable`, as does a provider that fails to answer.
+
 ## Optional capabilities
 
 Use `Client::check` and the [support matrix](phase-1/evidence/README.md#optional-capability-evidence) to select a qualified profile. Submission checks the specific combination of model, optional features, and session mode. `check()` runs no live cancellation probe, so it reports `Capability::Cancellation` as `Unknown` on every connector. See the [Cancellation column](phase-1/evidence/README.md#built-in-connector-support) for live evidence.
@@ -204,7 +230,7 @@ Use `Client::check` and the [support matrix](phase-1/evidence/README.md#optional
 
 `ConnectorId` retains the existing built-in variants. The `transport` field in `CheckReport` still reports transport compatibility. Outcome debug output and operation tracing use the `connector` label for connector provenance.
 
-Use a wildcard arm when matching a non-exhaustive enum from an application. This applies to `Provider`, `ConnectorId`, `ConnectorConfig`, `ProviderOptions`, `ClaudeReasoningEffort`, `Capability`, `Diagnostic`, `Error`, `Event`, `ToolStatus`, and `FinalStatus`.
+Use a wildcard arm when matching a non-exhaustive enum from an application. This applies to `Provider`, `ConnectorId`, `ConnectorConfig`, `ProviderOptions`, `ClaudeReasoningEffort`, `ModelReasoning`, `Capability`, `Diagnostic`, `Error`, `Event`, `ToolStatus`, and `FinalStatus`.
 
 ```rust
 use alt_ai::ConnectorId;

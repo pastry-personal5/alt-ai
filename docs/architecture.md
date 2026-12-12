@@ -52,6 +52,7 @@ impl Client {
     fn new() -> Self;
     fn with_credentials(resolver: std::sync::Arc<dyn CredentialResolver>) -> Self;
     async fn check(&self, profile: &Profile) -> CheckReport;
+    async fn list_models(&self, profile: &Profile) -> Result<Vec<ModelInfo>, Error>;
     async fn run(&self, profile: Profile, request: Request) -> Result<Operation, Error>;
     async fn start_session(&self, profile: Profile, options: SessionOptions)
         -> Result<Session, Error>;

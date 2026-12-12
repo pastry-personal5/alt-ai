@@ -3,7 +3,8 @@
 use super::cli::{ProfileRules, resolve_cli, restrict_cli};
 use crate::CliConfig;
 use crate::{
-    CheckReport, ConnectorConfig, ConnectorId, Diagnostic, Error, FinalStatus, StageStatus,
+    CheckReport, ConnectorConfig, ConnectorId, Diagnostic, Error, FinalStatus, ModelInfo,
+    ModelReasoning, StageStatus,
     connector::cli::Version,
     connector::cli::{account_prompt, joined_prompt},
     connector::{
@@ -274,6 +275,67 @@ impl Connector for Qwen {
     fn session(&self, _: SessionSetup) -> Task<'_, Result<String, Error>> {
         Box::pin(async { Err(Error::SessionUnavailable) })
     }
+
+    fn models<'a>(
+        &'a self,
+        profile: &'a ResolvedProfile,
+    ) -> Task<'a, Result<Vec<ModelInfo>, Error>> {
+        Box::pin(async move {
+            let ConnectorConfig::Qwen(cli) = &profile.profile.config else {
+                return Err(Error::ModelListUnavailable);
+            };
+            let cwd = cli.workspace.to_str().ok_or(Error::ModelListUnavailable)?;
+            let mut pipe = CliPipe::spawn(
+                launch(profile, &environment(profile)),
+                &arguments(&profile.profile.model),
+            )
+            .map_err(|_| Error::ModelListUnavailable)?;
+            // An ephemeral session reports the configured models. No prompt is sent.
+            let listed = tokio::time::timeout(profile.profile.limits.startup * 3 / 4, async {
+                initialize(&mut pipe).await.ok()?;
+                let session = request(
+                    &mut pipe,
+                    2,
+                    "session/new",
+                    json!({"cwd":cwd,"mcpServers":[]}),
+                )
+                .await
+                .ok()?;
+                session["models"]["availableModels"]
+                    .as_array()
+                    .map(|entries| qwen_models(entries))
+            })
+            .await
+            .ok()
+            .flatten();
+            let _ = pipe
+                .shutdown(profile.profile.limits.cleanup.default / 2)
+                .await;
+            listed.ok_or(Error::ModelListUnavailable)
+        })
+    }
+}
+
+fn qwen_models(entries: &[Value]) -> Vec<ModelInfo> {
+    let mut models: Vec<ModelInfo> = Vec::new();
+    for entry in entries {
+        // Keep only IDs `verify_session` accepts back: bare or `(openai-responses)`.
+        let Some(id) = entry["modelId"].as_str() else {
+            continue;
+        };
+        let model = id.strip_suffix("(openai-responses)").unwrap_or(id);
+        if model.is_empty() || model.ends_with(')') {
+            continue;
+        }
+        if models.iter().all(|known| known.model != model) {
+            models.push(ModelInfo {
+                model: model.to_owned(),
+                display_name: entry["name"].as_str().map(str::to_owned),
+                reasoning: ModelReasoning::Unreported,
+            });
+        }
+    }
+    models
 }
 
 struct QwenExchange {

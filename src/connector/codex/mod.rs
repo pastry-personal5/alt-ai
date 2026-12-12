@@ -1,6 +1,6 @@
 use crate::{
-    Capability, CheckReport, ConnectorId, Diagnostic, Error, FinalStatus, OutputMode, Part,
-    ProviderOptions, StageStatus, Usage,
+    Capability, CheckReport, ConnectorId, Diagnostic, Error, FinalStatus, ModelInfo, OutputMode,
+    Part, ProviderOptions, StageStatus, Usage,
     connector::cli::Version,
     connector::{
         Connector, ConnectorCheck, ConnectorEvent, ConnectorEventKind, Exchange, SessionSetup,
@@ -26,11 +26,14 @@ mod worker;
 pub(super) use configuration::{launch, resolve_config, validate_message};
 use policy::{Conversation, PrepareError, Thread};
 use pool::{MAX_TURNS, Pool};
-use readiness::{OPTION_MODES, authentication, model_status, option_features, qualified};
+use readiness::{
+    OPTION_MODES, authentication, list_models, model_status, option_features, qualified,
+};
 use turn::Items;
 use worker::{Message, Worker};
 
-type Launch = dyn for<'a> Fn(&'a ResolvedProfile, &'a str) -> Task<'a, Result<Worker, Diagnostic>>
+// A `None` model launches without the restricted catalog, for listing only.
+type Launch = dyn for<'a> Fn(&'a ResolvedProfile, Option<&'a str>) -> Task<'a, Result<Worker, Diagnostic>>
     + Send
     + Sync;
 
@@ -50,15 +53,21 @@ impl Default for Codex {
 
 fn launch_worker<'a>(
     profile: &'a ResolvedProfile,
-    model: &'a str,
+    model: Option<&'a str>,
 ) -> Task<'a, Result<Worker, Diagnostic>> {
     Box::pin(async move {
-        let catalog = catalog::Catalog::new(profile, model).await?;
-        let path = catalog.path().ok_or(Diagnostic::ToolUnavailable)?;
-        let args = policy::launch_args(profile, Some(path));
+        let catalog = match model {
+            Some(model) => Some(catalog::Catalog::new(profile, model).await?),
+            None => None,
+        };
+        let path = match &catalog {
+            Some(catalog) => Some(catalog.path().ok_or(Diagnostic::ToolUnavailable)?),
+            None => None,
+        };
+        let args = policy::launch_args(profile, path);
         let pipe =
             CliPipe::spawn(launch(profile, &[]), &args).map_err(|_| Diagnostic::TransportFailed)?;
-        Ok(Worker::new(pipe, Some(catalog)))
+        Ok(Worker::new(pipe, catalog))
     })
 }
 
@@ -76,8 +85,11 @@ impl Connector for Codex {
                 transport: StageStatus::Failed,
                 ..Default::default()
             };
-            if let Ok(Ok(mut worker)) =
-                timeout_at(deadline, (self.launch)(profile, &profile.profile.model)).await
+            if let Ok(Ok(mut worker)) = timeout_at(
+                deadline,
+                (self.launch)(profile, Some(&profile.profile.model)),
+            )
+            .await
             {
                 let _ = timeout_at(deadline, async {
                     worker.initialize().await.ok()?;
@@ -133,6 +145,34 @@ impl Connector for Codex {
         })
     }
 
+    fn models<'a>(
+        &'a self,
+        profile: &'a ResolvedProfile,
+    ) -> Task<'a, Result<Vec<ModelInfo>, Error>> {
+        Box::pin(async move {
+            let limits = &profile.profile.limits;
+            let start = Instant::now();
+            let deadline = start + limits.startup * 3 / 4;
+            let mut worker = timeout_at(deadline, (self.launch)(profile, None))
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .ok_or(Error::ModelListUnavailable)?;
+            let listed = timeout_at(deadline, async {
+                worker.initialize().await.ok()?;
+                list_models(&mut worker).await
+            })
+            .await
+            .ok()
+            .flatten();
+            let budget = (start + limits.startup - limits.startup / 16)
+                .saturating_duration_since(Instant::now())
+                .min(limits.cleanup.default / 2);
+            let _ = timeout(budget, worker.shutdown(budget)).await;
+            listed.ok_or(Error::ModelListUnavailable)
+        })
+    }
+
     fn open(&self, turn: Turn) -> Task<'_, Result<Box<dyn Exchange>, Diagnostic>> {
         Box::pin(async move {
             let started = Instant::now();
@@ -163,7 +203,7 @@ impl Connector for Codex {
                 let mut worker = match checked {
                     Some(worker) => worker,
                     None => {
-                        let mut worker = (self.launch)(&turn.profile, &turn.model).await?;
+                        let mut worker = (self.launch)(&turn.profile, Some(&turn.model)).await?;
                         if let Err(error) = worker.initialize().await {
                             let _ = worker.shutdown(cleanup / 2).await;
                             return Err(error);
@@ -285,7 +325,7 @@ impl Connector for Codex {
             }
             let profile = &setup.profile;
             let model = &profile.profile.model;
-            let mut worker = (self.launch)(profile, model)
+            let mut worker = (self.launch)(profile, Some(model))
                 .await
                 .map_err(|_| Error::SessionUnavailable)?;
             let opened = async {

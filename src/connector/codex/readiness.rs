@@ -1,7 +1,7 @@
 use super::{Worker, policy};
 use crate::{
-    Capability, OutputMode, Part, StageStatus, connector::Turn, profile::ResolvedProfile,
-    runtime::Mode,
+    Capability, ModelInfo, ModelReasoning, OutputMode, Part, ReasoningEffort, StageStatus,
+    connector::Turn, profile::ResolvedProfile, runtime::Mode,
 };
 use serde_json::{Value, json};
 
@@ -79,25 +79,67 @@ pub(super) fn authentication(value: &Value) -> StageStatus {
 }
 
 pub(super) async fn model_status(worker: &mut Worker, model: &str) -> StageStatus {
+    let (models, _) = model_pages(worker).await;
+    if models.iter().any(|entry| entry["model"] == model) {
+        StageStatus::Passed
+    } else {
+        StageStatus::Unknown
+    }
+}
+
+/// Lists every model page, or `None` if any page fails.
+pub(super) async fn list_models(worker: &mut Worker) -> Option<Vec<ModelInfo>> {
+    let (models, complete) = model_pages(worker).await;
+    complete.then(|| models.iter().filter_map(model_info).collect())
+}
+
+/// Returns the entries read and whether the last page was reached.
+async fn model_pages(worker: &mut Worker) -> (Vec<Value>, bool) {
     let mut cursor = Value::Null;
     let mut seen = std::collections::HashSet::new();
+    let mut models = Vec::new();
     for _ in 0..10 {
         let Ok(Ok(page)) = worker.call("model/list", json!({"cursor":cursor})).await else {
             break;
         };
-        let Some(models) = page["data"].as_array() else {
+        let Some(entries) = page["data"].as_array() else {
             break;
         };
-        if models.iter().any(|entry| entry["model"] == model) {
-            return StageStatus::Passed;
-        }
+        models.extend(entries.iter().cloned());
         let Some(next) = page["nextCursor"].as_str().filter(|next| !next.is_empty()) else {
-            break;
+            return (models, true);
         };
         if !seen.insert(next.to_owned()) {
             break;
         }
         cursor = Value::String(next.to_owned());
     }
-    StageStatus::Unknown
+    (models, false)
+}
+
+fn model_info(entry: &Value) -> Option<ModelInfo> {
+    let model = entry["model"].as_str().filter(|model| !model.is_empty())?;
+    let supported = entry["supportedReasoningEfforts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|option| effort(&option["reasoningEffort"]))
+        .collect::<Vec<_>>();
+    let default = effort(&entry["defaultReasoningEffort"]).filter(|e| supported.contains(e));
+    Some(ModelInfo {
+        model: model.to_owned(),
+        display_name: entry["displayName"].as_str().map(str::to_owned),
+        reasoning: ModelReasoning::Codex { supported, default },
+    })
+}
+
+// shortcut: drops levels ReasoningEffort lacks (max, ultra); add variants in a major release.
+fn effort(value: &Value) -> Option<ReasoningEffort> {
+    Some(match value.as_str()? {
+        "low" => ReasoningEffort::Low,
+        "medium" => ReasoningEffort::Medium,
+        "high" => ReasoningEffort::High,
+        "xhigh" => ReasoningEffort::ExtraHigh,
+        _ => return None,
+    })
 }

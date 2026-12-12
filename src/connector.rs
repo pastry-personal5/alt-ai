@@ -40,6 +40,9 @@ pub(crate) trait Connector: Send + Sync {
         false
     }
     fn session(&self, setup: SessionSetup) -> Task<'_, Result<String, Error>>;
+    fn models<'a>(&'a self, _: &'a ResolvedProfile) -> Task<'a, Result<Vec<ModelInfo>, Error>> {
+        Box::pin(async { Err(Error::ModelListUnavailable) })
+    }
 }
 
 pub(crate) trait Exchange: Send {
