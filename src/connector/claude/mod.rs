@@ -3,16 +3,16 @@
 use super::cli::{ProfileRules, join_prompt, overlaps_login, resolve_cli, restrict_cli};
 use crate::{
     Capability, CheckReport, ClaudeConfig, ClaudeOptions, ClaudeReasoningEffort, ConnectorId,
-    Diagnostic, Error, FinalStatus, ModelInfo, ModelReasoning, OutputMode, Part, ProviderOptions,
-    Request, StageStatus, ToolStatus,
+    Diagnostic, Error, FinalStatus, ModelInfo, ModelReasoning, OutputMode, ProviderOptions,
+    Request, StageStatus, SubmissionCondition, ToolStatus, UnsupportedReason,
     connector::cli::{ProvenTools, Version, check_tools, tool_stage},
     connector::cli::{account_prompt, joined_prompt, prompt_start},
     connector::{
-        Connector, ConnectorCheck, ConnectorEvent, ConnectorEventKind, Exchange, SessionSetup,
-        Task, Turn,
+        Connector, ConnectorCheck, ConnectorEvent, ConnectorEventKind, Exchange, Inspection,
+        SessionSetup, Task, Turn,
     },
     profile::ResolvedProfile,
-    runtime::{CapabilityEvidence, Mode},
+    runtime::{CapabilityEvidence, Mode, TurnShape},
     transport::{CliPipe, ProcessLaunch, probe},
 };
 use serde_json::{Value, json};
@@ -30,7 +30,7 @@ const ENV: &[(&str, &str)] = &[("DISABLE_AUTOUPDATER", "1")];
 const STRUCTURED_TOOL: &str = "StructuredOutput";
 const SCHEMA_VERSION: &str = "2.1.334";
 const SCHEMA_MODEL: &str = "claude-sonnet-4-6";
-const LITERAL_MENTION_VERSION: Version = Version(2, 1, 334);
+const LITERAL_MENTION_VERSION: &str = "2.1.334";
 const DISABLE_FILE_MENTIONS: &str = "CLAUDE_CODE_DISABLE_FILE_MENTIONS";
 
 fn environment() -> Vec<(OsString, OsString)> {
@@ -44,6 +44,7 @@ fn arguments(
     config: &ClaudeConfig,
     settings: &Value,
     request: &Request,
+    input_format: &str,
 ) -> Vec<OsString> {
     let tools = config
         .cli
@@ -64,7 +65,7 @@ fn arguments(
         "--print",
         "--verbose",
         "--input-format",
-        "text",
+        input_format,
         "--output-format",
         "stream-json",
     ];
@@ -109,6 +110,37 @@ fn arguments(
         arguments.extend(["--effort", effort]);
     }
     arguments.into_iter().map(Into::into).collect()
+}
+
+fn no_path(shape: &TurnShape) -> bool {
+    shape.in_session() || shape.has_images()
+}
+
+/// Limits that hold for any observed version.
+pub(super) fn restriction(config: &ClaudeConfig, shape: &TurnShape) -> Option<UnsupportedReason> {
+    if no_path(shape) {
+        Some(UnsupportedReason::NoConnectorPath)
+    } else if !config.cli.policy.allowed_tools.is_empty()
+        || (shape.schema && !schema_profile(config))
+    {
+        Some(UnsupportedReason::ProfilePolicy)
+    } else {
+        None
+    }
+}
+
+pub(super) fn conditions(config: &ClaudeConfig) -> Vec<SubmissionCondition> {
+    use SubmissionCondition::*;
+    let mut rules = vec![SchemaCompiles, SchemaArgumentBytes, NonblankPrompt];
+    if !config.prompt_commands {
+        rules.push(NoLeadingSlash);
+        rules.push(if config.managed_tools {
+            NoMentions
+        } else {
+            MentionNeedsVersion(LITERAL_MENTION_VERSION)
+        });
+    }
+    rules
 }
 
 fn schema_profile(config: &ClaudeConfig) -> bool {
@@ -189,6 +221,28 @@ impl Connector for Claude {
         Box::pin(async { Err(Error::SessionUnavailable) })
     }
 
+    fn inspect<'a>(&'a self, profile: &'a ResolvedProfile) -> Task<'a, Inspection> {
+        Box::pin(async move {
+            let started = std::time::Instant::now();
+            let limits = &profile.profile.limits;
+            let checked = check_profile(profile, PROVEN_TOOLS).await;
+            let mut reasoning = ModelReasoning::Unreported;
+            // A managed launch could run hooks, so leave its levels unreported.
+            if checked.report.transport == StageStatus::Passed && !config(profile).managed_tools {
+                let left = limits.startup.saturating_sub(started.elapsed());
+                let cleanup = (left / 8).min(limits.cleanup.default / 2);
+                if let Some(entries) = model_entries(profile, left * 3 / 4, cleanup).await {
+                    reasoning = reasoning_for(&entries, &profile.profile.model);
+                }
+            }
+            Inspection {
+                checked,
+                reasoning,
+                ..Inspection::default()
+            }
+        })
+    }
+
     fn models<'a>(
         &'a self,
         profile: &'a ResolvedProfile,
@@ -197,29 +251,35 @@ impl Connector for Claude {
     }
 }
 
-/// Reads the model list from the stream-json `initialize` control response.
-/// Sends no prompt.
 async fn list_models(profile: &ResolvedProfile) -> Result<Vec<ModelInfo>, Error> {
     let limits = &profile.profile.limits;
+    model_entries(profile, limits.startup * 3 / 4, limits.cleanup.default / 2)
+        .await
+        .map(|entries| claude_models(&entries))
+        .ok_or(Error::ModelListUnavailable)
+}
+
+/// Reads the model entries from the stream-json `initialize` control response.
+/// Sends no prompt.
+async fn model_entries(
+    profile: &ResolvedProfile,
+    budget: Duration,
+    cleanup: Duration,
+) -> Option<Vec<Value>> {
     let settings = json!({"permissions":{"blockReadsOutsideWorkingDirectories":true}});
-    let mut args = arguments(
+    let args = arguments(
         &profile.profile.model,
         config(profile),
         &settings,
         &Request::text(""),
+        "stream-json",
     );
-    let format = args
-        .iter()
-        .position(|arg| arg == "--input-format")
-        .expect("input format argument");
-    args[format + 1] = "stream-json".into();
-    let mut pipe = CliPipe::spawn(launch(profile, &environment()), &args)
-        .map_err(|_| Error::ModelListUnavailable)?;
+    let mut pipe = CliPipe::spawn(launch(profile, &environment()), &args).ok()?;
     pipe.queue_prompt(
         b"{\"type\":\"control_request\",\"request_id\":\"models\",\"request\":{\"subtype\":\"initialize\"}}\n"
             .to_vec(),
     );
-    let listed = tokio::time::timeout(limits.startup * 3 / 4, async {
+    let listed = tokio::time::timeout(budget, async {
         while let Ok(Some(line)) = pipe.next().await {
             let Ok(record) = serde_json::from_slice::<Value>(&line) else {
                 continue;
@@ -227,11 +287,7 @@ async fn list_models(profile: &ResolvedProfile) -> Result<Vec<ModelInfo>, Error>
             let response = &record["response"];
             if record["type"] == "control_response" && response["request_id"] == "models" {
                 return (response["subtype"] == "success")
-                    .then(|| {
-                        response["response"]["models"]
-                            .as_array()
-                            .map(|m| claude_models(m))
-                    })
+                    .then(|| response["response"]["models"].as_array().cloned())
                     .flatten();
             }
         }
@@ -240,9 +296,38 @@ async fn list_models(profile: &ResolvedProfile) -> Result<Vec<ModelInfo>, Error>
     .await
     .ok()
     .flatten();
-    let budget = limits.cleanup.default / 2;
-    let _ = pipe.shutdown(budget).await;
-    listed.ok_or(Error::ModelListUnavailable)
+    let _ = pipe.shutdown(cleanup).await;
+    listed
+}
+
+/// Levels for a picker value or the full ID it resolves to.
+fn reasoning_for(entries: &[Value], model: &str) -> ModelReasoning {
+    entries
+        .iter()
+        .find(|entry| entry["value"] == model)
+        .or_else(|| entries.iter().find(|entry| entry["resolvedModel"] == model))
+        .filter(|entry| entry["supportedEffortLevels"].is_array())
+        .map_or(ModelReasoning::Unreported, |entry| ModelReasoning::Claude {
+            supported: effort_levels(entry),
+        })
+}
+
+fn effort_levels(entry: &Value) -> Vec<ClaudeReasoningEffort> {
+    entry["supportedEffortLevels"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|level| {
+            Some(match level.as_str()? {
+                "low" => ClaudeReasoningEffort::Low,
+                "medium" => ClaudeReasoningEffort::Medium,
+                "high" => ClaudeReasoningEffort::High,
+                "xhigh" => ClaudeReasoningEffort::ExtraHigh,
+                "max" => ClaudeReasoningEffort::Max,
+                _ => return None,
+            })
+        })
+        .collect()
 }
 
 fn claude_models(entries: &[Value]) -> Vec<ModelInfo> {
@@ -253,25 +338,12 @@ fn claude_models(entries: &[Value]) -> Vec<ModelInfo> {
             let model = entry["value"]
                 .as_str()
                 .filter(|value| !value.is_empty() && *value != "default")?;
-            let supported = entry["supportedEffortLevels"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|level| {
-                    Some(match level.as_str()? {
-                        "low" => ClaudeReasoningEffort::Low,
-                        "medium" => ClaudeReasoningEffort::Medium,
-                        "high" => ClaudeReasoningEffort::High,
-                        "xhigh" => ClaudeReasoningEffort::ExtraHigh,
-                        "max" => ClaudeReasoningEffort::Max,
-                        _ => return None,
-                    })
-                })
-                .collect();
             Some(ModelInfo {
                 model: model.to_owned(),
                 display_name: entry["displayName"].as_str().map(str::to_owned),
-                reasoning: ModelReasoning::Claude { supported },
+                reasoning: ModelReasoning::Claude {
+                    supported: effort_levels(entry),
+                },
             })
         })
         .collect()
@@ -350,16 +422,8 @@ async fn admit_tools(profile: &ResolvedProfile, proven: &ProvenTools) -> Result<
 async fn open_print(turn: Turn, settings: &Value) -> Result<Box<dyn Exchange>, Diagnostic> {
     let limits = &turn.profile.profile.limits;
     let config = config(&turn.profile);
-    if turn.compact
-        || turn.native_session.is_some()
-        || (matches!(turn.request.output, OutputMode::JsonSchema(_))
-            && (!schema_profile(config) || turn.model != SCHEMA_MODEL))
-        || turn
-            .request
-            .messages
-            .iter()
-            .flat_map(|message| &message.parts)
-            .any(|part| !matches!(part, Part::Text(_)))
+    if no_path(&turn.shape)
+        || (turn.shape.schema && (!schema_profile(config) || turn.model != SCHEMA_MODEL))
     {
         return Err(Diagnostic::TransportFailed);
     }
@@ -371,7 +435,7 @@ async fn open_print(turn: Turn, settings: &Value) -> Result<Box<dyn Exchange>, D
     if schema || literal_mentions {
         let observed = version(&turn.profile).await;
         if literal_mentions {
-            if observed.as_ref().map(|(_, version)| *version) != Some(LITERAL_MENTION_VERSION) {
+            if observed.as_ref().map(|(raw, _)| raw.as_str()) != Some(LITERAL_MENTION_VERSION) {
                 return Err(Diagnostic::ToolUnavailable);
             }
             environment.push((DISABLE_FILE_MENTIONS.into(), "1".into()));
@@ -388,7 +452,7 @@ async fn open_print(turn: Turn, settings: &Value) -> Result<Box<dyn Exchange>, D
         / 4;
     let pipe = CliPipe::spawn(
         launch(&turn.profile, &environment),
-        &arguments(&turn.model, config, settings, &turn.request),
+        &arguments(&turn.model, config, settings, &turn.request, "text"),
     )
     .map_err(|_| Diagnostic::TransportFailed)?;
     Ok(Box::new(ClaudeExchange::new(pipe, turn, prompt, cleanup)))

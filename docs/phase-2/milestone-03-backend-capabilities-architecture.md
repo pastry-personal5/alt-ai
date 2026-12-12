@@ -1,12 +1,12 @@
 # P2-M3 architecture — Capability inspection
 
-Status: Proposal
+Status: Active
 
-Report what a selected model and profile can do, using the same rules as submission. The [overview](milestone-03-backend-capabilities-overview.md) gives the sequence and completion criteria. The owner chose the [full report](milestone-03-backend-capabilities-overview.md#decisions). Public names below are proposals.
+Report what a selected model and profile can do, using the same rules as submission. The [overview](milestone-03-backend-capabilities-overview.md) gives the sequence and completion criteria. The owner chose the [full report](milestone-03-backend-capabilities-overview.md#decisions).
 
-## Proposed public contract
+## Public contract
 
-These names are recommendations for the [open decision](milestone-03-backend-capabilities-overview.md#decisions). Field lists are settled with the names.
+The owner [accepted these names](milestone-03-backend-capabilities-overview.md#decisions).
 
 | Entry point | Contract |
 |---|---|

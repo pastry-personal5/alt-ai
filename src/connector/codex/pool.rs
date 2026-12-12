@@ -47,6 +47,12 @@ impl Pool {
         }
     }
 
+    /// Drops every idle worker, which shuts each one down.
+    #[cfg(test)]
+    pub(super) fn evict(&self) {
+        self.idle.lock().expect("idle pool lock").clear();
+    }
+
     pub(super) fn park(
         &self,
         key: WorkerKey,

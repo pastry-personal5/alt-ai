@@ -1,10 +1,14 @@
 use crate::{
     Profile,
     api::*,
-    connector::{Connector, SessionSetup, built_ins},
+    connector::{
+        Connector, ConnectorCheck, Inspection, SessionSetup, access, built_ins, conditions,
+    },
     operation::Operation,
     profile::ResolvedProfile,
-    runtime::{Mode, RequestShape, Reservation, Runtime, check_connector, require, status},
+    runtime::{
+        Mode, Observation, Reservation, Runtime, TurnShape, check_connector, require, status,
+    },
     session::{Session, SessionHandle, SessionIdentity, SessionOptions},
 };
 use std::sync::{Arc, atomic::Ordering};
@@ -31,7 +35,7 @@ impl Client {
 
     /// Creates a client with a caller-supplied credential resolver.
     ///
-    /// Each credentialed readiness check resolves once. Each credentialed
+    /// Each credentialed readiness check or inspection resolves once. Each credentialed
     /// operation resolves again after admission, under the startup deadline.
     /// Lookups are dropped on cancellation or timeout.
     pub fn with_credentials(resolver: Arc<dyn CredentialResolver>) -> Self {
@@ -74,22 +78,51 @@ impl Client {
             };
         };
         let mut checked = check_connector(self.connector(&profile).ok(), &profile).await;
-        checked.report.capabilities = [
-            Capability::StructuredOutput,
-            Capability::ImageInput,
-            Capability::NativeSession,
-            Capability::Compaction,
-            Capability::Cancellation,
-        ]
-        .into_iter()
-        .map(|capability| {
-            (
-                capability,
-                status(&checked, &profile.scope, &profile.profile.model, capability),
-            )
-        })
-        .collect();
+        checked.report.capabilities = summarize(&checked, &profile);
         checked.report
+    }
+
+    /// Inspects one model under a profile without sending user content.
+    ///
+    /// `None` selects the profile's default model. Like [`Client::check`], this
+    /// skips admission and runs within the profile's startup limit. It can start
+    /// the CLI or contact the endpoint, and resolves a configured credential
+    /// once. Provider failures appear in the report.
+    ///
+    /// Returns [`Error::InvalidProfile`] for an invalid profile,
+    /// [`Error::InvalidRequest`] for a model ID the profile can't select, and
+    /// [`Error::ConnectorUnavailable`] when this build lacks the connector.
+    pub async fn capabilities(
+        &self,
+        profile: &Profile,
+        model: Option<&str>,
+    ) -> Result<CapabilityReport, Error> {
+        let mut profile = ResolvedProfile::resolve(profile)?;
+        profile.select_model(model)?;
+        let connector = self.connector(&profile)?;
+        let started = Instant::now();
+        let Inspection {
+            mut checked,
+            image_input,
+            reasoning,
+        } = timeout(profile.profile.limits.startup, connector.inspect(&profile))
+            .await
+            .unwrap_or_default();
+        checked.report.configuration = StageStatus::Passed;
+        checked.report.capabilities = summarize(&checked, &profile);
+        Ok(CapabilityReport {
+            model: profile.profile.model.clone(),
+            check: checked.report.clone(),
+            access: access(&profile),
+            image_input,
+            reasoning,
+            conditions: conditions(&profile.profile.config),
+            observation: Arc::new(Observation {
+                checked,
+                profile,
+                started,
+            }),
+        })
     }
 
     /// Lists the models the profile's connector reports, and the reasoning
@@ -164,14 +197,7 @@ impl Client {
         options: SessionOptions,
     ) -> Result<Session, Error> {
         let profile_default = profile.profile.model.clone();
-        if let Some(model) = &options.model {
-            if !valid_model_id(model)
-                || matches!(profile.profile.config, ConnectorConfig::OllamaLocal { .. })
-            {
-                return Err(Error::InvalidRequest);
-            }
-            profile.profile.model.clone_from(model);
-        }
+        profile.select_model(options.model.as_deref())?;
         if options.persistent
             && !profile
                 .policy()
@@ -198,7 +224,7 @@ impl Client {
         };
         let identity = timeout(profile.profile.limits.startup, async {
             let checked = connector.check(&profile).await;
-            let shape = RequestShape::new(&Request::default(), Mode::session(&options), false);
+            let shape = TurnShape::new(&Request::default(), Mode::session(&options), false);
             require(&checked, &profile, &shape)?;
             if let Some(identity) = &reference
                 && identity.provider_id().is_none()
@@ -236,5 +262,37 @@ impl Client {
             profile_default,
             gate,
         })
+    }
+}
+
+fn summarize(
+    checked: &ConnectorCheck,
+    profile: &ResolvedProfile,
+) -> Vec<(Capability, CapabilityStatus)> {
+    [
+        Capability::StructuredOutput,
+        Capability::ImageInput,
+        Capability::NativeSession,
+        Capability::Compaction,
+        Capability::Cancellation,
+    ]
+    .into_iter()
+    .map(|capability| {
+        (
+            capability,
+            status(checked, &profile.scope, &profile.profile.model, capability),
+        )
+    })
+    .collect()
+}
+
+impl Profile {
+    /// Describes configured access and history without contacting a provider.
+    ///
+    /// This resolves the profile, which reads the filesystem to check its
+    /// paths. It starts no process, opens no connection, and resolves no
+    /// credential. Returns [`Error::InvalidProfile`] for an invalid profile.
+    pub fn access(&self) -> Result<AccessReport, Error> {
+        Ok(access(&ResolvedProfile::resolve(self)?))
     }
 }

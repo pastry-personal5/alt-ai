@@ -9,6 +9,8 @@ use tokio::{
     sync::mpsc,
 };
 
+mod candidates;
+
 struct Peer {
     incoming: BufReader<ReadHalf<DuplexStream>>,
     outgoing: WriteHalf<DuplexStream>,
@@ -171,6 +173,7 @@ fn fixture() -> (Codex, mpsc::UnboundedReceiver<Peer>) {
         Codex {
             launch,
             pool: Arc::default(),
+            retained: None,
         },
         recv,
     )
@@ -652,7 +655,7 @@ fn validates_codex_filesystem() {
 fn work(profile: &Profile, request: Request) -> Turn {
     Turn {
         profile: ResolvedProfile::resolve(profile).unwrap(),
-        shape: crate::runtime::RequestShape::new(&request, crate::runtime::Mode::OneShot, false),
+        shape: crate::runtime::TurnShape::new(&request, crate::runtime::Mode::OneShot, false),
         request,
         model: profile.model.clone(),
         operation_id: 42,
@@ -2111,7 +2114,7 @@ async fn codex_compaction_requires_a_completed_item_on_the_matching_turn() {
         let mut work = work(&profile, Request::default());
         work.native_session = Some(SessionIdentity::Loaded("retained".into()));
         work.compact = true;
-        work.shape = RequestShape::new(&work.request, Mode::Retained, true);
+        work.shape = TurnShape::new(&work.request, Mode::Retained, true);
         let mut exchange = connector.open(work).await.unwrap();
         loop {
             match exchange.next().await {
@@ -2227,7 +2230,7 @@ async fn codex_only_binds_a_retained_id_if_first_send_may_have_changed_history()
     for (index, expected) in [None, None, Some("ambiguous")].into_iter().enumerate() {
         let mut work = work(&profile, Request::text("synthetic input"));
         work.native_session = Some(identity.clone());
-        work.shape = RequestShape::new(&work.request, Mode::Retained, false);
+        work.shape = TurnShape::new(&work.request, Mode::Retained, false);
         let mut exchange = connector.open(work).await.unwrap();
         match index {
             0 => {
@@ -2553,5 +2556,217 @@ async fn codex_model_list_fails_on_a_failed_page() {
             .iter()
             .all(|(_, status)| *status == crate::CapabilityStatus::Unknown)
     );
+    provider.await.unwrap();
+}
+
+fn shape(parts: Vec<crate::PartShape>) -> crate::RequestShape {
+    crate::RequestShape::new(
+        crate::OperationShape::OneShot,
+        vec![crate::MessageShape::new(crate::Role::User, parts)],
+    )
+}
+
+/// Answers one readiness check or inspection with the given model entry.
+async fn inspected(launches: &mut mpsc::UnboundedReceiver<Peer>, agent: &str, entry: Value) {
+    let mut peer = launches.recv().await.unwrap();
+    peer.initialize(agent).await;
+    let account = peer.expect("account/read").await;
+    peer.reply(&account, json!({"requiresOpenaiAuth":false}))
+        .await;
+    let models = peer.expect("model/list").await;
+    peer.reply(&models, json!({"data":[entry]})).await;
+    peer.closed().await;
+}
+
+#[tokio::test]
+async fn codex_inspection_agrees_with_submission() {
+    use crate::{
+        Capability, DeclarationSource, MessageShape, OperationShape, PartShape, RequestShape, Role,
+        Support, UnknownReason, UnsupportedReason,
+    };
+    const MODEL: &str = "gpt-5.6-luna";
+    let png = || PartShape::Image {
+        media_type: "image/png".into(),
+    };
+    let dirs = FixtureDirs::new();
+    let (connector, mut launches) = fixture();
+    let client = Client::test_connector(connector);
+    let mut retained = profile(&dirs);
+    retained.model = MODEL.into();
+    let ConnectorConfig::Codex(config) = &mut retained.config else {
+        unreachable!()
+    };
+    config.cli.policy.allow_persistence = true;
+    let entry = json!({"model":MODEL,"inputModalities":["text","image"],
+        "supportedReasoningEfforts":[{"reasoningEffort":"low"},{"reasoningEffort":"ultra"}]});
+    let provider = tokio::spawn(async move {
+        inspected(&mut launches, "alt-ai/0.172.0", entry).await;
+        // The combined submission stops after its own check.
+        inspected(&mut launches, "alt-ai/0.172.0", json!({"model":MODEL})).await;
+        // An absent field declares nothing.
+        inspected(&mut launches, "alt-ai/0.172.0", json!({"model":MODEL})).await;
+        // A tool proven on 0.x doesn't cover the next major version.
+        inspected(&mut launches, "alt-ai/1.0.0", json!({"model":MODEL})).await;
+        let mut peer = launches.recv().await.unwrap();
+        // The rejected version ends startup before any policy or turn request.
+        let init = peer.expect("initialize").await;
+        peer.reply(&init, json!({"userAgent":"alt-ai/1.0.0"})).await;
+        let mut rest = String::new();
+        while peer.incoming.read_line(&mut rest).await.unwrap() != 0 {}
+        assert!(
+            !rest.contains("thread/") && !rest.contains("turn/"),
+            "{rest}"
+        );
+    });
+    let report = client.capabilities(&retained, None).await.unwrap();
+    let declared = report.image_input.unwrap();
+    assert!(declared.supported);
+    assert_eq!(declared.source, DeclarationSource::Model);
+    assert_eq!(
+        report.reasoning,
+        ModelReasoning::Codex {
+            supported: vec![ReasoningEffort::Low],
+            default: None,
+            display_only: vec!["ultra".into()],
+        }
+    );
+    assert_eq!(
+        report.support(&shape(vec![PartShape::Text, png()])),
+        Ok(Support::Verified)
+    );
+    for shape in [
+        RequestShape::new(
+            OperationShape::SessionTurn { persistent: true },
+            vec![MessageShape::new(Role::User, vec![PartShape::Text])],
+        ),
+        RequestShape::new(OperationShape::Compaction { persistent: true }, vec![]),
+    ] {
+        assert_eq!(report.support(&shape), Ok(Support::Verified));
+    }
+    assert!(
+        report
+            .check
+            .capabilities
+            .contains(&(Capability::Compaction, crate::CapabilityStatus::Verified))
+    );
+    let mut combined = shape(vec![PartShape::Text, png()]);
+    combined.json_schema = true;
+    let Ok(Support::Unknown(UnknownReason::Unqualified(expected))) = report.support(&combined)
+    else {
+        panic!("{:?}", report.support(&combined));
+    };
+    let mut request = Request::text("synthetic");
+    request.messages[0]
+        .parts
+        .push(Part::png(crate::media::RED_PNG).unwrap());
+    request.output = OutputMode::JsonSchema(json!({"type":"object"}));
+    assert_eq!(
+        client.run(retained.clone(), request).await.err(),
+        Some(Error::CapabilityCombinationUnavailable(expected))
+    );
+    let report = client.capabilities(&retained, None).await.unwrap();
+    assert_eq!(report.image_input, None);
+
+    let mut searching = retained;
+    let ConnectorConfig::Codex(config) = &mut searching.config else {
+        unreachable!()
+    };
+    config.cli.policy.allowed_tools = ["web_search".to_owned()].into();
+    let report = client.capabilities(&searching, None).await.unwrap();
+    assert_eq!(
+        report.support(&shape(vec![PartShape::Text])),
+        Ok(Support::Unsupported(UnsupportedReason::ProviderVersion))
+    );
+    let outcome = client
+        .run(searching, Request::text("synthetic"))
+        .await
+        .unwrap()
+        .result()
+        .await;
+    assert!(outcome.diagnostics.contains(&Diagnostic::ToolUnavailable));
+    provider.await.unwrap();
+}
+
+#[tokio::test]
+async fn codex_missing_catalog_entry_is_a_model_failure() {
+    use crate::{PartShape, Support, UnsupportedReason};
+    let dirs = FixtureDirs::new();
+    let client = Client::test_connector(Codex {
+        launch: Arc::new(|_: &ResolvedProfile, _: Option<&str>| {
+            Box::pin(async { Err(Diagnostic::ModelUnavailable) })
+        }),
+        pool: Arc::default(),
+        retained: None,
+    });
+    let profile = profile(&dirs);
+    let report = client.capabilities(&profile, None).await.unwrap();
+    assert_eq!(report.check.model, StageStatus::Failed);
+    assert_eq!(report.check.transport, StageStatus::Unknown);
+    assert_eq!(
+        report.support(&shape(vec![PartShape::Text])),
+        Ok(Support::Unsupported(UnsupportedReason::ModelUnavailable))
+    );
+    let outcome = client
+        .run(profile, Request::text("synthetic"))
+        .await
+        .unwrap()
+        .result()
+        .await;
+    assert_eq!(outcome.provider_status, None);
+    assert!(outcome.diagnostics.contains(&Diagnostic::ToolUnavailable));
+}
+
+#[tokio::test]
+async fn codex_search_receives_only_the_public_topic() {
+    const TOPIC: &str = "When did the synthetic festival begin?";
+    let dirs = FixtureDirs::new();
+    let (connector, mut launches) = fixture();
+    let client = Client::test_connector(connector);
+    let mut searching = profile(&dirs);
+    let ConnectorConfig::Codex(config) = &mut searching.config else {
+        unreachable!()
+    };
+    config.cli.policy.allowed_tools = ["web_search".to_owned()].into();
+    let mut private = profile(&dirs);
+    private.id = "private".into();
+    let provider = tokio::spawn(async move {
+        // The comparison gets its own worker. A later search must not join it.
+        let mut workers: Vec<Peer> = Vec::new();
+        for (index, worker) in [0, 1, 0].into_iter().enumerate() {
+            if worker == workers.len() {
+                let mut peer = launches.recv().await.unwrap();
+                peer.initialize("alt-ai/0.172.0").await;
+                workers.push(peer);
+            }
+            let peer = &mut workers[worker];
+            let thread = format!("thread-{index}");
+            peer.prepare("fixture-model", &thread).await;
+            let start = peer.expect("turn/start").await;
+            let input = start["params"]["input"].to_string();
+            assert_eq!(input.contains("PRIVATE-MARKER"), worker == 1);
+            if worker == 0 {
+                assert_eq!(
+                    start["params"],
+                    json!({"threadId":thread,"input":[{"type":"text","text":TOPIC}]})
+                );
+            }
+            peer.accept(&start, "turn").await;
+            peer.complete(&thread, "turn", "completed").await;
+            peer.unsubscribe(&thread).await;
+        }
+    });
+    for (profile, prompt) in [
+        (&searching, TOPIC),
+        (&private, "Compare PRIVATE-MARKER with the finding."),
+        (&searching, TOPIC),
+    ] {
+        let outcome = client
+            .run(profile.clone(), Request::text(prompt))
+            .await
+            .unwrap()
+            .result()
+            .await;
+        assert_eq!(outcome.status, FinalStatus::Completed, "{outcome:?}");
+    }
     provider.await.unwrap();
 }

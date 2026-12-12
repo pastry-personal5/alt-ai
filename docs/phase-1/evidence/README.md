@@ -37,6 +37,8 @@ These capabilities are gated by the exact model, version, policy, and feature co
 | [Claude Code](claude-code.md) | P1-M9 one-shot on `2.1.334` with `claude-sonnet-4-6` and the isolated profile | Deferred | Disabled under the qualified tool policy | Deferred |
 | [Qwen Code](qwen-code.md) | P1-M9 headless one-shot on the `0.28.4-alt-ai-literal.1` build against a loopback endpoint, with GU's two schemas | Unqualified | Unqualified | Unqualified |
 
+`Client::capabilities` reports the same rows for a whole request shape, together with the connector restrictions that rows do not record. [Inspection evidence](../../phase-2/milestone-03-backend-capabilities-overview.md#verification-evidence).
+
 The [offline fixture inventory](offline-fixtures.md) links deterministic tests and sanitized fixtures.
 
 The [P2-M2 model-selection record](../../phase-2/milestone-02-model-selection-overview.md#verification-evidence) links the scripted, loopback and live regressions for the selected-model API.

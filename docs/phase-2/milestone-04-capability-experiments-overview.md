@@ -1,6 +1,6 @@
 # P2-M4 — Capability experiments
 
-Status: Planned
+Status: Active
 
 Find out whether Codex can return a schema result for an image, which other providers can retain a conversation, and what reduces waiting. The [architecture plan](milestone-04-capability-experiments-architecture.md) defines each experiment.
 
@@ -48,3 +48,12 @@ Link each checked item to evidence. For opt-in runs, record the revision, comman
 - [ ] Publish paired Ollama measurements separating load, prompt evaluation and generation. Report quality, failure rates and memory costs for both providers. Keep existing defaults.
 - [ ] Update the [support matrix](../phase-1/evidence/README.md) and user guide for each promoted or withheld candidate. Verify test-only candidates are absent from normal builds.
 - [ ] Pass the [standard Cargo gate](../contribution-guide.md#required-validation) and update phase status, changelog and index with evidence.
+
+## Progress
+
+No item above is complete. P2-M4 has used 0 turns on Codex, Claude Code and hosted Qwen. These direct CLI probes ran on 2026-12-12 with synthetic content and disposable homes. They do not qualify the public client.
+
+- **Qwen ACP `0.29.4`, local `qwen3.6:35b-a3b`.** `session/load` and `session/resume` each recalled two different markers in new processes. Resume replayed no history, reported the default mode and the model, and rejected an unknown ID, a damaged recording and another workspace. Its reply carries no session ID. A second process could open the same session, so the client must serialize turns.
+- **Claude Code `2.1.334` and `2.1.346`, loopback endpoint with a dummy key.** Before input, control replies reported the model and MCP servers. Tools appeared only as a token count. No reply to a resumed launch contained the session ID, so the policy cannot be established and the mode stays withheld. `get_context_usage` sent stored conversation text to the endpoint's token counter. No follow-up content was sent on the mismatched launches.
+
+Candidate code for the Codex image-with-schema row and recorded Qwen sessions stays off unless a test build sets `ALT_AI_CANDIDATE` to `codex-image-schema` or `qwen-retained`. The retained Codex worker pool exists only in test builds. The new scripted and live experiment tests have not run.

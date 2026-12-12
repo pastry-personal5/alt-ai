@@ -167,7 +167,7 @@ impl<'a> LocalEndpoint<'a> {
         model: &str,
         show: &Value,
     ) -> Result<(), Diagnostic> {
-        if version != JPEG_VERSION || model != JPEG_MODEL || !reports_vision(show) {
+        if version != JPEG_VERSION || model != JPEG_MODEL || reports_vision(show) != Some(true) {
             return Err(Diagnostic::CapabilityUnverified);
         }
         let (tags, _) = response_json(self.request("tags", None), PROBE_BYTES, None).await?;
@@ -189,14 +189,19 @@ impl<'a> LocalEndpoint<'a> {
     }
 }
 
-pub(super) async fn check(client: Option<&Client>, profile: &ResolvedProfile) -> ConnectorCheck {
+pub(super) async fn observe(
+    client: Option<&Client>,
+    profile: &ResolvedProfile,
+    budget: Duration,
+) -> Inspection {
     let mut report = CheckReport {
         tools: StageStatus::Inapplicable,
         authentication: StageStatus::Inapplicable,
         ..CheckReport::default()
     };
     let mut evidence = Vec::new();
-    let result = async {
+    let mut probe = ModelProbe::default();
+    let result = timeout(budget, async {
         let model = model_base(&profile.profile.model).ok_or(Diagnostic::ModelMismatch)?;
         let endpoint = LocalEndpoint::new(client, profile)?;
         let version = endpoint.version().await?;
@@ -204,6 +209,7 @@ pub(super) async fn check(client: Option<&Client>, profile: &ResolvedProfile) ->
         report.provider_version = Some(version.clone());
         let show = endpoint.show(model).await?;
         report.model = StageStatus::Passed;
+        probe.vision = reports_vision(&show);
         if endpoint.verify_jpeg(&version, model, &show).await.is_ok() {
             evidence.push(CapabilityEvidence::verified(
                 profile,
@@ -213,14 +219,20 @@ pub(super) async fn check(client: Option<&Client>, profile: &ResolvedProfile) ->
             ));
         }
         Ok(())
-    }
+    })
     .await;
     match result {
-        Err(Diagnostic::ModelUnavailable) => report.model = StageStatus::Failed,
-        Err(_) if report.transport != StageStatus::Passed => report.transport = StageStatus::Failed,
+        Ok(Err(Diagnostic::ModelUnavailable)) => report.model = StageStatus::Failed,
+        Ok(Err(_)) if report.transport != StageStatus::Passed => {
+            report.transport = StageStatus::Failed;
+        }
         _ => {}
     }
-    ConnectorCheck { report, evidence }
+    Inspection {
+        checked: ConnectorCheck { report, evidence },
+        image_input: probe.image_input(),
+        reasoning: ModelReasoning::Unreported,
+    }
 }
 
 pub(super) async fn open(

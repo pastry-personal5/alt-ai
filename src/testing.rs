@@ -298,3 +298,92 @@ pub(crate) fn capture_logs() -> Arc<Mutex<String>> {
     tracing::subscriber::set_global_default(capture).unwrap();
     output
 }
+
+/// One live answer, timed from before the public call.
+pub(crate) struct Timed {
+    pub(crate) first_text: Option<std::time::Duration>,
+    pub(crate) total: std::time::Duration,
+    pub(crate) outcome: crate::Outcome,
+}
+
+/// Times a submission by what the caller sees, including preparation and startup.
+pub(crate) async fn timed(
+    submit: impl Future<Output = Result<crate::Operation, crate::Error>>,
+) -> Timed {
+    let started = std::time::Instant::now();
+    let operation = submit.await.unwrap();
+    let mut events = operation.events().unwrap();
+    let mut first_text = None;
+    while let Some(event) = events.recv().await {
+        if matches!(event, crate::Event::Text(_)) && first_text.is_none() {
+            first_text = Some(started.elapsed());
+        }
+    }
+    let outcome = operation.result().await;
+    Timed {
+        first_text,
+        total: started.elapsed(),
+        outcome,
+    }
+}
+
+/// Count and total resident KiB of a process's descendants.
+pub(crate) fn descendants(root: u32) -> (usize, u64) {
+    let output = std::process::Command::new("/bin/ps")
+        .args(["-axo", "pid=,ppid=,rss=,comm="])
+        .output()
+        .unwrap();
+    let rows: Vec<(u32, u32, u64)> = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter(|line| !line.ends_with("/ps"))
+        .filter_map(|line| {
+            let mut fields = line.split_whitespace();
+            let mut next = || fields.next()?.parse::<u64>().ok();
+            Some((next()? as u32, next()? as u32, next()?))
+        })
+        .collect();
+    let mut family = std::collections::BTreeSet::from([root]);
+    loop {
+        let before = family.len();
+        family.extend(
+            rows.iter()
+                .filter(|(_, parent, _)| family.contains(parent))
+                .map(|(pid, _, _)| *pid)
+                .collect::<Vec<_>>(),
+        );
+        if family.len() == before {
+            break;
+        }
+    }
+    family.remove(&root);
+    let members = rows.iter().filter(|(pid, _, _)| family.contains(pid));
+    (family.len(), members.map(|(_, _, rss)| rss).sum())
+}
+
+/// Samples peak descendant memory every 100 ms until stopped.
+pub(crate) struct PeakMemory {
+    peak: std::sync::Arc<AtomicU64>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl PeakMemory {
+    pub(crate) fn start(root: u32) -> Self {
+        let peak = std::sync::Arc::new(AtomicU64::new(0));
+        let sampled = std::sync::Arc::clone(&peak);
+        let task = tokio::spawn(async move {
+            loop {
+                let (_, rss) = tokio::task::spawn_blocking(move || descendants(root))
+                    .await
+                    .unwrap();
+                sampled.fetch_max(rss, Ordering::Relaxed);
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
+        });
+        Self { peak, task }
+    }
+
+    pub(crate) fn stop(self) -> u64 {
+        self.task.abort();
+        self.peak.load(Ordering::Relaxed)
+    }
+}

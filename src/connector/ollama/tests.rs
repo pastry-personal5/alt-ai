@@ -888,7 +888,7 @@ async fn unpolled_and_dropped_reads_resume_the_same_http_exchange() {
         let connector = Ollama::new(None);
         let work = Turn {
             profile: ResolvedProfile::resolve(&profile).unwrap(),
-            shape: crate::runtime::RequestShape::new(
+            shape: crate::runtime::TurnShape::new(
                 &Request::text("fixture"),
                 crate::runtime::Mode::OneShot,
                 false,
@@ -1658,7 +1658,7 @@ async fn handles_client_construction_failure_without_dispatch() {
     let work = Turn {
         model: profile.profile.model.clone(),
         profile,
-        shape: crate::runtime::RequestShape::new(
+        shape: crate::runtime::TurnShape::new(
             &Request::text("fixture"),
             crate::runtime::Mode::OneShot,
             false,
@@ -1790,7 +1790,7 @@ fn validates_ollama_image_layout_and_encoded_body() {
     });
     let mut work = Turn {
         profile: ResolvedProfile::resolve(&profile).unwrap(),
-        shape: crate::runtime::RequestShape::new(&request, crate::runtime::Mode::OneShot, false),
+        shape: crate::runtime::TurnShape::new(&request, crate::runtime::Mode::OneShot, false),
         request,
         model: profile.model,
         operation_id: 1,
@@ -2112,7 +2112,7 @@ async fn local_jpeg_rejects_wrong_media_truncation_and_oversized_encoded_request
     let request = local_caption(LOCAL_JPEG, "image/jpeg");
     let turn = Turn {
         profile: ResolvedProfile::resolve(&profile).unwrap(),
-        shape: crate::runtime::RequestShape::new(&request, crate::runtime::Mode::OneShot, false),
+        shape: crate::runtime::TurnShape::new(&request, crate::runtime::Mode::OneShot, false),
         request: request.clone(),
         model: LOCAL_MODEL.into(),
         operation_id: 1,
@@ -2298,4 +2298,136 @@ async fn model_list_fails_on_an_error_status() {
     let client = Client::new();
     let (_, models) = tokio::join!(server, client.list_models(&profile));
     assert_eq!(models, Err(Error::ModelListUnavailable));
+}
+
+fn image_shape(media_type: &str) -> crate::RequestShape {
+    crate::RequestShape::new(
+        crate::OperationShape::OneShot,
+        vec![crate::MessageShape::new(
+            Role::User,
+            vec![
+                crate::PartShape::Text,
+                crate::PartShape::Image {
+                    media_type: media_type.into(),
+                },
+            ],
+        )],
+    )
+}
+
+#[tokio::test]
+async fn local_jpeg_support_follows_the_observed_digest() {
+    use crate::{Support, UnknownReason};
+    for (digest, verified) in [(local::JPEG_MODEL_DIGEST, true), ("other", false)] {
+        let (listener, profile) = local_peer().await;
+        let client = Client::new();
+        let mut shape = image_shape("image/jpeg");
+        shape.options = local_request().options;
+        let server = async {
+            // Inspection, then the submission's own startup check.
+            for submission in [false, true] {
+                let mut socket = accept(&listener).await;
+                local_version(&mut socket, "0.40.3").await;
+                local_show(&mut socket, LOCAL_MODEL).await;
+                local_tags(&mut socket, digest).await;
+                if submission {
+                    // No chat request follows the failed digest check.
+                    socket.closed().await;
+                } else if verified {
+                    break;
+                }
+            }
+        };
+        let caller = async {
+            let report = client.capabilities(&profile, None).await.unwrap();
+            let support = report.support(&shape).unwrap();
+            assert!(report.image_input.unwrap().supported);
+            if verified {
+                assert_eq!(support, Support::Verified);
+                return;
+            }
+            assert!(
+                matches!(support, Support::Unknown(UnknownReason::Unqualified(_))),
+                "{support:?}"
+            );
+            let outcome =
+                local_outcome(profile.clone(), local_caption(LOCAL_JPEG, "image/jpeg")).await;
+            assert!(
+                outcome
+                    .diagnostics
+                    .contains(&Diagnostic::CapabilityUnverified)
+            );
+        };
+        timeout(TEST_TIMEOUT, async { tokio::join!(server, caller) })
+            .await
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn inspection_keeps_the_version_when_model_metadata_fails() {
+    use crate::{Support, UnknownReason};
+    for local_only in [false, true] {
+        for reply in [None, Some("{"), Some("[]")] {
+            let (listener, mut profile) = if local_only {
+                local_peer().await
+            } else {
+                peer().await
+            };
+            profile.limits.startup = Duration::from_millis(800);
+            let server = async {
+                let mut socket = accept(&listener).await;
+                assert!(socket.call().await.unwrap().line.contains("/api/version"));
+                socket.reply(200, VERSION).await;
+                assert!(socket.call().await.unwrap().line.contains("/api/show"));
+                match reply {
+                    Some(body) => socket.reply(200, body).await,
+                    None => socket.closed().await,
+                }
+                socket
+            };
+            let client = Client::new();
+            let (_, report) = timeout(TEST_TIMEOUT, async {
+                tokio::join!(server, client.capabilities(&profile, None))
+            })
+            .await
+            .unwrap();
+            let report = report.unwrap();
+            assert_eq!(report.check.transport, StageStatus::Passed);
+            assert_eq!(report.check.provider_version.as_deref(), Some("fixture"));
+            assert_eq!(report.check.model, StageStatus::Unknown);
+            assert_eq!(report.image_input, None);
+            let mut shape = image_shape(if local_only {
+                "image/jpeg"
+            } else {
+                "image/png"
+            });
+            if local_only {
+                shape.options = local_request().options;
+            }
+            assert_eq!(
+                report.support(&shape),
+                Ok(Support::Unknown(UnknownReason::ObservationFailed))
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn credentialed_inspection_resolves_once_and_reports_rejection() {
+    let (listener, mut profile) = peer().await;
+    credential(&mut profile);
+    let secrets = Secrets::new([Ok(Secret::new("fixture-secret"))]);
+    let client = Client::with_credentials(secrets);
+    let server = async {
+        let mut socket = accept(&listener).await;
+        let call = socket.call().await.unwrap();
+        assert_eq!(call.header("authorization"), Some("Bearer fixture-secret"));
+        socket.reply(401, "{}").await;
+    };
+    let (_, report) = tokio::join!(server, client.capabilities(&profile, None));
+    let report = report.unwrap();
+    assert_eq!(report.check.authentication, StageStatus::Failed);
+    assert_eq!(report.check.transport, StageStatus::Unknown);
+    assert!(!format!("{report:?}").contains("fixture-secret"));
 }

@@ -1,6 +1,6 @@
 # P2-M4 architecture — Capability experiments
 
-Status: Proposal
+Status: Active
 
 Test one combined Codex workflow, two retention candidates and ways to reduce waiting. The [overview](milestone-04-capability-experiments-overview.md) gives the sequence, dispositions and completion criteria.
 

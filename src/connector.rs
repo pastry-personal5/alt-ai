@@ -1,12 +1,13 @@
 use crate::{
     api::*,
     profile::{ResolvedProfile, Scope},
-    runtime::{CapabilityEvidence, RequestShape},
+    runtime::{CapabilityEvidence, TurnShape},
     session::SessionIdentity,
 };
 use serde_json::Value;
 use std::{future::Future, path::PathBuf, pin::Pin, sync::Arc};
 
+mod access;
 mod claude;
 pub(crate) mod cli;
 mod codex;
@@ -28,11 +29,28 @@ pub(crate) fn built_ins(resolver: Option<Arc<dyn CredentialResolver>>) -> Vec<Ar
     built_ins
 }
 
+/// What [`Connector::inspect`] learned about the selected model.
+#[derive(Default)]
+pub(crate) struct Inspection {
+    pub(crate) checked: ConnectorCheck,
+    pub(crate) image_input: Option<ImageDeclaration>,
+    pub(crate) reasoning: ModelReasoning,
+}
+
 pub(crate) type Task<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 pub(crate) trait Connector: Send + Sync {
     fn id(&self) -> ConnectorId;
     fn check<'a>(&'a self, profile: &'a ResolvedProfile) -> Task<'a, ConnectorCheck>;
+    /// Observes the selected model for a capability report. Sends no content.
+    fn inspect<'a>(&'a self, profile: &'a ResolvedProfile) -> Task<'a, Inspection> {
+        Box::pin(async move {
+            Inspection {
+                checked: self.check(profile).await,
+                ..Inspection::default()
+            }
+        })
+    }
     // Startup is cancellation-safe. Dispatch starts on or after the
     // first poll of the returned exchange's next() future.
     fn open(&self, turn: Turn) -> Task<'_, Result<Box<dyn Exchange>, Diagnostic>>;
@@ -65,7 +83,7 @@ pub(crate) struct ConnectorCheck {
 pub(crate) struct Turn {
     pub(crate) profile: ResolvedProfile,
     pub(crate) request: Request,
-    pub(crate) shape: RequestShape,
+    pub(crate) shape: TurnShape,
     pub(crate) model: String,
     pub(crate) operation_id: u64,
     pub(crate) native_session: Option<SessionIdentity>,
@@ -78,6 +96,8 @@ pub(crate) struct WorkerKey {
     scope: Scope,
     model: String,
     stderr_bytes: usize,
+    #[cfg(test)]
+    session: Option<String>,
 }
 
 impl Turn {
@@ -86,6 +106,8 @@ impl Turn {
             scope: self.profile.scope.clone(),
             model: self.model.clone(),
             stderr_bytes: self.profile.profile.limits.stderr_bytes,
+            #[cfg(test)]
+            session: self.native_session.as_ref().map(SessionIdentity::gate_key),
         }
     }
 }
@@ -147,6 +169,50 @@ pub(crate) fn resolve_config(config: &mut ConnectorConfig) -> Result<Option<Path
         ConnectorConfig::Echo => {}
     }
     Ok(None)
+}
+
+pub(crate) fn access(profile: &ResolvedProfile) -> AccessReport {
+    access::access(profile)
+}
+
+/// Limits that evidence rows don't record. These answers never expire.
+pub(crate) fn restriction(
+    profile: &ResolvedProfile,
+    shape: &TurnShape,
+    report: &CheckReport,
+) -> Option<Support> {
+    let fixed = match &profile.profile.config {
+        ConnectorConfig::Codex(_) => return codex::restriction(profile, shape, report),
+        ConnectorConfig::QwenHeadless(_) => return qwen::headless_restriction(shape, report),
+        ConnectorConfig::Claude(config) => claude::restriction(config, shape),
+        ConnectorConfig::Qwen(cli) => qwen::restriction(&cli.policy, shape),
+        ConnectorConfig::Ollama(_) => ollama::restriction(shape),
+        ConnectorConfig::OllamaLocal { .. } => ollama::local_restriction(shape),
+        #[cfg(test)]
+        ConnectorConfig::Echo => None,
+    };
+    fixed.map(Support::Unsupported)
+}
+
+/// Content rules that a request shape can't answer.
+pub(crate) fn conditions(config: &ConnectorConfig) -> Vec<SubmissionCondition> {
+    use SubmissionCondition::*;
+    let mut rules = vec![RequestBytes];
+    rules.extend(match config {
+        ConnectorConfig::Codex(_) => vec![ImageContainer, SchemaCompiles, CompactionNeedsTurn],
+        ConnectorConfig::Claude(config) => claude::conditions(config),
+        ConnectorConfig::Qwen(_) => vec![NoLeadingSlash],
+        ConnectorConfig::QwenHeadless(_) => vec![
+            SchemaCompiles,
+            SchemaArgumentBytes,
+            NonblankPrompt,
+            NoLeadingSlash,
+        ],
+        ConnectorConfig::Ollama(_) | ConnectorConfig::OllamaLocal { .. } => vec![ImageContainer],
+        #[cfg(test)]
+        ConnectorConfig::Echo => Vec::new(),
+    });
+    rules
 }
 
 pub(crate) fn policy(config: &ConnectorConfig) -> Option<&CliPolicy> {

@@ -56,12 +56,18 @@ pub(crate) fn base64(bytes: &[u8]) -> String {
     encoded
 }
 
-#[cfg(test)]
+/// A 32 by 32 red square, also used where a check needs any valid PNG.
 pub(crate) const RED_PNG: &[u8] = &[
     137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 32, 0, 0, 0, 32, 8, 2,
     0, 0, 0, 252, 24, 237, 163, 0, 0, 0, 40, 73, 68, 65, 84, 120, 156, 237, 205, 177, 13, 0, 0, 12,
     194, 48, 254, 127, 186, 125, 2, 54, 75, 153, 227, 92, 50, 109, 123, 7, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 197, 30, 50, 195, 252, 46, 60, 190, 144, 144, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+];
+
+/// The smallest container accepted by [`is_jpeg`]. It decodes to nothing useful.
+pub(crate) const PLACEHOLDER_JPEG: &[u8] = &[
+    0xff, 0xd8, 0xff, 0xc0, 0, 11, 8, 0, 1, 0, 1, 1, 1, 0x11, 0, 0xff, 0xda, 0, 8, 1, 1, 0, 0, 63,
+    0, 0, 0xff, 0xd9,
 ];
 
 /// Checks JPEG container framing without decoding compressed pixels.

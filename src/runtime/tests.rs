@@ -1,3 +1,5 @@
+mod inspect;
+mod measure_live;
 mod optional_live;
 
 use super::{
@@ -855,10 +857,10 @@ async fn optional_evidence_requires_an_exact_unambiguous_mode_and_feature_set() 
         media_type: "image/png".into(),
         bytes: vec![],
     });
-    let png = RequestShape::new(&request, Mode::OneShot, false);
+    let png = TurnShape::new(&request, Mode::OneShot, false);
     assert_eq!(require(&check, &profile, &png), Ok(()));
     request.output = OutputMode::JsonSchema(serde_json::json!({"type":"string"}));
-    let combined = RequestShape::new(&request, Mode::OneShot, false);
+    let combined = TurnShape::new(&request, Mode::OneShot, false);
     assert_eq!(
         require(&check, &profile, &combined),
         Err(Error::CapabilityCombinationUnavailable(
@@ -875,7 +877,7 @@ async fn optional_evidence_requires_an_exact_unambiguous_mode_and_feature_set() 
     check.evidence.push(exact);
     assert_eq!(require(&check, &profile, &combined), Ok(()));
     request.messages[0].parts.reverse();
-    let reversed = RequestShape::new(&request, Mode::OneShot, false);
+    let reversed = TurnShape::new(&request, Mode::OneShot, false);
     assert_eq!(
         require(&check, &profile, &reversed),
         Err(Error::CapabilityCombinationUnavailable(
@@ -884,7 +886,7 @@ async fn optional_evidence_requires_an_exact_unambiguous_mode_and_feature_set() 
     );
     let extra_image = request.messages[0].parts[0].clone();
     request.messages[0].parts.push(extra_image);
-    let extra = RequestShape::new(&request, Mode::OneShot, false);
+    let extra = TurnShape::new(&request, Mode::OneShot, false);
     assert_eq!(
         require(&check, &profile, &extra),
         Err(Error::CapabilityCombinationUnavailable(

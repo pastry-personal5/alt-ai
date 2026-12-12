@@ -12,17 +12,19 @@ use tracing::instrument::WithSubscriber;
 
 mod admission;
 mod capability;
+mod inspect;
 mod request;
 mod supervisor;
 
 pub(crate) use admission::Reservation;
 pub(crate) use admission::Runtime;
 pub(crate) use capability::{
-    CapabilityEvidence, Mode, check_connector, needs_evidence, qualification_diagnostic, require,
-    status,
+    CapabilityEvidence, Mode, candidate, check_connector, needs_evidence, qualification_diagnostic,
+    require, status,
 };
-use request::Prepared;
-pub(crate) use request::{OperationKind, RequestShape};
+pub(crate) use inspect::Observation;
+pub(crate) use request::{OperationKind, TurnShape};
+use request::{Prepared, validate_session_request};
 use supervisor::{Publication, Supervisor};
 
 #[cfg(test)]
@@ -39,17 +41,11 @@ impl Client {
     ) -> Result<Operation, Error> {
         let mode = session.map_or(Mode::OneShot, |session| Mode::session(&session.options));
         let prepared = Prepared::new(&profile, &request, compact)?;
-        if session.is_some()
-            && (prepared.model != profile.profile.model
-                || request
-                    .messages
-                    .iter()
-                    .any(|message| message.role != Role::User))
-        {
-            return Err(Error::InvalidRequest);
+        if session.is_some() {
+            validate_session_request(&profile, &request)?;
         }
         profile.profile.model.clone_from(&prepared.model);
-        let shape = RequestShape::new(&request, mode, compact);
+        let shape = TurnShape::new(&request, mode, compact);
         let connector = self.connector(&profile)?;
         let gates =
             self.admission_gates(&profile, session.map(|session| Arc::clone(&session.gate)));

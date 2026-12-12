@@ -54,6 +54,19 @@ impl ResolvedProfile {
         })
     }
 
+    /// Replaces the default model with the caller's choice, if any.
+    pub(crate) fn select_model(&mut self, model: Option<&str>) -> Result<(), Error> {
+        if let Some(model) = model {
+            if !crate::api::valid_model_id(model)
+                || matches!(self.profile.config, ConnectorConfig::OllamaLocal { .. })
+            {
+                return Err(Error::InvalidRequest);
+            }
+            model.clone_into(&mut self.profile.model);
+        }
+        Ok(())
+    }
+
     pub(crate) fn policy(&self) -> Option<&CliPolicy> {
         crate::connector::policy(&self.profile.config)
     }

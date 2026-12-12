@@ -3,10 +3,12 @@ use super::{
     worker::{Message, Worker},
 };
 use crate::{
-    ConnectorConfig, Diagnostic, StageStatus,
+    CheckReport, ConnectorConfig, Diagnostic, StageStatus, Support, UnknownReason,
+    UnsupportedReason,
     connector::ConnectorEventKind,
     connector::cli::{ProvenTools, Version, tool_stage},
     profile::ResolvedProfile,
+    runtime::{Mode, TurnShape},
 };
 use serde_json::{Map, Value, json};
 use std::{
@@ -74,6 +76,33 @@ pub(super) fn config(profile: &ResolvedProfile) -> &crate::CodexConfig {
 
 pub(super) fn tools(profile: &ResolvedProfile, version: Option<Version>) -> StageStatus {
     eligibility(profile, version, PROVEN_TOOLS)
+}
+
+/// Limits that hold for a shape under this policy and observation.
+pub(in crate::connector) fn restriction(
+    profile: &ResolvedProfile,
+    shape: &TurnShape,
+    report: &CheckReport,
+) -> Option<Support> {
+    let policy = &config(profile).cli.policy;
+    if shape.mode == Mode::Nonpersistent {
+        return Some(Support::Unsupported(UnsupportedReason::NoConnectorPath));
+    }
+    // Without a version, a tool fails only if no version proves it.
+    if tools(profile, None) == StageStatus::Failed
+        || (shape.mode == Mode::Retained && !policy.allow_persistence)
+    {
+        return Some(Support::Unsupported(UnsupportedReason::ProfilePolicy));
+    }
+    if report.model == StageStatus::Failed {
+        return Some(Support::Unsupported(UnsupportedReason::ModelUnavailable));
+    }
+    let version = report.provider_version.as_deref().and_then(Version::parse);
+    match tools(profile, version) {
+        StageStatus::Passed | StageStatus::Inapplicable => None,
+        StageStatus::Failed => Some(Support::Unsupported(UnsupportedReason::ProviderVersion)),
+        StageStatus::Unknown => Some(Support::Unknown(UnknownReason::ObservationFailed)),
+    }
 }
 
 fn eligibility(

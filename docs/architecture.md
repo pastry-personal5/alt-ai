@@ -38,7 +38,7 @@ The runtime supervises operations. The connector owns profile, request, launch, 
 | [`src/client.rs`](../src/client.rs), [`src/session.rs`](../src/session.rs) | Public entry points, session handles, and session identity. |
 | [`src/api/`](../src/api) | Public profile, request, outcome, readiness, and error types. |
 | [`src/profile.rs`](../src/profile.rs) | Shared profile validation, resolved profiles, and scope identity. |
-| [`src/runtime/`](../src/runtime) | Request preparation, admission, capability matching, supervision, and final outcome publication. |
+| [`src/runtime/`](../src/runtime) | Request preparation, admission, capability matching, support lookup, supervision, and final outcome publication. |
 | [`src/operation.rs`](../src/operation.rs) | Bounded provisional delivery, cancellation, and final outcome access. |
 | [`src/connector.rs`](../src/connector.rs), [`src/connector/`](../src/connector) | Crate-private connector and exchange contracts, built-in registration, configuration dispatch, connector modules, and shared CLI rules. |
 | [`src/transport/`](../src/transport) | Provider-neutral process launch and cleanup, pipes, wire record decoding, and bounded HTTP reads. |
@@ -53,11 +53,22 @@ impl Client {
     fn with_credentials(resolver: std::sync::Arc<dyn CredentialResolver>) -> Self;
     async fn check(&self, profile: &Profile) -> CheckReport;
     async fn list_models(&self, profile: &Profile) -> Result<Vec<ModelInfo>, Error>;
+    async fn capabilities(&self, profile: &Profile, model: Option<&str>)
+        -> Result<CapabilityReport, Error>;
     async fn run(&self, profile: Profile, request: Request) -> Result<Operation, Error>;
     async fn start_session(&self, profile: Profile, options: SessionOptions)
         -> Result<Session, Error>;
     async fn resume_session(&self, profile: Profile, handle: SessionHandle)
         -> Result<Session, Error>;
+}
+
+impl Profile {
+    fn access(&self) -> Result<AccessReport, Error>;
+}
+
+impl CapabilityReport {
+    fn support(&self, shape: &RequestShape) -> Result<Support, Error>;
+    fn is_expired(&self) -> bool;
 }
 
 impl Operation {
@@ -95,6 +106,8 @@ Use `Request::model` to select a model or omit it to use the session pin or prof
 `CheckReport` records readiness by stage and capability evidence by scope. Readiness stages are local configuration, transport compatibility, authentication, model, inference, and tools. Each stage can pass, fail, be unknown, or be inapplicable. A handshake can establish compatibility while inference remains unknown. Live inference checks use explicit probes. See the [readiness research](research/connector-operational-research.md#readiness-checks).
 
 Capability evidence binds the observed provider version, resolved profile scope, model, operation mode, and exact feature combination. The runtime rechecks it after admission and connectors verify the effective policy before dispatch. `verified` means a qualifying live probe passed in that scope. `unsupported` means the connector lacks the operation or the tested combination rejected its support. `unknown` covers absent, stale, or out-of-scope evidence. Reject requests that require optional capabilities before dispatch unless the evidence verifies them in the applicable scope. Apply the capability gate to model overrides as well as to profile defaults.
+
+`CapabilityReport` answers for a whole request shape. The lookup validates placeholder content with submission's own validators, applies each connector's fixed restrictions, and then matches evidence with the submission matcher. It sends no content, and submission still decides for itself. See the [support rules](phase-2/milestone-03-backend-capabilities-architecture.md#decide-support).
 
 ### Outcomes and provenance
 
@@ -153,7 +166,7 @@ Session options can pin a model at creation. The handle binds the original profi
 - **CLI launch.** Launch the resolved binary with explicit arguments, working directory, and a child environment built from the profile allowlist and typed settings. Treat prompts and attachments as data. Enforce the profile's effective tool and approval policy, including on resume. Deny approval requests outside policy or whose method is unknown.
 - **CLI tools.** Qwen ACP uses the stock CLI’s built-in tool policy in default approval mode. The [P1-M11 plan](phase-1/milestone-11-qwen-acp-text-architecture.md#launch-and-tool-policy) defines its startup checks and client permission handling. Claude Code runs text with tools off by default. The `managed_tools` opt-in lets Claude's managed policy choose tools and hooks. [P1-M12 disposition](phase-1/milestone-12-cli-tool-qualification-overview.md) · [P1-M14 opt-in](phase-1/milestone-14-claude-managed-tools-overview.md). Runtime tool events expose names and stages. Denials allow the turn to continue with a `ToolDenied` diagnostic. Evidence of execution disallowed by an alt-ai-managed tool policy stops the turn with `ToolViolation`.
 - **Codex processes and MCP.** The connector uses a small warm pool keyed by resolved profile scope and model, with one new ephemeral thread per one-shot turn. It checks policy before dispatch, including configured MCP servers, apps, plugins, hooks, and remote control. A thread can trigger Codex's warm-up before the first poll without sending user input. See the [Codex policy](phase-1/milestone-06-codex-app-server-architecture.md#policy-preparation) for cached web search and the scope of opt-in filesystem access.
-- **HTTP destination.** Version 1.0.0 limits Ollama to HTTP and sends credentials only to literal loopback IPs (see the [endpoint policy](phase-1/milestone-04-ollama-architecture.md#endpoint-and-http-policy)). Normalize the destination before admission and use it for all requests. The Ollama client disables redirects and environment proxies. Resolve a bearer credential once per admitted credentialed operation and once per credentialed readiness check. Backend routing and retention require separate evidence from the deployment.
+- **HTTP destination.** Version 1.0.0 limits Ollama to HTTP and sends credentials only to literal loopback IPs (see the [endpoint policy](phase-1/milestone-04-ollama-architecture.md#endpoint-and-http-policy)). Normalize the destination before admission and use it for all requests. The Ollama client disables redirects and environment proxies. Resolve a bearer credential once per admitted credentialed operation and once per credentialed readiness check or inspection. Backend routing and retention require separate evidence from the deployment.
 - **Provider data.** Treat frames, model output, and error text as untrusted. Validate correlation and size before routing records. Default diagnostics and metrics omit prompt text, model output, credentials, raw error bodies, account identifiers, and private paths. Use synthetic fixture content and replace sensitive IDs and paths with stable placeholders.
 
 See the [connector security research](research/connector-security-research.md).

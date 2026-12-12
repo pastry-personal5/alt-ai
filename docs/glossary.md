@@ -17,5 +17,7 @@ Defines terms used in alt-ai code, rustdoc, and documentation.
 | Connector event and event | A connector's report to the runtime and the public update delivered by `EventStream`, respectively. |
 | Outcome and diagnostic | The final operation report and a sanitized typed reason attached to it. `Operation::result` returns an `Outcome`. |
 | Capability, evidence, and qualification | Optional supported behavior, scope-bound proof, and the live checks that establish it. |
+| Inspection, request shape, and support | `Client::capabilities` observes one model without sending content. A `RequestShape` describes a request's roles, part kinds and options. `Support` is the report's answer for that shape. |
+| Access | What a profile lets the backend reach, as configured. `Profile::access` describes it locally. |
 | Allowed tools | Tool names authorized by an alt-ai profile. Use “allowlist” where it names a provider mechanism or other list. |
 | Native session | Provider conversation state represented in alt-ai by a `Session` and, where supported, an opaque `SessionHandle`. |

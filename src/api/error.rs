@@ -3,7 +3,8 @@ use std::{fmt, future::Future, pin::Pin};
 
 /// Resolves a caller-owned credential reference to its current secret.
 ///
-/// The client calls once per credentialed check or admitted operation.
+/// The client calls once per credentialed check, inspection, or admitted operation.
+/// It never reuses a secret for a later call.
 /// The returned future must be safe to drop on cancellation or timeout.
 pub trait CredentialResolver: Send + Sync {
     /// Looks up the secret associated with the configured reference.

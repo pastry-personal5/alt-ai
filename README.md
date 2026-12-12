@@ -23,6 +23,8 @@ println!("{}", outcome.text);
 - **Live-tested.** Every listed capability was tested against real installations. See the [support matrix](docs/phase-1/evidence/README.md).
 - **Pick a model at run time.** `Client::list_models` lists a profile's models and their reasoning levels, so your app can let users choose. Set `Request::model` for one turn or `SessionOptions::model` for a retained session. Optional features require evidence for the selected model. See the [user guide](docs/user-guide.md#list-and-choose-models).
 
+- **Know before you send.** `Profile::access` shows what a profile lets its backend reach without starting it, and `Client::capabilities` says whether a request shape can run on the selected model. Neither sends user content. See the [user guide](docs/user-guide.md#inspect-before-sending).
+
 ## How it works
 
 ![Layers from top to bottom: your application, Client, Runtime, Connectors for Ollama, Codex, Claude, and Qwen, Transport, and the real endpoints.](docs/images/alt-ai-architecture.svg)

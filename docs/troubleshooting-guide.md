@@ -19,6 +19,20 @@ Start with `client.check(&profile).await`. Read the stages separately. `Unknown`
 | `Error::SessionScopeMismatch` | Resume with the original client or one of its clones and the same resolved profile and model. |
 | Qwen Code `tools: Unknown` or `Error::InvalidProfile` | Leave the Qwen profile’s `allowed_tools` empty. ACP initialization leaves tool availability unknown. Qwen Code applies its own permissions. See the [user guide warning](user-guide.md#security-warnings). |
 
+### Inspection answers
+
+`client.capabilities(&profile, model).await` returns a report for one model. See [how to use it](user-guide.md#inspect-before-sending).
+
+| Answer | What to check |
+|---|---|
+| `Unknown(ObservationFailed)` | Read `report.check`. The version, login or model stage did not pass. |
+| `Unknown(Expired)` | Inspect the profile again. |
+| `Unknown(Unqualified(..))` | Nothing covers these capabilities together for this model, version and profile. Compare with the [optional capability matrix](phase-1/evidence/README.md#optional-capability-evidence). |
+| `Unsupported(NoConnectorPath)` | Choose another connector. |
+| `Unsupported(ProfilePolicy)` | Change the profile's tools, persistence or managed settings, and review its access again. |
+| `Unsupported(ProviderVersion)` | Qwen headless needs the pinned literal build. Codex tools need a proven version. |
+| `Unsupported(ModelUnavailable)` | Codex's restricted catalog has no entry for the model. |
+
 ## Submission fails
 
 | Error | What to check |

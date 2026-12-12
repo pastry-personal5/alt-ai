@@ -3,11 +3,11 @@ use crate::{
     Part, ProviderOptions, StageStatus, Usage,
     connector::cli::Version,
     connector::{
-        Connector, ConnectorCheck, ConnectorEvent, ConnectorEventKind, Exchange, SessionSetup,
-        Task, Turn, WorkerKey,
+        Connector, ConnectorCheck, ConnectorEvent, ConnectorEventKind, Exchange, Inspection,
+        SessionSetup, Task, Turn, WorkerKey,
     },
     profile::ResolvedProfile,
-    runtime::{Mode, RequestShape, qualification_diagnostic, require},
+    runtime::{Mode, TurnShape, qualification_diagnostic, require},
     session::SessionIdentity,
     transport::{CliPipe, ProcessLaunch},
 };
@@ -24,9 +24,12 @@ mod turn;
 mod worker;
 
 pub(super) use configuration::{launch, resolve_config, validate_message};
+pub(super) use policy::restriction;
 use policy::{Conversation, PrepareError, Thread};
 use pool::{MAX_TURNS, Pool};
-use readiness::{authentication, list_models, model_status, optional_evidence};
+use readiness::{
+    authentication, find_model, image_declaration, list_models, model_info, optional_evidence,
+};
 use turn::Items;
 use worker::{Message, Worker};
 
@@ -38,6 +41,22 @@ type Launch = dyn for<'a> Fn(&'a ResolvedProfile, Option<&'a str>) -> Task<'a, R
 pub(crate) struct Codex {
     launch: Arc<Launch>,
     pool: Arc<Pool>,
+    /// Experiment: keeps one worker per retained conversation between turns.
+    #[cfg(test)]
+    retained: Option<Arc<Pool>>,
+}
+
+impl Codex {
+    /// The pool whose workers may serve this turn.
+    fn pool(&self, turn: &Turn) -> Option<Arc<Pool>> {
+        if turn.native_session.is_none() {
+            return Some(Arc::clone(&self.pool));
+        }
+        #[cfg(test)]
+        return self.retained.clone();
+        #[cfg(not(test))]
+        None
+    }
 }
 
 impl Default for Codex {
@@ -45,6 +64,8 @@ impl Default for Codex {
         Self {
             launch: Arc::new(launch_worker),
             pool: Arc::default(),
+            #[cfg(test)]
+            retained: None,
         }
     }
 }
@@ -87,6 +108,10 @@ impl Connector for Codex {
     }
 
     fn check<'a>(&'a self, profile: &'a ResolvedProfile) -> Task<'a, ConnectorCheck> {
+        Box::pin(async move { self.inspect(profile).await.checked })
+    }
+
+    fn inspect<'a>(&'a self, profile: &'a ResolvedProfile) -> Task<'a, Inspection> {
         Box::pin(async move {
             let limits = &profile.profile.limits;
             let start = Instant::now();
@@ -95,12 +120,18 @@ impl Connector for Codex {
                 transport: StageStatus::Failed,
                 ..Default::default()
             };
-            if let Ok(Ok(mut worker)) = timeout_at(
+            let mut entry = None;
+            let launched = timeout_at(
                 deadline,
                 (self.launch)(profile, Some(&profile.profile.model)),
             )
-            .await
-            {
+            .await;
+            if let Ok(Err(Diagnostic::ModelUnavailable)) = launched {
+                // The catalog was readable, so App Server never started.
+                report.transport = StageStatus::Unknown;
+                report.model = StageStatus::Failed;
+            }
+            if let Ok(Ok(mut worker)) = launched {
                 let _ = timeout_at(deadline, async {
                     worker.initialize().await.ok()?;
                     report.transport = StageStatus::Passed;
@@ -113,7 +144,10 @@ impl Connector for Codex {
                     {
                         report.authentication = authentication(&account);
                     }
-                    report.model = model_status(&mut worker, &profile.profile.model).await;
+                    entry = find_model(&mut worker, &profile.profile.model).await;
+                    if entry.is_some() {
+                        report.model = StageStatus::Passed;
+                    }
                     Some(())
                 })
                 .await;
@@ -133,7 +167,15 @@ impl Connector for Codex {
             } else {
                 Vec::new()
             };
-            ConnectorCheck { report, evidence }
+            Inspection {
+                checked: ConnectorCheck { report, evidence },
+                image_input: entry.as_ref().and_then(image_declaration),
+                reasoning: entry
+                    .as_ref()
+                    .and_then(model_info)
+                    .map(|model| model.reasoning)
+                    .unwrap_or_default(),
+            }
         })
     }
 
@@ -175,12 +217,11 @@ impl Connector for Codex {
                 .cleanup
                 .choose(turn.request.limits.cleanup)
                 .map_err(|_| Diagnostic::TransportFailed)?;
-            let retained = turn.native_session.is_some();
+            let pool = self.pool(&turn);
             let qualified_mode = !turn.shape.features().is_empty();
-            let mut idle = if retained {
-                None
-            } else {
-                self.pool.checkout(&key).await
+            let mut idle = match &pool {
+                Some(pool) => pool.checkout(&key).await,
+                None => None,
             };
             let (mut worker, thread, reused) = loop {
                 let mut checked = idle.take();
@@ -195,7 +236,13 @@ impl Connector for Codex {
                 let mut worker = match checked {
                     Some(worker) => worker,
                     None => {
-                        let mut worker = (self.launch)(&turn.profile, Some(&turn.model)).await?;
+                        let mut worker = (self.launch)(&turn.profile, Some(&turn.model))
+                            .await
+                            .map_err(|error| match error {
+                                // Submission has always reported a missing entry this way.
+                                Diagnostic::ModelUnavailable => Diagnostic::ToolUnavailable,
+                                error => error,
+                            })?;
                         if let Err(error) = worker.initialize().await {
                             let _ = worker.shutdown(cleanup / 2).await;
                             return Err(error);
@@ -276,7 +323,8 @@ impl Connector for Codex {
             Ok(Box::new(CodexExchange {
                 worker: Some(worker),
                 params: Some(params),
-                pool: Arc::clone(&self.pool),
+                reusable: pool.is_some(),
+                pool,
                 key,
                 thread,
                 turn,
@@ -288,7 +336,6 @@ impl Connector for Codex {
                 approvals: None,
                 error: None,
                 stopping: false,
-                reusable: !retained,
                 compacted: false,
                 compact_accepted: false,
                 qualified_mode,
@@ -321,7 +368,7 @@ impl Connector for Codex {
                     .initialize()
                     .await
                     .map_err(|_| Error::SessionUnavailable)?;
-                let shape = RequestShape::new(&crate::Request::default(), Mode::Retained, false);
+                let shape = TurnShape::new(&crate::Request::default(), Mode::Retained, false);
                 require(&worker_observation(&worker, profile), profile, &shape)
                     .map_err(|_| Error::SessionUnavailable)?;
                 let conversation = setup
@@ -393,7 +440,7 @@ fn turn_method(compact: bool) -> &'static str {
 struct CodexExchange {
     worker: Option<Worker>,
     params: Option<Value>,
-    pool: Arc<Pool>,
+    pool: Option<Arc<Pool>>,
     key: WorkerKey,
     thread: Thread,
     turn: Turn,
@@ -780,7 +827,8 @@ impl Exchange for CodexExchange {
             let Some(worker) = &mut self.worker else {
                 return true;
             };
-            if self.reusable
+            if let Some(pool) = &self.pool
+                && self.reusable
                 && self.ended
                 && self.terminal == Some(FinalStatus::Completed)
                 && worker.turns < MAX_TURNS
@@ -796,7 +844,7 @@ impl Exchange for CodexExchange {
                 && worker.begin(&self.turn.profile.profile.limits).is_ok()
             {
                 let worker = self.worker.take().expect("active worker");
-                self.pool.park(
+                pool.park(
                     self.key.clone(),
                     worker,
                     policy::config(&self.turn.profile)

@@ -19,26 +19,14 @@ pub(crate) enum OperationKind {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) enum PartKind {
-    Text,
-    Image(String),
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct MessageShape {
-    pub(crate) role: Role,
-    pub(crate) parts: Vec<PartKind>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct RequestShape {
+pub(crate) struct TurnShape {
     pub(crate) operation: OperationKind,
     pub(crate) mode: Mode,
     pub(crate) messages: Vec<MessageShape>,
     pub(crate) schema: bool,
 }
 
-impl RequestShape {
+impl TurnShape {
     pub(crate) fn new(request: &Request, mode: Mode, compact: bool) -> Self {
         let operation = if compact {
             OperationKind::Compact
@@ -59,8 +47,10 @@ impl RequestShape {
                         .parts
                         .iter()
                         .map(|part| match part {
-                            Part::Text(_) => PartKind::Text,
-                            Part::Image { media_type, .. } => PartKind::Image(media_type.clone()),
+                            Part::Text(_) => PartShape::Text,
+                            Part::Image { media_type, .. } => PartShape::Image {
+                                media_type: media_type.clone(),
+                            },
                         })
                         .collect(),
                 })
@@ -69,14 +59,21 @@ impl RequestShape {
         }
     }
 
-    pub(crate) fn features(&self) -> Vec<Capability> {
-        let mut features = Vec::new();
-        if self
-            .messages
+    pub(crate) fn has_images(&self) -> bool {
+        self.messages
             .iter()
             .flat_map(|message| &message.parts)
-            .any(|part| matches!(part, PartKind::Image(_)))
-        {
+            .any(|part| matches!(part, PartShape::Image { .. }))
+    }
+
+    /// Whether the request needs a native session, including to compact one.
+    pub(crate) fn in_session(&self) -> bool {
+        self.mode != Mode::OneShot || self.operation == OperationKind::Compact
+    }
+
+    pub(crate) fn features(&self) -> Vec<Capability> {
+        let mut features = Vec::new();
+        if self.has_images() {
             features.push(Capability::ImageInput);
         }
         if self.schema {
@@ -90,6 +87,26 @@ impl RequestShape {
         }
         features
     }
+}
+
+/// Rules for a request sent to a session opened with this profile's model.
+pub(super) fn validate_session_request(
+    profile: &ResolvedProfile,
+    request: &Request,
+) -> Result<(), Error> {
+    let pinned = request
+        .model
+        .as_ref()
+        .is_none_or(|model| *model == profile.profile.model);
+    if !pinned
+        || request
+            .messages
+            .iter()
+            .any(|message| message.role != Role::User)
+    {
+        return Err(Error::InvalidRequest);
+    }
+    Ok(())
 }
 
 impl Prepared {

@@ -1,8 +1,9 @@
 use super::{Worker, policy};
 use crate::{
-    Capability, ModelInfo, ModelReasoning, ReasoningEffort, StageStatus,
+    Capability, DeclarationSource, ImageDeclaration, MessageShape, ModelInfo, ModelReasoning,
+    PartShape, ReasoningEffort, Role, StageStatus,
     profile::ResolvedProfile,
-    runtime::{CapabilityEvidence, Mode},
+    runtime::{CapabilityEvidence, Mode, OperationKind, TurnShape, candidate},
 };
 use serde_json::{Value, json};
 
@@ -29,11 +30,36 @@ pub(super) fn optional_evidence(
     {
         return Vec::new();
     }
-    OPTION_MODES
+    let mut rows: Vec<_> = OPTION_MODES
         .iter()
         .filter(|(mode, _)| *mode != Mode::Retained || config.cli.policy.allow_persistence)
         .map(|&(mode, features)| CapabilityEvidence::verified(profile, "0.172.0", mode, features))
-        .collect()
+        .collect();
+    if candidate("codex-image-schema") {
+        rows.push(CapabilityEvidence {
+            shape: Some(TurnShape {
+                operation: OperationKind::Generate,
+                mode: Mode::OneShot,
+                messages: vec![MessageShape::new(
+                    Role::User,
+                    vec![
+                        PartShape::Text,
+                        PartShape::Image {
+                            media_type: "image/png".into(),
+                        },
+                    ],
+                )],
+                schema: true,
+            }),
+            ..CapabilityEvidence::verified(
+                profile,
+                "0.172.0",
+                Mode::OneShot,
+                &[Capability::ImageInput, Capability::StructuredOutput],
+            )
+        });
+    }
+    rows
 }
 
 pub(super) fn authentication(value: &Value) -> StageStatus {
@@ -59,13 +85,22 @@ pub(super) fn authentication(value: &Value) -> StageStatus {
     }
 }
 
-pub(super) async fn model_status(worker: &mut Worker, model: &str) -> StageStatus {
+/// Returns the model's entry once every page has been read.
+pub(super) async fn find_model(worker: &mut Worker, model: &str) -> Option<Value> {
     let (models, complete) = model_pages(worker).await;
-    if complete && models.iter().any(|entry| entry["model"] == model) {
-        StageStatus::Passed
-    } else {
-        StageStatus::Unknown
-    }
+    complete
+        .then(|| models.into_iter().find(|entry| entry["model"] == model))
+        .flatten()
+}
+
+/// An absent or malformed field declares nothing.
+pub(super) fn image_declaration(entry: &Value) -> Option<ImageDeclaration> {
+    entry["inputModalities"]
+        .as_array()
+        .map(|modalities| ImageDeclaration {
+            supported: modalities.iter().any(|modality| modality == "image"),
+            source: DeclarationSource::Model,
+        })
 }
 
 /// Lists every model page, or `None` if any page fails.
@@ -101,7 +136,7 @@ async fn model_pages(worker: &mut Worker) -> (Vec<Value>, bool) {
     (models, false)
 }
 
-fn model_info(entry: &Value) -> Option<ModelInfo> {
+pub(super) fn model_info(entry: &Value) -> Option<ModelInfo> {
     let model = entry["model"].as_str().filter(|model| !model.is_empty())?;
     let supported = entry["supportedReasoningEfforts"]
         .as_array()

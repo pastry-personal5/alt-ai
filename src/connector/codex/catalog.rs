@@ -35,7 +35,7 @@ impl Catalog {
                 if !exit.success() {
                     return Err(Diagnostic::ToolUnavailable);
                 }
-                entry_from(&bytes, model).ok_or(Diagnostic::ToolUnavailable)?
+                entry_from(&bytes, model)?
             }
         };
         Self::write(restrict(entry)).map_err(|_| Diagnostic::ToolUnavailable)
@@ -91,18 +91,23 @@ fn cached_entry(path: &Path, model: &str) -> Option<Value> {
     Read::take(file, MAX_CATALOG_BYTES as u64 + 1)
         .read_to_end(&mut bytes)
         .ok()?;
-    entry_from(&bytes, model)
+    entry_from(&bytes, model).ok()
 }
 
-fn entry_from(bytes: &[u8], model: &str) -> Option<Value> {
+/// Returns `ModelUnavailable` only if a readable catalog has no such entry.
+fn entry_from(bytes: &[u8], model: &str) -> Result<Value, Diagnostic> {
+    let unreadable = Diagnostic::ToolUnavailable;
     if bytes.len() > MAX_CATALOG_BYTES {
-        return None;
+        return Err(unreadable);
     }
-    let mut catalog: Value = serde_json::from_slice(bytes).ok()?;
-    let models = catalog["models"].as_array_mut()?;
+    let mut catalog: Value = serde_json::from_slice(bytes).map_err(|_| unreadable)?;
+    let models = catalog["models"].as_array_mut().ok_or(unreadable)?;
     let mut matches = models.iter_mut().filter(|entry| entry["slug"] == model);
-    let entry = matches.next()?.take();
-    matches.next().is_none().then_some(entry)
+    let entry = matches.next().ok_or(Diagnostic::ModelUnavailable)?.take();
+    match matches.next() {
+        None => Ok(entry),
+        Some(_) => Err(unreadable),
+    }
 }
 
 fn restrict(mut entry: Value) -> Value {
@@ -136,7 +141,19 @@ mod tests {
         );
         drop(catalog);
         assert!(!path.exists());
-        assert!(entry_from(bytes, "missing").is_none());
-        assert!(entry_from(br#"{"models":[{"slug":"test"},{"slug":"test"}]}"#, "test").is_none());
+        assert_eq!(
+            entry_from(bytes, "missing"),
+            Err(Diagnostic::ModelUnavailable)
+        );
+        for unreadable in [
+            br#"{"models":[{"slug":"test"},{"slug":"test"}]}"#.as_slice(),
+            b"{",
+            b"{}",
+        ] {
+            assert_eq!(
+                entry_from(unreadable, "test"),
+                Err(Diagnostic::ToolUnavailable)
+            );
+        }
     }
 }

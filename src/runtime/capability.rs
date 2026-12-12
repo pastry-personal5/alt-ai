@@ -1,4 +1,4 @@
-use super::{OperationKind, RequestShape};
+use super::{OperationKind, TurnShape};
 use crate::{
     SessionOptions,
     api::*,
@@ -7,6 +7,9 @@ use crate::{
 };
 use std::{sync::Arc, time::Duration};
 use tokio::time::{Instant, timeout};
+
+/// Longest time an observation can support an optional request.
+pub(super) const EVIDENCE_LIFETIME: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Mode {
@@ -19,7 +22,7 @@ pub(crate) struct CapabilityEvidence {
     pub(crate) capabilities: Vec<Capability>,
     pub(crate) mode: Mode,
     pub(crate) status: CapabilityStatus,
-    pub(crate) shape: Option<RequestShape>,
+    pub(crate) shape: Option<TurnShape>,
     pub(crate) model: String,
     pub(crate) provider_version: String,
     pub(crate) scope: Scope,
@@ -43,10 +46,16 @@ impl CapabilityEvidence {
             scope: profile.scope.clone(),
             // The row qualifies the exact observed release and profile policy.
             // This deadline bounds only the lifetime of this observation.
-            expires: Instant::now() + Duration::from_secs(60),
+            expires: Instant::now() + EVIDENCE_LIFETIME,
         }
     }
 }
+
+/// Whether a live experiment enabled an unqualified candidate. Never in normal builds.
+pub(crate) fn candidate(name: &str) -> bool {
+    cfg!(test) && std::env::var_os("ALT_AI_CANDIDATE").is_some_and(|value| value == name)
+}
+
 pub(crate) async fn check_connector(
     connector: Option<Arc<dyn Connector>>,
     profile: &ResolvedProfile,
@@ -92,9 +101,12 @@ pub(crate) fn status(
     capability: Capability,
 ) -> CapabilityStatus {
     let evidence = matching(check, scope, model);
-    let mut rows = evidence
-        .clone()
-        .filter(|evidence| evidence.capabilities.contains(&capability));
+    // A combination that failed says nothing about each capability alone.
+    let mut rows = evidence.clone().filter(|evidence| {
+        evidence.capabilities.contains(&capability)
+            && (evidence.status != CapabilityStatus::Unsupported
+                || evidence.capabilities.len() == 1)
+    });
     let Some(first) = rows.next() else {
         return CapabilityStatus::Unknown;
     };
@@ -130,7 +142,7 @@ impl CapabilityEvidence {
             }
     }
 
-    fn applies(&self, shape: &RequestShape, features: &[Capability]) -> bool {
+    fn applies(&self, shape: &TurnShape, features: &[Capability]) -> bool {
         let operation = if self.capabilities.contains(&Capability::Compaction) {
             OperationKind::Compact
         } else {
@@ -145,12 +157,33 @@ impl CapabilityEvidence {
     }
 }
 
+/// Rows that cover a request shape.
+pub(super) enum Match {
+    None,
+    One(CapabilityStatus),
+    Many,
+}
+
+pub(super) fn find_match(
+    checked: &ConnectorCheck,
+    profile: &ResolvedProfile,
+    shape: &TurnShape,
+    features: &[Capability],
+) -> Match {
+    let mut rows = matching(checked, &profile.scope, &profile.profile.model)
+        .filter(|row| row.applies(shape, features));
+    match (rows.next(), rows.next()) {
+        (None, _) => Match::None,
+        (Some(row), None) => Match::One(row.status),
+        (Some(_), Some(_)) => Match::Many,
+    }
+}
+
 pub(crate) fn require(
     checked: &ConnectorCheck,
     profile: &ResolvedProfile,
-    shape: &RequestShape,
+    shape: &TurnShape,
 ) -> Result<(), Error> {
-    let model = &profile.profile.model;
     let mut features = shape.features();
     if matches!(profile.profile.config, ConnectorConfig::OllamaLocal { .. }) {
         // Endpoint and digest checks at startup retain their typed diagnostics.
@@ -159,13 +192,10 @@ pub(crate) fn require(
     if features.is_empty() {
         return Ok(());
     }
-    let mut rows =
-        matching(checked, &profile.scope, model).filter(|row| row.applies(shape, &features));
-    if rows
-        .next()
-        .is_some_and(|row| row.status == CapabilityStatus::Verified)
-        && rows.next().is_none()
-    {
+    if matches!(
+        find_match(checked, profile, shape, &features),
+        Match::One(CapabilityStatus::Verified)
+    ) {
         Ok(())
     } else if features.len() == 1 {
         Err(Error::CapabilityUnavailable(features[0]))
@@ -176,7 +206,7 @@ pub(crate) fn require(
     }
 }
 
-pub(crate) fn needs_evidence(shape: &RequestShape, config: &ConnectorConfig) -> bool {
+pub(crate) fn needs_evidence(shape: &TurnShape, config: &ConnectorConfig) -> bool {
     shape.features().into_iter().any(|feature| {
         feature != Capability::ImageInput || !matches!(config, ConnectorConfig::OllamaLocal { .. })
     })

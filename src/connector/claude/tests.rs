@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     Capability, CapabilityStatus, Client, ConnectorConfig, CredentialError, CredentialRef,
-    CredentialResolver, Event, Message, Request, Role, Secret, SessionOptions,
+    CredentialResolver, Event, Message, Part, Request, Role, Secret, SessionOptions,
     testing::FixtureDirs,
     testing::{cli_profile as profile, executable},
 };
@@ -84,7 +84,7 @@ fn projects_each_claude_effort_and_keeps_omission() {
             options: ProviderOptions::Claude(ClaudeOptions { reasoning_effort }),
             ..Request::text("synthetic")
         };
-        let args = arguments("--fixture", config, &json!({}), &request);
+        let args = arguments("--fixture", config, &json!({}), &request, "text");
         assert!(args.iter().any(|arg| arg == "--model=--fixture"));
         assert_eq!(
             args.windows(2)
@@ -772,7 +772,7 @@ async fn correlates_results_and_requires_clean_exit() {
         );
         let work = Turn {
             profile: profile.clone(),
-            shape: crate::runtime::RequestShape::new(
+            shape: crate::runtime::TurnShape::new(
                 &Request::text("fixture"),
                 crate::runtime::Mode::OneShot,
                 false,
@@ -1378,7 +1378,7 @@ async fn waits_for_first_poll_before_sending_prompt() {
     .unwrap();
     let work = Turn {
         profile,
-        shape: crate::runtime::RequestShape::new(
+        shape: crate::runtime::TurnShape::new(
             &Request::text("fixture"),
             crate::runtime::Mode::OneShot,
             false,

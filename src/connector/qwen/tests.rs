@@ -69,7 +69,7 @@ async fn ready_transport_does_not_open_a_session_or_send_a_prompt() {
 
 #[test]
 fn a_flag_shaped_model_stays_in_the_model_argument() {
-    let args = arguments("--yolo");
+    let args = arguments("--yolo", false);
     assert!(args.contains(&OsString::from("--model=--yolo")));
     assert!(!args.contains(&OsString::from("--yolo")));
 }
@@ -408,6 +408,7 @@ async fn sends_once_after_first_poll_even_if_a_partial_write_is_dropped() {
         std::process::ExitStatus::from_raw(0),
     );
     let mut exchange = QwenExchange {
+        native_session: None,
         pipe,
         session_id: "session".into(),
         model: "fixture-model".into(),
@@ -543,6 +544,7 @@ async fn queued_cancel_cannot_confirm_a_buffered_cancellation_result() {
     let (input, peer_input) = tokio::io::duplex(1024);
     let (output, mut peer_output) = tokio::io::duplex(1024);
     let mut exchange = QwenExchange {
+        native_session: None,
         pipe: CliPipe::scripted(
             input,
             output,

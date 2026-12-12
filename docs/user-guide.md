@@ -205,9 +205,55 @@ fn codex_request(choice: &ModelInfo) -> Request {
 
 Qwen headless and local-only Ollama profiles return `Error::ModelListUnavailable`, as does a provider that fails to answer.
 
+## Inspect before sending
+
+Two calls tell an app what a profile can do. Neither sends user content.
+
+- **`Profile::access`** describes configured file, command, search and hook access, who enforces each limit, when alt-ai can check it, and who holds the conversation history. It reads the filesystem to check the profile's paths and starts nothing.
+- **`Client::capabilities`** inspects one model within the startup limit. It can start the CLI or contact the endpoint. `None` selects the profile default.
+
+Describe the request with a `RequestShape`, which holds no text, bytes or schema, and ask the report about it.
+
+```rust
+use alt_ai::{
+    Access, Client, Error, MessageShape, OperationShape, PartShape, Profile, RequestShape, Role,
+    Support,
+};
+
+async fn can_read_image(client: &Client, profile: &Profile) -> Result<bool, Error> {
+    // Skip profiles that could change files or leave access to the provider.
+    if profile.access()?.files.access != Access::Off {
+        return Ok(false);
+    }
+    let png = PartShape::Image {
+        media_type: "image/png".into(),
+    };
+    let shape = RequestShape::new(
+        OperationShape::OneShot,
+        vec![MessageShape::new(Role::User, vec![PartShape::Text, png])],
+    );
+    let report = client.capabilities(profile, None).await?;
+    Ok(report.support(&shape)? == Support::Verified)
+}
+```
+
+| `Support` | Meaning |
+|---|---|
+| `Baseline` | The shape uses no optional capability. Check the readiness stages in `report.check`. Inference can still fail. |
+| `Verified` | One current qualification covers the whole shape. |
+| `Unsupported(reason)` | The connector has no path for it, the profile forbids it, the observed provider version or model blocks it, or a test showed that it fails. |
+| `Unknown(reason)` | The observation failed or expired, or nothing qualifies this combination. |
+
+- **The report is advisory.** Submission makes its own decision. `report.conditions` lists rules that depend on content, such as byte limits and Claude's handling of `@`.
+- **Observations last 60 seconds.** After that, optional shapes return `Unknown(Expired)`. Text and fixed restrictions keep their answer. `report.is_expired()` tells you when to inspect again.
+- **A declaration is not a qualification.** `report.image_input` repeats what the model or agent says about itself. Qwen Code ACP can declare images while its connector has no image path.
+- **Access is configuration, not proof.** `Access::ProviderDecides` means alt-ai can't limit it, as with Qwen ACP and Claude managed tools. A loopback Ollama address doesn't show that data stays on the machine.
+
+The [private draft example](../tests/private_draft.rs) uses these calls to keep a public lookup separate from a private comparison and to apply only a reviewed edit. Search on Codex uses cached results, and the provider can rewrite queries. See the [web search limits](research/web-search-capabilities.md).
+
 ## Optional capabilities
 
-Use `Client::check` and the [support matrix](phase-1/evidence/README.md#optional-capability-evidence) to select a qualified profile. Submission checks the selected model, session mode, and ordered request shape against scoped evidence. `CapabilityCombinationUnavailable` identifies the requested features when their combination lacks proof. `Part::png` and `Part::jpeg` check their containers. The connector still applies its qualification and shape rules. `check()` runs no live cancellation probe, so it reports `Capability::Cancellation` as `Unknown` on every connector. See the [Cancellation column](phase-1/evidence/README.md#built-in-connector-support) for live evidence.
+Use `Client::check`, [`Client::capabilities`](#inspect-before-sending) and the [support matrix](phase-1/evidence/README.md#optional-capability-evidence) to select a qualified profile. Submission checks the selected model, session mode, and ordered request shape against scoped evidence. `CapabilityCombinationUnavailable` identifies the requested features when their combination lacks proof. `Part::png` and `Part::jpeg` check their containers. The connector still applies its qualification and shape rules. `check()` runs no live cancellation probe, so it reports `Capability::Cancellation` as `Unknown` on every connector. See the [Cancellation column](phase-1/evidence/README.md#built-in-connector-support) for live evidence.
 
 - **Schema output.** Set `Request::output` to `OutputMode::JsonSchema`. Read `Outcome::structured` after completion. A missing or invalid final value fails the output contract, even when the provider reports completion.
 - **PNG input.** Add caller-owned bytes in `Part::Image` with `media_type` set to `image/png`. On the reference Ollama endpoint, supply one user message with text followed by one image. The selected model must report `vision` in `/api/show` at admission and again before dispatch. Codex carries an inline image part in message order. The connector checks the PNG container and encoded request size before dispatch.

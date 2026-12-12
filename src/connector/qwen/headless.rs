@@ -3,14 +3,14 @@
 use super::{PROFILE_RULES, environment, launch, resolve_config};
 use crate::{
     Capability, CheckReport, CliConfig, ConnectorId, Diagnostic, Error, FinalStatus, OutputMode,
-    Part, Request, StageStatus,
+    Request, StageStatus, Support, UnknownReason, UnsupportedReason,
     connector::{
         Connector, ConnectorCheck, ConnectorEvent, ConnectorEventKind, Exchange, SessionSetup,
         Task, Turn,
         cli::{account_prompt, joined_prompt, overlaps_login},
     },
     profile::ResolvedProfile,
-    runtime::{CapabilityEvidence, Mode},
+    runtime::{CapabilityEvidence, Mode, TurnShape},
     transport::{CliPipe, probe},
 };
 use serde_json::Value;
@@ -39,6 +39,21 @@ pub(crate) fn validate_headless_request(
     prompt(request, limit)?;
     crate::connector::cli::validate_schema_argument(request)?;
     account_prompt(request, size, limit)
+}
+
+pub(crate) fn headless_restriction(shape: &TurnShape, report: &CheckReport) -> Option<Support> {
+    if no_path(shape) {
+        return Some(Support::Unsupported(UnsupportedReason::NoConnectorPath));
+    }
+    match report.provider_version.as_deref() {
+        Some(BUILD_VERSION) => None,
+        Some(_) => Some(Support::Unsupported(UnsupportedReason::ProviderVersion)),
+        None => Some(Support::Unknown(UnknownReason::ObservationFailed)),
+    }
+}
+
+fn no_path(shape: &TurnShape) -> bool {
+    shape.in_session() || shape.has_images()
 }
 
 fn prompt(request: &Request, limit: usize) -> Result<String, Error> {
@@ -136,15 +151,7 @@ impl Connector for Headless {
         Box::pin(async move {
             let profile = &turn.profile;
             let limits = &profile.profile.limits;
-            if turn.compact
-                || turn.native_session.is_some()
-                || turn
-                    .request
-                    .messages
-                    .iter()
-                    .flat_map(|message| &message.parts)
-                    .any(|part| !matches!(part, Part::Text(_)))
-            {
+            if no_path(&turn.shape) {
                 return Err(Diagnostic::TransportFailed);
             }
             let prompt = prompt(&turn.request, limits.request_bytes)

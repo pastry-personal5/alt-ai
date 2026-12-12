@@ -1,13 +1,14 @@
 use crate::{
     Capability, CapabilityStatus, CheckReport, ConnectorConfig, ConnectorId, CredentialResolver,
-    Diagnostic, Error, FinalStatus, ModelInfo, ModelReasoning, OllamaConfig, OllamaOptions,
-    OutputMode, Part, ProviderOptions, ProviderTimings, Role, StageStatus, Usage,
+    DeclarationSource, Diagnostic, Error, FinalStatus, ImageDeclaration, ModelInfo, ModelReasoning,
+    OllamaConfig, OllamaOptions, OutputMode, Part, ProviderOptions, ProviderTimings, Role,
+    StageStatus, UnsupportedReason, Usage,
     connector::{
-        Connector, ConnectorCheck, ConnectorEvent, ConnectorEventKind, Exchange, SessionSetup,
-        Task, Turn,
+        Connector, ConnectorCheck, ConnectorEvent, ConnectorEventKind, Exchange, Inspection,
+        SessionSetup, Task, Turn,
     },
     profile::ResolvedProfile,
-    runtime::{CapabilityEvidence, Mode},
+    runtime::{CapabilityEvidence, Mode, TurnShape},
     transport::{WireRecordDecoder, http_json},
 };
 use reqwest::{
@@ -16,7 +17,7 @@ use reqwest::{
 };
 use serde_json::{Value, json};
 use std::{collections::VecDeque, net::IpAddr, sync::Arc, time::Duration};
-use tokio::time::Instant;
+use tokio::time::timeout;
 
 mod local;
 
@@ -90,6 +91,80 @@ impl Ollama {
             wire_limit: profile.profile.limits.wire_bytes,
         })
     }
+
+    /// Reads the version and the selected model's metadata within the budget.
+    async fn observe(&self, profile: &ResolvedProfile, budget: Duration) -> Inspection {
+        let config = match &profile.profile.config {
+            ConnectorConfig::Ollama(config) => config,
+            _ => return local::observe(self.local_client.as_ref(), profile, budget).await,
+        };
+        let mut report = CheckReport {
+            tools: StageStatus::Inapplicable,
+            authentication: if config.credential.is_some() {
+                StageStatus::Unknown
+            } else {
+                StageStatus::Inapplicable
+            },
+            ..CheckReport::default()
+        };
+        let mut probe = ModelProbe::default();
+        let result = timeout(budget, async {
+            let endpoint = self.endpoint(profile).await?;
+            report.provider_version = Some(endpoint.version().await?);
+            report.transport = StageStatus::Passed;
+            probe = endpoint.probe_model(&profile.profile.model).await;
+            Ok(())
+        })
+        .await;
+        match result {
+            Ok(Err(Diagnostic::CredentialUnavailable | Diagnostic::AuthenticationFailed)) => {
+                report.authentication = StageStatus::Failed;
+            }
+            Ok(Err(Diagnostic::RateLimited)) | Ok(Ok(())) | Err(_) => {}
+            Ok(Err(_)) => report.transport = StageStatus::Failed,
+        }
+        report.model = probe.status;
+        if probe.auth_failed {
+            report.authentication = StageStatus::Failed;
+        }
+        let evidence = match &report.provider_version {
+            Some(version) => self.evidence(profile, version, &probe),
+            None => Vec::new(),
+        };
+        Inspection {
+            checked: ConnectorCheck { report, evidence },
+            image_input: probe.image_input(),
+            reasoning: ModelReasoning::Unreported,
+        }
+    }
+
+    fn evidence(
+        &self,
+        profile: &ResolvedProfile,
+        version: &str,
+        probe: &ModelProbe,
+    ) -> Vec<CapabilityEvidence> {
+        let row = |status, capability| CapabilityEvidence {
+            status,
+            ..CapabilityEvidence::verified(profile, version, Mode::OneShot, &[capability])
+        };
+        let mut evidence = vec![
+            row(CapabilityStatus::Unsupported, Capability::NativeSession),
+            row(CapabilityStatus::Unsupported, Capability::Compaction),
+        ];
+        if probe.status == StageStatus::Passed
+            && self.reference_profile(profile, version, &profile.profile.model)
+        {
+            if probe.vision == Some(true) {
+                evidence.push(row(CapabilityStatus::Verified, Capability::ImageInput));
+            }
+            evidence.push(row(
+                CapabilityStatus::Unsupported,
+                Capability::StructuredOutput,
+            ));
+        }
+        evidence
+    }
 }
 
 struct Endpoint<'a> {
@@ -103,13 +178,23 @@ struct Endpoint<'a> {
 struct ModelProbe {
     status: StageStatus,
     auth_failed: bool,
-    vision: bool,
+    /// Absent when the server lists no capabilities.
+    vision: Option<bool>,
 }
 
-fn reports_vision(show: &Value) -> bool {
+impl ModelProbe {
+    fn image_input(&self) -> Option<ImageDeclaration> {
+        self.vision.map(|supported| ImageDeclaration {
+            supported,
+            source: DeclarationSource::Model,
+        })
+    }
+}
+
+fn reports_vision(show: &Value) -> Option<bool> {
     show["capabilities"]
         .as_array()
-        .is_some_and(|items| items.iter().any(|item| item == "vision"))
+        .map(|items| items.iter().any(|item| item == "vision"))
 }
 
 impl Endpoint<'_> {
@@ -215,6 +300,16 @@ pub(super) fn validate_chat_request(request: &crate::Request) -> Result<(), Erro
         .map_err(|_| Error::InvalidRequest)
 }
 
+pub(super) fn restriction(shape: &TurnShape) -> Option<UnsupportedReason> {
+    (shape.in_session() || shape.schema).then_some(UnsupportedReason::NoConnectorPath)
+}
+
+pub(super) fn local_restriction(shape: &TurnShape) -> Option<UnsupportedReason> {
+    shape
+        .in_session()
+        .then_some(UnsupportedReason::NoConnectorPath)
+}
+
 impl Connector for Ollama {
     fn id(&self) -> ConnectorId {
         ConnectorId::OllamaChat
@@ -236,7 +331,7 @@ impl Connector for Ollama {
             let has_image = image.is_some();
             if has_image
                 && (!self.reference_profile(&turn.profile, &version, &turn.model)
-                    || !endpoint.probe_model(&turn.model).await.vision)
+                    || endpoint.probe_model(&turn.model).await.vision != Some(true))
             {
                 return Err(Diagnostic::CapabilityUnverified);
             }
@@ -258,89 +353,12 @@ impl Connector for Ollama {
     }
 
     fn check<'a>(&'a self, profile: &'a ResolvedProfile) -> Task<'a, ConnectorCheck> {
-        Box::pin(async move {
-            if matches!(profile.profile.config, ConnectorConfig::OllamaLocal { .. }) {
-                return local::check(self.local_client.as_ref(), profile).await;
-            }
-            let ConnectorConfig::Ollama(config) = &profile.profile.config else {
-                unreachable!("runtime selected the Ollama connector");
-            };
-            let mut report = CheckReport {
-                tools: StageStatus::Inapplicable,
-                authentication: if config.credential.is_some() {
-                    StageStatus::Unknown
-                } else {
-                    StageStatus::Inapplicable
-                },
-                ..CheckReport::default()
-            };
-            let result = async {
-                let endpoint = self.endpoint(profile).await?;
-                let version = endpoint.version().await?;
-                Ok((endpoint, version))
-            }
-            .await;
-            let (endpoint, version) = match result {
-                Ok(result) => result,
-                Err(diagnostic) => {
-                    match diagnostic {
-                        Diagnostic::CredentialUnavailable | Diagnostic::AuthenticationFailed => {
-                            report.authentication = StageStatus::Failed;
-                        }
-                        Diagnostic::RateLimited => {}
-                        _ => report.transport = StageStatus::Failed,
-                    }
-                    return ConnectorCheck {
-                        report,
-                        ..ConnectorCheck::default()
-                    };
-                }
-            };
-            report.transport = StageStatus::Passed;
-            let probe = endpoint.probe_model(&profile.profile.model).await;
-            report.model = probe.status;
-            if probe.auth_failed {
-                report.authentication = StageStatus::Failed;
-            }
-            let expires = Instant::now() + Duration::from_secs(60);
-            let mut evidence: Vec<_> = [Capability::NativeSession, Capability::Compaction]
-                .into_iter()
-                .map(|capability| CapabilityEvidence {
-                    capabilities: vec![capability],
-                    mode: Mode::OneShot,
-                    status: CapabilityStatus::Unsupported,
-                    shape: None,
-                    model: profile.profile.model.clone(),
-                    provider_version: version.clone(),
-                    scope: profile.scope.clone(),
-                    expires,
-                })
-                .collect();
-            if report.model == StageStatus::Passed
-                && self.reference_profile(profile, &version, &profile.profile.model)
-            {
-                if probe.vision {
-                    evidence.push(CapabilityEvidence::verified(
-                        profile,
-                        &version,
-                        Mode::OneShot,
-                        &[Capability::ImageInput],
-                    ));
-                }
-                evidence.push(CapabilityEvidence {
-                    capabilities: vec![Capability::StructuredOutput],
-                    mode: Mode::OneShot,
-                    status: CapabilityStatus::Unsupported,
-                    shape: None,
-                    model: profile.profile.model.clone(),
-                    provider_version: version.clone(),
-                    scope: profile.scope.clone(),
-                    expires,
-                });
-            }
-            report.provider_version = Some(version);
-            ConnectorCheck { report, evidence }
-        })
+        Box::pin(async move { self.observe(profile, Duration::MAX).await.checked })
+    }
+
+    fn inspect<'a>(&'a self, profile: &'a ResolvedProfile) -> Task<'a, Inspection> {
+        // Stop before the caller's deadline so completed stages are kept.
+        Box::pin(self.observe(profile, profile.profile.limits.startup * 3 / 4))
     }
 
     fn session(&self, _: SessionSetup) -> Task<'_, Result<String, Error>> {
@@ -395,7 +413,7 @@ async fn has_model_error(response: &mut Response, limit: usize) -> bool {
 }
 
 fn chat_body(turn: &Turn, image: Option<&[u8]>) -> Result<String, Diagnostic> {
-    if turn.request.output != OutputMode::Text {
+    if restriction(&turn.shape).is_some() {
         return Err(Diagnostic::TransportFailed);
     }
     let mut messages = Vec::with_capacity(turn.request.messages.len());

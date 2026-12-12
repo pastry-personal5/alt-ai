@@ -26,7 +26,6 @@ See [README.md](README.md) for the overview and [docs/product-scope.md](docs/pro
 
 Add open product and architecture questions here.
 
-- **P2-M3 report, request shape and lookup result names and layout:** See the [open decisions](docs/phase-2/milestone-03-backend-capabilities-overview.md#decisions).
 - **Phase 2 release version and timing:** Deferred by the owner. Do not bump, tag, or publish. See [P2-M4](docs/phase-2/milestone-04-capability-experiments-overview.md#prerequisites).
 
 ## Environment and commands

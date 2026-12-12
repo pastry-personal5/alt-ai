@@ -366,3 +366,303 @@ async fn codex_model_list_and_selection_live() {
     assert_eq!(outcome.status, FinalStatus::Completed, "{outcome:?}");
     assert_eq!(outcome.effective_model.as_deref(), Some("gpt-5.6-luna"));
 }
+
+/// Inspects all six profiles against the installed providers. Sends no prompt.
+#[tokio::test]
+#[ignore = "needs the installed CLIs, pinned builds, and reference Ollama endpoint"]
+async fn inspects_every_profile_live() {
+    use crate::{MessageShape, OperationShape, PartShape, RequestShape, Support};
+    let required = |name| PathBuf::from(env::var_os(name).expect(name));
+    let dirs = FixtureDirs::new();
+    let client = Client::new();
+    let shape = |image: Option<&str>, json_schema| {
+        let mut parts = vec![PartShape::Text];
+        parts.extend(image.map(|kind| PartShape::Image {
+            media_type: kind.into(),
+        }));
+        RequestShape {
+            json_schema,
+            ..RequestShape::new(
+                OperationShape::OneShot,
+                vec![MessageShape::new(Role::User, parts)],
+            )
+        }
+    };
+    let text = shape(None, false);
+    let png = shape(Some("image/png"), false);
+    let schema = shape(None, true);
+    let inspect = async |profile: &Profile| {
+        let started = std::time::Instant::now();
+        let report = client.capabilities(profile, None).await.unwrap();
+        println!("{:?} {report:?}", started.elapsed());
+        assert_eq!(report.check.transport, StageStatus::Passed);
+        report
+    };
+
+    let codex = inspect(&codex_profile(&dirs, true)).await;
+    for shape in [&text, &png, &schema] {
+        assert!(matches!(
+            codex.support(shape),
+            Ok(Support::Baseline | Support::Verified)
+        ));
+    }
+    assert!(codex.image_input.unwrap().supported);
+
+    let cli = |executable: PathBuf, config: fn(CliConfig) -> ConnectorConfig, model: &str| {
+        let mut profile = crate::testing::cli_profile(&dirs, config, &executable);
+        profile.model = model.into();
+        let (ConnectorConfig::Claude(crate::ClaudeConfig { cli, .. })
+        | ConnectorConfig::Qwen(cli)
+        | ConnectorConfig::QwenHeadless(cli)) = &mut profile.config
+        else {
+            unreachable!()
+        };
+        cli.search_path = env::split_paths(&env::var_os("PATH").unwrap()).collect();
+        cli.environment.clear();
+        if model.starts_with("claude") {
+            cli.login_home = required("HOME");
+            cli.environment
+                .insert("USER".into(), env::var_os("USER").unwrap());
+        }
+        profile
+    };
+    let claude = inspect(&cli(
+        required("ALT_AI_LIVE_CLAUDE"),
+        crate::testing::claude,
+        "claude-sonnet-4-6",
+    ))
+    .await;
+    assert_eq!(claude.support(&schema), Ok(Support::Verified));
+
+    let model = "qwen3.6:35b-a3b";
+    let mut acp = cli(required("ALT_AI_LIVE_QWEN"), ConnectorConfig::Qwen, model);
+    let ConnectorConfig::Qwen(config) = &mut acp.config else {
+        unreachable!()
+    };
+    crate::testing::use_local_qwen_inference(&dirs, config, model);
+    let acp = inspect(&acp).await;
+    assert_eq!(acp.check.model, StageStatus::Passed);
+    assert_eq!(acp.support(&text), Ok(Support::Baseline));
+
+    let headless = inspect(&cli(
+        required("ALT_AI_LIVE_QWEN_HEADLESS"),
+        ConnectorConfig::QwenHeadless,
+        model,
+    ))
+    .await;
+    assert_eq!(headless.support(&schema), Ok(Support::Verified));
+
+    for local in [false, true] {
+        let endpoint = "http://127.0.0.1:8186".to_owned();
+        let report = inspect(&Profile {
+            id: "ollama-inspect-live".into(),
+            revision: 1,
+            model: model.into(),
+            config: if local {
+                ConnectorConfig::OllamaLocal { endpoint }
+            } else {
+                ConnectorConfig::Ollama(OllamaConfig {
+                    endpoint,
+                    credential: None,
+                })
+            },
+            limits: Limits::default(),
+        })
+        .await;
+        assert!(report.image_input.unwrap().supported);
+        let mut image = shape(Some(if local { "image/jpeg" } else { "image/png" }), false);
+        if local {
+            image.options = ProviderOptions::OllamaLocal(crate::OllamaLocalOptions::new(
+                1024, 0, false, 16, 0.0,
+            ));
+        }
+        assert_eq!(report.support(&image), Ok(Support::Verified));
+    }
+}
+
+/// Four combined turns, plus three image and two schema turns as controls.
+#[tokio::test]
+#[ignore = "live Codex inference"]
+async fn codex_image_schema_live() {
+    const SHAPES: [(&[u8], &str, &str, u64); 2] = [
+        (
+            include_bytes!("../../../tests/fixtures/codex/shape-a.png"),
+            "red",
+            "circle",
+            1,
+        ),
+        (
+            include_bytes!("../../../tests/fixtures/codex/shape-b.png"),
+            "blue",
+            "square",
+            2,
+        ),
+    ];
+    let dirs = FixtureDirs::new();
+    let profile = codex_profile(&dirs, false);
+    let client = Client::new();
+    for (bytes, color, shape, count) in SHAPES {
+        for stream in [true, false] {
+            let mut request = text_request(
+                "Report the fill color, the shape name and how many of that shape the image shows. \
+                 Use lowercase singular words.",
+            );
+            request.messages[0].parts.push(Part::png(bytes).unwrap());
+            request.output = OutputMode::JsonSchema(json!({"type":"object",
+                "properties":{"color":{"type":"string"},"shape":{"type":"string"},
+                    "count":{"type":"integer"}},
+                "required":["color","shape","count"],"additionalProperties":false}));
+            let operation = client.run(profile.clone(), request).await.unwrap();
+            if stream {
+                let mut events = operation.events().unwrap();
+                while events.recv().await.is_some() {}
+            }
+            let outcome = operation.result().await;
+            println!("stream={stream} {:?} {outcome:?}", outcome.structured);
+            assert_eq!(outcome.status, FinalStatus::Completed, "{outcome:?}");
+            assert_eq!(outcome.provider_status, Some(FinalStatus::Completed));
+            assert_eq!(outcome.effective_model.as_deref(), Some("gpt-5.6-luna"));
+            assert_eq!(
+                outcome.structured,
+                Some(json!({"color":color,"shape":shape,"count":count}))
+            );
+        }
+    }
+}
+
+/// Recall, isolation and cleanup on recorded Qwen Code sessions over local Ollama.
+#[tokio::test]
+#[ignore = "live stock Qwen Code over the reference Ollama endpoint"]
+async fn qwen_retained_live() {
+    const MODEL: &str = "qwen3.6:35b-a3b";
+    let question =
+        "Reply only with the exact marker I asked you to remember. If absent, reply NONE.";
+    let dirs = FixtureDirs::new();
+    let executable = PathBuf::from(env::var_os("ALT_AI_LIVE_QWEN").expect("ALT_AI_LIVE_QWEN"));
+    let mut profile = crate::testing::cli_profile(&dirs, ConnectorConfig::Qwen, &executable);
+    profile.model = MODEL.into();
+    let ConnectorConfig::Qwen(cli) = &mut profile.config else {
+        unreachable!()
+    };
+    cli.search_path = env::split_paths(&env::var_os("PATH").unwrap()).collect();
+    cli.environment.clear();
+    cli.policy.allow_persistence = true;
+    crate::testing::use_local_qwen_inference(&dirs, cli, MODEL);
+    crate::testing::record_live_processes(&dirs, cli);
+    let projects = dirs.first.join("qwen-config/projects");
+    let recordings = || {
+        let mut found = Vec::new();
+        for project in std::fs::read_dir(&projects).into_iter().flatten().flatten() {
+            let chats = std::fs::read_dir(project.path().join("chats"));
+            found.extend(
+                chats
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .map(|entry| entry.path())
+                    .filter(|path| path.extension().is_some_and(|kind| kind == "jsonl")),
+            );
+        }
+        found
+    };
+    let client = Client::new();
+    let ask = async |session: &crate::Session, text: &str| {
+        let outcome = session
+            .run(Request::text(text))
+            .await
+            .unwrap()
+            .result()
+            .await;
+        assert_eq!(outcome.status, FinalStatus::Completed, "{outcome:?}");
+        outcome.text.trim().trim_end_matches('.').to_owned()
+    };
+
+    // Permission to persist doesn't record a one-shot turn.
+    let outcome = client
+        .run(profile.clone(), Request::text("Reply only OK."))
+        .await
+        .unwrap()
+        .result()
+        .await;
+    assert_eq!(outcome.status, FinalStatus::Completed, "{outcome:?}");
+    assert!(recordings().is_empty());
+
+    let options = SessionOptions {
+        persistent: true,
+        ..SessionOptions::default()
+    };
+    let mut saved = Vec::new();
+    for prefix in ["COPPER", "AZURE"] {
+        let nanos = std::time::SystemTime::UNIX_EPOCH.elapsed().unwrap();
+        let marker = format!("{prefix}-{:06}", nanos.subsec_micros());
+        let session = client
+            .start_session(profile.clone(), options.clone())
+            .await
+            .unwrap();
+        let seed = format!("Remember marker {marker} in this conversation. Reply only OK.");
+        ask(&session, &seed).await;
+        saved.push((marker, session.handle().unwrap()));
+    }
+    assert_eq!(recordings().len(), 2);
+    // Every process has exited, so the next turns load recorded history.
+    crate::testing::assert_live_process_groups_cleaned(&dirs);
+    for (marker, handle) in &saved {
+        let session = client
+            .clone()
+            .resume_session(profile.clone(), handle.clone())
+            .await
+            .unwrap();
+        assert_eq!(&ask(&session, question).await, marker);
+    }
+    // Two aliases of one conversation take turns.
+    let (marker, handle) = &saved[0];
+    let first = client
+        .resume_session(profile.clone(), handle.clone())
+        .await
+        .unwrap();
+    let second = client
+        .resume_session(profile.clone(), handle.clone())
+        .await
+        .unwrap();
+    let (left, right) = tokio::join!(ask(&first, question), ask(&second, question));
+    assert_eq!((&left, &right), (marker, marker));
+
+    let cleared = first.clear().await.unwrap();
+    assert_eq!(ask(&cleared, question).await, "NONE");
+
+    let operation = cleared
+        .run(Request::text("Write a long story about a kite."))
+        .await
+        .unwrap();
+    let mut events = operation.events().unwrap();
+    while let Some(event) = events.recv().await {
+        if matches!(event, Event::Text(_)) {
+            break;
+        }
+    }
+    operation.cancel().await;
+    let stopped = operation.result().await;
+    assert_eq!(stopped.status, FinalStatus::Cancelled, "{stopped:?}");
+    assert_eq!(stopped.provider_status, Some(FinalStatus::Cancelled));
+    // The cancelled turn leaves the conversation usable.
+    ask(&cleared, "Reply only OK.").await;
+    assert_eq!(&ask(&second, question).await, marker);
+
+    let mut denied = profile.clone();
+    let ConnectorConfig::Qwen(cli) = &mut denied.config else {
+        unreachable!()
+    };
+    cli.policy.allow_persistence = false;
+    assert_eq!(
+        client.resume_session(denied, handle.clone()).await.err(),
+        Some(Error::SessionScopeMismatch)
+    );
+    for recording in recordings() {
+        std::fs::remove_file(recording).unwrap();
+    }
+    assert_eq!(
+        client.resume_session(profile, handle.clone()).await.err(),
+        Some(Error::SessionUnavailable)
+    );
+    crate::testing::assert_live_process_groups_cleaned(&dirs);
+}
