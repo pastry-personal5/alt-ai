@@ -1,6 +1,6 @@
 # P2-M1 architecture — Model discovery
 
-Status: Active
+Status: Done
 
 How each connector lists models, and the public types it returns.
 

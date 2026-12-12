@@ -258,3 +258,26 @@ async fn reference_ollama_additional_checks() {
         limited.status, missing.status
     );
 }
+
+#[tokio::test]
+#[ignore = "requires the reference Ollama endpoint and model"]
+async fn ollama_model_list_and_selection_live() {
+    let client = Client::new();
+    let mut profile = profile();
+    let models = client.list_models(&profile).await.unwrap();
+    let listed = models
+        .iter()
+        .find(|model| model.model == MODEL)
+        .unwrap_or_else(|| panic!("{models:?}"));
+    // An unavailable default proves that the listed override selected the model.
+    profile.model = "alt-ai-synthetic-missing-model:fixture".into();
+    let mut selected = request("Reply with one word.", Some(false), 16);
+    let ProviderOptions::Ollama { model, .. } = &mut selected.options else {
+        unreachable!();
+    };
+    *model = Some(listed.model.clone());
+    let outcome = client.run(profile, selected).await.unwrap().result().await;
+    assert_eq!(outcome.status, FinalStatus::Completed, "{outcome:?}");
+    assert_eq!(outcome.effective_model.as_deref(), Some(MODEL));
+    println!("listed {models:?}");
+}

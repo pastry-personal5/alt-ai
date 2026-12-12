@@ -194,8 +194,8 @@ let request = Request {
 |---|---|---|---|
 | Codex | App Server `model/list` | `ModelReasoning::Codex`. Levels `ReasoningEffort` can't express, such as `max` and `ultra`, are left out. | Codex 0.172.0 |
 | Claude Code | The CLI's `initialize` response. The `default` picker entry is left out. | `ModelReasoning::Claude`. Empty for models without an effort setting. | Claude Code 2.1.340 (listing) |
-| Qwen Code ACP | `availableModels` from a new ACP session, as bare model IDs. IDs with a provider suffix other than `(openai-responses)` are left out, because the connector can't select them. | `Unreported`. Qwen has no reasoning setting. | No, offline tests only |
-| Ollama | `/api/tags` | `Unreported`. Use `think` in `ProviderOptions::Ollama`. | No, offline tests only |
+| Qwen Code ACP | `availableModels` from a new ACP session, as bare model IDs. IDs with a provider suffix other than `(openai-responses)` are left out, because the connector can't select them. If the list is empty, check that the Qwen configuration defines its models under `openai-responses`. | `Unreported`. Qwen has no reasoning setting. | Qwen Code 0.29.4 |
+| Ollama | `/api/tags` | `Unreported`. Use `think` in `ProviderOptions::Ollama`. | Ollama 0.40.3 |
 
 Qwen headless and local-only Ollama profiles return `Error::ModelListUnavailable`, as does a provider that fails to answer.
 
