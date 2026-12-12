@@ -26,6 +26,9 @@ See [README.md](README.md) for the overview and [docs/product-scope.md](docs/pro
 
 Add open product and architecture questions here.
 
+- **P2-M2 capability report, generation settings, and session option shape:** See the [remaining choices](docs/phase-2/milestone-02-backend-capabilities-overview.md#prerequisites-and-decisions).
+- **Phase 2 release version and timing:** Deferred by the owner. Do not bump, tag, or publish. See [P2-M3](docs/phase-2/milestone-03-capability-experiments-overview.md#prerequisites).
+
 ## Environment and commands
 
 See the [contribution guide](docs/contribution-guide.md#setup-and-development) for the Rust toolchain, Cargo commands, and validation.
