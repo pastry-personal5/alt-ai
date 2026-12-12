@@ -272,16 +272,17 @@ Use `Client::check`, [`Client::capabilities`](#inspect-before-sending) and the [
 
 ## API migration
 
-### From 1.3.0
+### To 2.0.0
 
-This checkout has a source-breaking API migration. To keep the 1.3.0 API, pin the Git dependency to commit `343a1ebe5dedb0630d59d947d1b8abd0bbbaab37` or use a path checkout of that revision.
+Version 2.0.0 changes model selection for callers upgrading from v1.2.1 or the 1.3.0 development API. To keep the 1.3.0 API, pin the Git dependency to commit `343a1ebe5dedb0630d59d947d1b8abd0bbbaab37` or use a path checkout of that revision.
 
-| 1.3.0 pattern | Current pattern |
+| 1.x pattern | 2.0.0 pattern |
 |---|---|
 | `ProviderOptions::Codex { model, reasoning_effort }` | Put `model` on `Request`. Assign the effort to `CodexOptions` and wrap it in `ProviderOptions::Codex(settings)`. Claude follows the same pattern with its own effort type. |
 | `ProviderOptions::Qwen { model: Some(id) }` | Set `Request::model = Some(id)` and use default options. |
 | A request literal listing every field | Add `model: None` to preserve the old default, or build from `..Request::default()`. |
 | `ProviderOptions::Ollama { model, think, prediction_limit }` | Move `model` to the request and put the generation fields on `OllamaOptions`. |
+| `ProviderOptions::OllamaLocal { .. }` or `ProviderOptions::OllamaWarmup { .. }` | Construct `OllamaLocalOptions` or `OllamaWarmupOptions` and pass it to the corresponding tuple variant. |
 | Match `ProviderOptions::Codex { reasoning_effort, .. }` | Match `ProviderOptions::Codex(settings)` and read `settings.reasoning_effort`. Include a wildcard arm for the non-exhaustive enum. |
 | `SessionOptions { persistent: true }` | Set `model: None` or an explicit pin. Clone options when you need to reuse them. |
 

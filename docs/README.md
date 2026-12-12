@@ -13,6 +13,7 @@ Find current support, architecture, and implementation plans here. See [AGENTS.m
 | [v1.0.0 release notes](releases/v1.0.0.md) | GitHub release body for v1.0.0: highlights, tested configurations, install, limitations, and verification. |
 | [v1.2.0 release notes](releases/v1.2.0.md) | GitHub release body for v1.2.0: breaking change, new profiles, tested configurations, install, and verification. |
 | [v1.2.1 release notes](releases/v1.2.1.md) | GitHub release body for v1.2.1: CLI profile behavior changes, dependency update, install, and verification. |
+| [v2.0.0 release notes](releases/v2.0.0.md) | Model selection migration, capability inspection, qualified connector features, and installation. |
 
 ## Project and contributing
 
@@ -24,6 +25,10 @@ Find current support, architecture, and implementation plans here. See [AGENTS.m
 | [roadmap.md](roadmap.md) | Phase order and status. |
 | [Phase 1 plan](phase-1/phase-1.md) | Milestone order, status, prerequisites, and exit gates. |
 | [Phase 2 plan](archive/phases/phase-2/phase-2.md) | Model discovery, backend capabilities, exit criteria, and milestones. |
+| [Phase 3 plan](phase-3/phase-3.md) | Qualification and publication of v2.0.0. |
+| [Phase 3 changelog](phase-3/changelog.md) | Owner decisions for the release. |
+| [P3-M1 release overview](phase-3/milestone-01-v2-release-overview.md) | Release scope and verifiable completion checklist. |
+| [P3-M1 release architecture](phase-3/milestone-01-v2-release-architecture.md) | Candidate, package verification, and GitHub publication sequence. |
 | [Development process](development-process.md) | Phase and milestone status, plan formats, and completion criteria. |
 | [Contribution guide](contribution-guide.md) | Rust setup, Cargo validation, and commit conventions. |
 
