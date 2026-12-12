@@ -1,7 +1,7 @@
 use crate::{
     api::*,
     profile::{ResolvedProfile, Scope},
-    runtime::CapabilityEvidence,
+    runtime::{CapabilityEvidence, RequestShape},
     session::SessionIdentity,
 };
 use serde_json::Value;
@@ -65,6 +65,7 @@ pub(crate) struct ConnectorCheck {
 pub(crate) struct Turn {
     pub(crate) profile: ResolvedProfile,
     pub(crate) request: Request,
+    pub(crate) shape: RequestShape,
     pub(crate) model: String,
     pub(crate) operation_id: u64,
     pub(crate) native_session: Option<SessionIdentity>,
@@ -102,6 +103,8 @@ pub(crate) struct ConnectorEvent {
 
 pub(crate) enum ConnectorEventKind {
     Accepted,
+    /// Model reported for the current turn before its terminal.
+    Model(String),
     Progress,
     Text(String),
     Structured(Value),
@@ -211,7 +214,8 @@ pub(crate) fn validate_request(
         ConnectorConfig::OllamaLocal { .. } => {
             ollama::validate_local_request(request).map(|()| size)
         }
-        ConnectorConfig::Codex(_) | ConnectorConfig::Ollama(_) => Ok(size),
+        ConnectorConfig::Ollama(_) => ollama::validate_chat_request(request).map(|()| size),
+        ConnectorConfig::Codex(_) => Ok(size),
         #[cfg(test)]
         ConnectorConfig::Echo => Ok(size),
     }

@@ -1,5 +1,5 @@
 use crate::{
-    Capability, CheckReport, ConnectorId, Diagnostic, Error, FinalStatus, ModelInfo, OutputMode,
+    CheckReport, CodexOptions, ConnectorId, Diagnostic, Error, FinalStatus, ModelInfo, OutputMode,
     Part, ProviderOptions, StageStatus, Usage,
     connector::cli::Version,
     connector::{
@@ -7,7 +7,7 @@ use crate::{
         Task, Turn, WorkerKey,
     },
     profile::ResolvedProfile,
-    runtime::{CapabilityEvidence, Mode},
+    runtime::{Mode, RequestShape, qualification_diagnostic, require},
     session::SessionIdentity,
     transport::{CliPipe, ProcessLaunch},
 };
@@ -26,9 +26,7 @@ mod worker;
 pub(super) use configuration::{launch, resolve_config, validate_message};
 use policy::{Conversation, PrepareError, Thread};
 use pool::{MAX_TURNS, Pool};
-use readiness::{
-    OPTION_MODES, authentication, list_models, model_status, option_features, qualified,
-};
+use readiness::{authentication, list_models, model_status, optional_evidence};
 use turn::Items;
 use worker::{Message, Worker};
 
@@ -69,6 +67,18 @@ fn launch_worker<'a>(
             CliPipe::spawn(launch(profile, &[]), &args).map_err(|_| Diagnostic::TransportFailed)?;
         Ok(Worker::new(pipe, catalog))
     })
+}
+
+fn worker_observation(worker: &Worker, profile: &ResolvedProfile) -> ConnectorCheck {
+    let provider_version = worker.version.as_ref().map(|(raw, _)| raw.clone());
+    let evidence = optional_evidence(profile, provider_version.as_deref());
+    ConnectorCheck {
+        report: CheckReport {
+            provider_version,
+            ..CheckReport::default()
+        },
+        evidence,
+    }
 }
 
 impl Connector for Codex {
@@ -116,31 +126,13 @@ impl Connector for Codex {
                 profile,
                 report.provider_version.as_deref().and_then(Version::parse),
             );
-            let evidence = report
-                .provider_version
-                .as_deref()
-                .into_iter()
-                .filter(|_| {
-                    report.authentication == StageStatus::Passed
-                        && report.model == StageStatus::Passed
-                })
-                .flat_map(|version| {
-                    OPTION_MODES
-                        .iter()
-                        .filter(move |&&(mode, features)| {
-                            qualified(
-                                profile,
-                                Some(version),
-                                &profile.profile.model,
-                                mode,
-                                features,
-                            )
-                        })
-                        .map(move |&(mode, features)| {
-                            CapabilityEvidence::verified(profile, version, mode, features)
-                        })
-                })
-                .collect();
+            let evidence = if report.authentication == StageStatus::Passed
+                && report.model == StageStatus::Passed
+            {
+                optional_evidence(profile, report.provider_version.as_deref())
+            } else {
+                Vec::new()
+            };
             ConnectorCheck { report, evidence }
         })
     }
@@ -183,8 +175,8 @@ impl Connector for Codex {
                 .cleanup
                 .choose(turn.request.limits.cleanup)
                 .map_err(|_| Diagnostic::TransportFailed)?;
-            let features = option_features(&turn);
             let retained = turn.native_session.is_some();
+            let qualified_mode = !turn.shape.features().is_empty();
             let mut idle = if retained {
                 None
             } else {
@@ -218,17 +210,15 @@ impl Connector for Codex {
                     let _ = worker.shutdown(cleanup / 2).await;
                     return Err(Diagnostic::ToolUnavailable);
                 }
-                let observed = worker.version.as_ref().map(|(value, _)| value.as_str());
-                let mode = if retained {
-                    Mode::Retained
-                } else {
-                    Mode::OneShot
-                };
-                if !features.is_empty()
-                    && !qualified(&turn.profile, observed, &turn.model, mode, &features)
+                if qualified_mode
+                    && let Err(error) = require(
+                        &worker_observation(&worker, &turn.profile),
+                        &turn.profile,
+                        &turn.shape,
+                    )
                 {
                     let _ = worker.shutdown(cleanup / 2).await;
-                    return Err(Diagnostic::CapabilityUnverified);
+                    return Err(qualification_diagnostic(error));
                 }
                 let conversation = match &turn.native_session {
                     None => Conversation::Ephemeral,
@@ -270,13 +260,11 @@ impl Connector for Codex {
                 "Codex worker prepared"
             );
             let params = match turn_params(&turn, &thread).and_then(|params| {
-                if !features.is_empty() {
-                    worker.check_prompt_size(
-                        turn_method(turn.compact),
-                        &params,
-                        limits.request_bytes,
-                    )?;
-                }
+                worker.check_prompt_size(
+                    turn_method(turn.compact),
+                    &params,
+                    limits.request_bytes,
+                )?;
                 Ok(params)
             }) {
                 Ok(params) => params,
@@ -303,7 +291,7 @@ impl Connector for Codex {
                 reusable: !retained,
                 compacted: false,
                 compact_accepted: false,
-                qualified_mode: !features.is_empty(),
+                qualified_mode,
                 model_unverified: false,
                 terminal: None,
                 ended: false,
@@ -333,16 +321,9 @@ impl Connector for Codex {
                     .initialize()
                     .await
                     .map_err(|_| Error::SessionUnavailable)?;
-                let observed = worker.version.as_ref().map(|(value, _)| value.as_str());
-                if !qualified(
-                    profile,
-                    observed,
-                    model,
-                    Mode::Retained,
-                    &[Capability::NativeSession],
-                ) {
-                    return Err(Error::SessionUnavailable);
-                }
+                let shape = RequestShape::new(&crate::Request::default(), Mode::Retained, false);
+                require(&worker_observation(&worker, profile), profile, &shape)
+                    .map_err(|_| Error::SessionUnavailable)?;
                 let conversation = setup
                     .reference
                     .as_deref()
@@ -386,10 +367,10 @@ fn turn_params(turn: &Turn, thread: &Thread) -> Result<Value, Diagnostic> {
     if let OutputMode::JsonSchema(schema) = &turn.request.output {
         params["outputSchema"] = schema.clone();
     }
-    if let ProviderOptions::Codex {
+    if let ProviderOptions::Codex(CodexOptions {
         reasoning_effort: Some(effort),
         ..
-    } = turn.request.options
+    }) = turn.request.options
     {
         params["effort"] = json!(match effort {
             crate::ReasoningEffort::Low => "low",
@@ -721,6 +702,8 @@ impl CodexExchange {
                 self.model_unverified |= model != Some(self.turn.model.as_str());
                 if let Some(model) = model {
                     self.thread.model = model.to_owned();
+                    self.ready
+                        .push_back(ConnectorEventKind::Model(self.thread.model.clone()));
                 }
                 ConnectorEventKind::Progress
             }
@@ -730,6 +713,7 @@ impl CodexExchange {
                 let (status, mut diagnostic) = turn::terminal(&params["turn"])?;
                 if status == FinalStatus::Completed {
                     if self.qualified_mode && self.model_unverified {
+                        self.reusable = false;
                         diagnostic = Some(Diagnostic::ModelUnavailable);
                     }
                     if !self.items.finished() || (self.turn.compact && !self.compacted) {

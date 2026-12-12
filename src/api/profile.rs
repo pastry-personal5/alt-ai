@@ -264,7 +264,7 @@ pub struct Profile {
     pub id: String,
     /// Revision to change when settings or provider state change in place.
     pub revision: u64,
-    /// Requested default model.
+    /// Requested default model. The ID must be nonblank and contain no NUL byte.
     pub model: String,
     /// Typed connector configuration.
     pub config: ConnectorConfig,

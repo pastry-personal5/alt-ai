@@ -36,10 +36,11 @@ fn profile() -> Profile {
 
 fn request(text: &str, think: Option<bool>, limit: u32) -> Request {
     Request {
-        options: ProviderOptions::Ollama {
-            model: None,
-            think,
-            prediction_limit: Some(limit),
+        options: {
+            let mut settings = alt_ai::OllamaOptions::default();
+            settings.think = think;
+            settings.prediction_limit = Some(limit);
+            ProviderOptions::Ollama(settings)
         },
         ..Request::text(text)
     }
@@ -272,10 +273,7 @@ async fn ollama_model_list_and_selection_live() {
     // An unavailable default proves that the listed override selected the model.
     profile.model = "alt-ai-synthetic-missing-model:fixture".into();
     let mut selected = request("Reply with one word.", Some(false), 16);
-    let ProviderOptions::Ollama { model, .. } = &mut selected.options else {
-        unreachable!();
-    };
-    *model = Some(listed.model.clone());
+    selected.model = Some(listed.model.clone());
     let outcome = client.run(profile, selected).await.unwrap().result().await;
     assert_eq!(outcome.status, FinalStatus::Completed, "{outcome:?}");
     assert_eq!(outcome.effective_model.as_deref(), Some(MODEL));

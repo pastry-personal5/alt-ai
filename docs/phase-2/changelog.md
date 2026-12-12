@@ -6,6 +6,8 @@ Owner decisions and changes to the Phase 2 plan.
 
 ## Entries
 
+- 2026-12-12 — implementation — Mark [P2-M2](milestone-02-model-selection-overview.md#completion-checklist) done. Model selection lives on requests and session options, typed settings carry generation controls, and optional requests match the selected model and ordered request shape. The CLI schema argument is capped below 128 KiB. The [regression record](milestone-02-model-selection-overview.md#verification-evidence) includes the Cargo gate, migration examples, live results and turn counts.
+
 - 2026-12-12 — plan update — After the split, count P2-M2 and P2-M3 against one shared 500-turn [budget](milestone-04-capability-experiments-overview.md#inference-budget), so the split does not raise the owner's limit.
 - 2026-12-12 — owner — Settle the [P2-M2 API choices](milestone-02-model-selection-overview.md#owner-decisions). Use typed settings structs, add `SessionOptions::model`, make `ReasoningEffort` non-exhaustive, and keep the warm-up option and Claude booleans. P2-M3 delivers the [full report](milestone-03-backend-capabilities-overview.md#decisions). Its type names remain open.
 - 2026-12-12 — owner — Split P2-M2 again. [P2-M2](milestone-02-model-selection-overview.md) keeps model selection, matching and sessions. [P2-M3](milestone-03-backend-capabilities-overview.md) takes inspection and the consumer example. The experiments move from P2-M3 to [P2-M4](milestone-04-capability-experiments-overview.md). Entries below use the old numbers.

@@ -86,12 +86,14 @@ pub enum Diagnostic {
     CredentialUnavailable,
     /// The endpoint rejected authentication.
     AuthenticationFailed,
-    /// The endpoint reported that the requested model was unavailable.
+    /// The requested model was unavailable or a qualified turn changed models.
     ModelUnavailable,
     /// The final value did not satisfy the requested schema.
     SchemaInvalid,
     /// The optional request mode could no longer be verified before dispatch.
     CapabilityUnverified,
+    /// No qualification covers the requested capabilities together.
+    CapabilityCombinationUnverified,
     /// Claude reported that the requested slash command is unavailable in print mode.
     PromptCommandUnavailable,
     /// The CLI or the runtime denied a tool call. The operation continues and
@@ -213,7 +215,7 @@ pub struct Outcome {
     pub profile_revision: u64,
     /// Requested model.
     pub requested_model: String,
-    /// Effective model when observed.
+    /// Last observed effective model, even if the provider terminal never arrived.
     pub effective_model: Option<String>,
     /// Usage observed before finalization, including on failure.
     pub usage: Usage,

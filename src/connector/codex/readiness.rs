@@ -1,12 +1,13 @@
 use super::{Worker, policy};
 use crate::{
-    Capability, ModelInfo, ModelReasoning, OutputMode, Part, ReasoningEffort, StageStatus,
-    connector::Turn, profile::ResolvedProfile, runtime::Mode,
+    Capability, ModelInfo, ModelReasoning, ReasoningEffort, StageStatus,
+    profile::ResolvedProfile,
+    runtime::{CapabilityEvidence, Mode},
 };
 use serde_json::{Value, json};
 
 // Qualified on App Server 0.172.0 with the restricted model catalog.
-pub(super) const OPTION_MODES: &[(Mode, &[Capability])] = &[
+const OPTION_MODES: &[(Mode, &[Capability])] = &[
     (Mode::OneShot, &[Capability::StructuredOutput]),
     (Mode::OneShot, &[Capability::ImageInput]),
     (Mode::Retained, &[Capability::NativeSession]),
@@ -16,43 +17,23 @@ pub(super) const OPTION_MODES: &[(Mode, &[Capability])] = &[
     ),
 ];
 
-pub(super) fn qualified(
+pub(super) fn optional_evidence(
     profile: &ResolvedProfile,
     version: Option<&str>,
-    model: &str,
-    mode: Mode,
-    features: &[Capability],
-) -> bool {
+) -> Vec<CapabilityEvidence> {
     let config = policy::config(profile);
-    version == Some("0.172.0")
-        && model == "gpt-5.6-luna"
-        && config.filesystem.is_none()
-        && config.cli.policy.allowed_tools.is_empty()
-        && (mode != Mode::Retained || config.cli.policy.allow_persistence)
-        && OPTION_MODES.contains(&(mode, features))
-}
-
-pub(super) fn option_features(work: &Turn) -> Vec<Capability> {
-    let mut features = Vec::new();
-    if matches!(work.request.output, OutputMode::JsonSchema(_)) {
-        features.push(Capability::StructuredOutput);
-    }
-    if work
-        .request
-        .messages
-        .iter()
-        .flat_map(|message| &message.parts)
-        .any(|part| matches!(part, Part::Image { .. }))
+    if version != Some("0.172.0")
+        || profile.profile.model != "gpt-5.6-luna"
+        || config.filesystem.is_some()
+        || !config.cli.policy.allowed_tools.is_empty()
     {
-        features.push(Capability::ImageInput);
+        return Vec::new();
     }
-    if work.native_session.is_some() {
-        features.push(Capability::NativeSession);
-    }
-    if work.compact {
-        features.push(Capability::Compaction);
-    }
-    features
+    OPTION_MODES
+        .iter()
+        .filter(|(mode, _)| *mode != Mode::Retained || config.cli.policy.allow_persistence)
+        .map(|&(mode, features)| CapabilityEvidence::verified(profile, "0.172.0", mode, features))
+        .collect()
 }
 
 pub(super) fn authentication(value: &Value) -> StageStatus {
@@ -79,8 +60,8 @@ pub(super) fn authentication(value: &Value) -> StageStatus {
 }
 
 pub(super) async fn model_status(worker: &mut Worker, model: &str) -> StageStatus {
-    let (models, _) = model_pages(worker).await;
-    if models.iter().any(|entry| entry["model"] == model) {
+    let (models, complete) = model_pages(worker).await;
+    if complete && models.iter().any(|entry| entry["model"] == model) {
         StageStatus::Passed
     } else {
         StageStatus::Unknown
@@ -106,13 +87,16 @@ async fn model_pages(worker: &mut Worker) -> (Vec<Value>, bool) {
             break;
         };
         models.extend(entries.iter().cloned());
-        let Some(next) = page["nextCursor"].as_str().filter(|next| !next.is_empty()) else {
-            return (models, true);
+        let next = match &page["nextCursor"] {
+            Value::Null => return (models, true),
+            Value::String(value) if value.is_empty() => return (models, true),
+            Value::String(value) => value,
+            _ => break,
         };
-        if !seen.insert(next.to_owned()) {
+        if !seen.insert(next.clone()) {
             break;
         }
-        cursor = Value::String(next.to_owned());
+        cursor = Value::String(next.clone());
     }
     (models, false)
 }
@@ -125,17 +109,32 @@ fn model_info(entry: &Value) -> Option<ModelInfo> {
         .flatten()
         .filter_map(|option| effort(&option["reasoningEffort"]))
         .collect::<Vec<_>>();
+    let display_only = entry["supportedReasoningEfforts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|option| option["reasoningEffort"].as_str())
+        .filter(|level| !level.is_empty() && effort_name(level).is_none())
+        .map(str::to_owned)
+        .collect();
     let default = effort(&entry["defaultReasoningEffort"]).filter(|e| supported.contains(e));
     Some(ModelInfo {
         model: model.to_owned(),
         display_name: entry["displayName"].as_str().map(str::to_owned),
-        reasoning: ModelReasoning::Codex { supported, default },
+        reasoning: ModelReasoning::Codex {
+            supported,
+            default,
+            display_only,
+        },
     })
 }
 
-// shortcut: drops levels ReasoningEffort lacks (max, ultra); add variants in a major release.
 fn effort(value: &Value) -> Option<ReasoningEffort> {
-    Some(match value.as_str()? {
+    effort_name(value.as_str()?)
+}
+
+fn effort_name(level: &str) -> Option<ReasoningEffort> {
+    Some(match level {
         "low" => ReasoningEffort::Low,
         "medium" => ReasoningEffort::Medium,
         "high" => ReasoningEffort::High,

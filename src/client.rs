@@ -4,7 +4,7 @@ use crate::{
     connector::{Connector, SessionSetup, built_ins},
     operation::Operation,
     profile::ResolvedProfile,
-    runtime::{Mode, Reservation, Runtime, check_connector, require, status},
+    runtime::{Mode, RequestShape, Reservation, Runtime, check_connector, require, status},
     session::{Session, SessionHandle, SessionIdentity, SessionOptions},
 };
 use std::sync::{Arc, atomic::Ordering};
@@ -103,9 +103,11 @@ impl Client {
     pub async fn list_models(&self, profile: &Profile) -> Result<Vec<ModelInfo>, Error> {
         let profile = ResolvedProfile::resolve(profile)?;
         let connector = self.connector(&profile)?;
-        timeout(profile.profile.limits.startup, connector.models(&profile))
+        let mut models = timeout(profile.profile.limits.startup, connector.models(&profile))
             .await
-            .map_err(|_| Error::ModelListUnavailable)?
+            .map_err(|_| Error::ModelListUnavailable)??;
+        models.retain(|entry| valid_model_id(&entry.model));
+        Ok(models)
     }
 
     /// Submits a one-shot request and returns its single operation handle.
@@ -140,24 +142,36 @@ impl Client {
         let profile = ResolvedProfile::resolve(&profile)?;
         if self.inner.handle_owner != handle.owner
             || profile.scope != handle.scope
-            || profile.profile.model != handle.model
+            || profile.profile.model != handle.profile_default
         {
             return Err(Error::SessionScopeMismatch);
         }
         self.open_session(
             profile,
             Some(handle.identity),
-            SessionOptions { persistent: true },
+            SessionOptions {
+                persistent: true,
+                model: handle.model,
+            },
         )
         .await
     }
 
     pub(crate) async fn open_session(
         &self,
-        profile: ResolvedProfile,
+        mut profile: ResolvedProfile,
         reference: Option<SessionIdentity>,
         options: SessionOptions,
     ) -> Result<Session, Error> {
+        let profile_default = profile.profile.model.clone();
+        if let Some(model) = &options.model {
+            if !valid_model_id(model)
+                || matches!(profile.profile.config, ConnectorConfig::OllamaLocal { .. })
+            {
+                return Err(Error::InvalidRequest);
+            }
+            profile.profile.model.clone_from(model);
+        }
         if options.persistent
             && !profile
                 .policy()
@@ -184,13 +198,8 @@ impl Client {
         };
         let identity = timeout(profile.profile.limits.startup, async {
             let checked = connector.check(&profile).await;
-            require(
-                &checked,
-                &profile,
-                &profile.profile.model,
-                Mode::session(options),
-                &[Capability::NativeSession],
-            )?;
+            let shape = RequestShape::new(&Request::default(), Mode::session(&options), false);
+            require(&checked, &profile, &shape)?;
             if let Some(identity) = &reference
                 && identity.provider_id().is_none()
             {
@@ -224,6 +233,7 @@ impl Client {
             profile,
             identity,
             options,
+            profile_default,
             gate,
         })
     }

@@ -23,7 +23,7 @@ impl ResolvedProfile {
         let mut profile = profile.clone();
         let limits = &profile.limits;
         if profile.id.trim().is_empty()
-            || profile.model.trim().is_empty()
+            || !crate::api::valid_model_id(&profile.model)
             || limits.active == 0
             || limits.active.saturating_add(limits.queued) > tokio::sync::Semaphore::MAX_PERMITS
             || [

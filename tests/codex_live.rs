@@ -172,9 +172,10 @@ async fn dispatch(
 ) -> Operation {
     reserve(label);
     let mut request = Request::text(prompt);
-    request.options = ProviderOptions::Codex {
-        model: None,
-        reasoning_effort: Some(effort),
+    request.options = {
+        let mut settings = alt_ai::CodexOptions::default();
+        settings.reasoning_effort = Some(effort);
+        ProviderOptions::Codex(settings)
     };
     client
         .run(profile, request)
@@ -301,9 +302,10 @@ async fn first_text(client: &Client, profile: &Profile, label: &str) -> Duration
     reserve(label);
     let before = Instant::now();
     let mut request = Request::text("Reply with exactly ALT_AI_TIMING_SYNTHETIC.");
-    request.options = ProviderOptions::Codex {
-        model: None,
-        reasoning_effort: Some(ReasoningEffort::Low),
+    request.options = {
+        let mut settings = alt_ai::CodexOptions::default();
+        settings.reasoning_effort = Some(ReasoningEffort::Low);
+        ProviderOptions::Codex(settings)
     };
     let operation = client.run(profile.clone(), request).await.unwrap();
     let mut events = operation.events().unwrap();

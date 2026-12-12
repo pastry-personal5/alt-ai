@@ -280,10 +280,10 @@ async fn codex_completes_text_through_connector_and_reuses_worker() {
     ] {
         let mut request = Request::text("first");
         request.messages.extend(Request::text("second").messages);
-        request.options = ProviderOptions::Codex {
-            model: Some("overridden".into()),
+        request.model = Some("overridden".into());
+        request.options = ProviderOptions::Codex(CodexOptions {
             reasoning_effort: Some(effort),
-        };
+        });
         let operation = client.run(profile(&dirs), request).await.unwrap();
         let mut stream = operation.events().unwrap();
         let mut text = String::new();
@@ -652,6 +652,7 @@ fn validates_codex_filesystem() {
 fn work(profile: &Profile, request: Request) -> Turn {
     Turn {
         profile: ResolvedProfile::resolve(profile).unwrap(),
+        shape: crate::runtime::RequestShape::new(&request, crate::runtime::Mode::OneShot, false),
         request,
         model: profile.model.clone(),
         operation_id: 42,
@@ -1573,7 +1574,7 @@ async fn codex_optional_requests_do_not_start_threads() {
     let mut request = Request::text("synthetic");
     request.messages[0].parts.push(Part::Image {
         media_type: "image/png".into(),
-        bytes: vec![1],
+        bytes: crate::media::RED_PNG.to_vec(),
     });
     assert!(matches!(
         client.run(profile.clone(), request).await,
@@ -1599,7 +1600,13 @@ async fn codex_optional_requests_do_not_start_threads() {
     ));
     assert!(matches!(
         client
-            .start_session(profile, crate::SessionOptions { persistent: true })
+            .start_session(
+                profile,
+                crate::SessionOptions {
+                    persistent: true,
+                    ..Default::default()
+                }
+            )
             .await,
         Err(Error::SessionUnavailable)
     ));
@@ -2104,6 +2111,7 @@ async fn codex_compaction_requires_a_completed_item_on_the_matching_turn() {
         let mut work = work(&profile, Request::default());
         work.native_session = Some(SessionIdentity::Loaded("retained".into()));
         work.compact = true;
+        work.shape = RequestShape::new(&work.request, Mode::Retained, true);
         let mut exchange = connector.open(work).await.unwrap();
         loop {
             match exchange.next().await {
@@ -2179,7 +2187,7 @@ async fn codex_preserves_inline_image_order_and_enforces_the_encoded_limit() {
     );
     assert_eq!(
         worker.check_prompt_size("turn/start", &params, frame_bytes - 1),
-        Err(Diagnostic::TransportFailed)
+        Err(Diagnostic::RequestLimit)
     );
 }
 
@@ -2219,6 +2227,7 @@ async fn codex_only_binds_a_retained_id_if_first_send_may_have_changed_history()
     for (index, expected) in [None, None, Some("ambiguous")].into_iter().enumerate() {
         let mut work = work(&profile, Request::text("synthetic input"));
         work.native_session = Some(identity.clone());
+        work.shape = RequestShape::new(&work.request, Mode::Retained, false);
         let mut exchange = connector.open(work).await.unwrap();
         match index {
             0 => {
@@ -2246,44 +2255,128 @@ async fn codex_only_binds_a_retained_id_if_first_send_may_have_changed_history()
 
 #[tokio::test]
 async fn codex_optional_mode_remembers_a_scoped_model_reroute() {
+    for completed in [true, false] {
+        let dirs = FixtureDirs::new();
+        let mut profile = profile(&dirs);
+        profile.model = "gpt-5.6-luna".into();
+        let (connector, mut launches) = fixture();
+        let client = Client::test_connector(connector);
+        let provider = tokio::spawn(async move {
+            let mut peer = launches.recv().await.unwrap();
+            peer.initialize("alt-ai/0.172.0").await;
+            let account = peer.expect("account/read").await;
+            peer.reply(&account, json!({"requiresOpenaiAuth":false}))
+                .await;
+            let models = peer.expect("model/list").await;
+            peer.reply(&models, json!({"data":[{"model":"gpt-5.6-luna"}]}))
+                .await;
+            peer.closed().await;
+            let mut peer = launches.recv().await.unwrap();
+            peer.initialize("alt-ai/0.172.0").await;
+            peer.prepare("gpt-5.6-luna", "thread").await;
+            let start = peer.expect("turn/start").await;
+            assert_eq!(start["params"]["outputSchema"], json!({"type":"boolean"}));
+            peer.accept(&start, "turn").await;
+            for model in ["intermediate", "fallback"] {
+                peer.notify(
+                    "model/rerouted",
+                    scoped("thread", "turn", json!({"toModel":model})),
+                )
+                .await;
+            }
+            if completed {
+                peer.complete("thread", "turn", "completed").await;
+                peer.closed().await;
+            }
+        });
+        let request = Request {
+            output: OutputMode::JsonSchema(json!({"type":"boolean"})),
+            ..Request::text("synthetic input")
+        };
+        let outcome = client.run(profile, request).await.unwrap().result().await;
+        assert_eq!(outcome.requested_model, "gpt-5.6-luna");
+        assert_eq!(outcome.effective_model.as_deref(), Some("fallback"));
+        assert_eq!(
+            outcome.provider_status,
+            completed.then_some(FinalStatus::Completed)
+        );
+        if completed {
+            assert_eq!(outcome.status, FinalStatus::Failed);
+            assert_eq!(outcome.diagnostics, [Diagnostic::ModelUnavailable]);
+        } else {
+            assert_eq!(outcome.status, FinalStatus::Uncertain);
+            assert!(outcome.diagnostics.contains(&Diagnostic::ModelUnavailable));
+        }
+        provider.await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn codex_png_uses_selected_model_and_never_borrows_schema_evidence() {
+    const QUALIFIED: &str = "gpt-5.6-luna";
+    const UNQUALIFIED: &str = "unqualified";
     let dirs = FixtureDirs::new();
-    let mut profile = profile(&dirs);
-    profile.model = "gpt-5.6-luna".into();
     let (connector, mut launches) = fixture();
+    let client = Client::test_connector(connector);
     let provider = tokio::spawn(async move {
+        for model in [UNQUALIFIED, QUALIFIED, QUALIFIED] {
+            let mut peer = launches.recv().await.unwrap();
+            peer.initialize("alt-ai/0.172.0").await;
+            let account = peer.expect("account/read").await;
+            peer.reply(&account, json!({"requiresOpenaiAuth":false}))
+                .await;
+            let models = peer.expect("model/list").await;
+            peer.reply(&models, json!({"data":[{"model":model}]})).await;
+            peer.closed().await;
+        }
         let mut peer = launches.recv().await.unwrap();
         peer.initialize("alt-ai/0.172.0").await;
-        peer.prepare("gpt-5.6-luna", "thread").await;
+        peer.prepare(QUALIFIED, "thread").await;
         let start = peer.expect("turn/start").await;
-        assert_eq!(start["params"]["outputSchema"], json!({"type":"boolean"}));
+        assert_eq!(start["params"]["effort"], "low");
+        let input = start["params"]["input"].as_array().unwrap();
+        assert_eq!(input[0]["type"], "image");
+        assert_eq!(input[1]["text"], "synthetic");
+        assert_eq!(input[2]["type"], "image");
         peer.accept(&start, "turn").await;
-        for model in ["fallback", "gpt-5.6-luna"] {
-            peer.notify(
-                "model/rerouted",
-                scoped("thread", "turn", json!({"toModel":model})),
-            )
-            .await;
-        }
         peer.complete("thread", "turn", "completed").await;
+        peer.unsubscribe("thread").await;
         peer.closed().await;
     });
-    let request = Request {
-        output: OutputMode::JsonSchema(json!({"type":"boolean"})),
-        ..Request::text("synthetic input")
+    let mut profile = profile(&dirs);
+    profile.model = QUALIFIED.into();
+    let mut request = Request::text("synthetic");
+    let image = Part::png(crate::media::RED_PNG).unwrap();
+    request.messages[0].parts.insert(0, image.clone());
+    request.messages[0].parts.push(image);
+    request.options = ProviderOptions::Codex(CodexOptions {
+        reasoning_effort: Some(ReasoningEffort::Low),
+    });
+    request.model = Some(UNQUALIFIED.into());
+    assert_eq!(
+        client.run(profile.clone(), request.clone()).await.err(),
+        Some(Error::CapabilityUnavailable(crate::Capability::ImageInput))
+    );
+    profile.model = UNQUALIFIED.into();
+    request.model = Some(QUALIFIED.into());
+    let mut combined = request.clone();
+    combined.output = OutputMode::JsonSchema(json!({"type":"object"}));
+    let error = client.run(profile.clone(), combined).await.err().unwrap();
+    let Error::CapabilityCombinationUnavailable(combination) = error else {
+        panic!("{error:?}");
     };
-    let mut exchange = connector.open(work(&profile, request)).await.unwrap();
-    loop {
-        let record = exchange.next().await.unwrap().unwrap();
-        if let ConnectorEventKind::Terminal {
-            status, diagnostic, ..
-        } = record.kind
-        {
-            assert_eq!(status, FinalStatus::Completed);
-            assert_eq!(diagnostic, Some(Diagnostic::ModelUnavailable));
-            break;
-        }
-    }
-    assert!(exchange.cleanup().await);
+    assert_eq!(
+        combination.iter().collect::<Vec<_>>(),
+        [
+            crate::Capability::ImageInput,
+            crate::Capability::StructuredOutput
+        ]
+    );
+    let result = client.run(profile, request).await.unwrap().result().await;
+    assert_eq!(result.status, FinalStatus::Completed, "{result:?}");
+    assert_eq!(result.requested_model, QUALIFIED);
+    assert_eq!(result.effective_model.as_deref(), Some(QUALIFIED));
+    drop(client);
     provider.await.unwrap();
 }
 
@@ -2295,15 +2388,16 @@ async fn codex_schema_validates_the_completed_item_independently_of_streamed_tex
     let (connector, mut launches) = fixture();
     let client = Client::test_connector(connector);
     let provider = tokio::spawn(async move {
-        let mut peer = launches.recv().await.unwrap();
-        peer.initialize("alt-ai/0.172.0").await;
-        let account = peer.expect("account/read").await;
-        peer.reply(&account, json!({"requiresOpenaiAuth":false}))
-            .await;
-        let models = peer.expect("model/list").await;
-        peer.reply(&models, json!({"data":[{"model":"gpt-5.6-luna"}]}))
-            .await;
-        peer.closed().await;
+        for model in ["unqualified-default", "gpt-5.6-luna"] {
+            let mut peer = launches.recv().await.unwrap();
+            peer.initialize("alt-ai/0.172.0").await;
+            let account = peer.expect("account/read").await;
+            peer.reply(&account, json!({"requiresOpenaiAuth":false}))
+                .await;
+            let models = peer.expect("model/list").await;
+            peer.reply(&models, json!({"data":[{"model":model}]})).await;
+            peer.closed().await;
+        }
 
         let mut peer = launches.recv().await.unwrap();
         peer.initialize("alt-ai/0.172.0").await;
@@ -2335,9 +2429,19 @@ async fn codex_schema_validates_the_completed_item_independently_of_streamed_tex
         peer.closed().await;
     });
     let request = Request {
+        model: Some("gpt-5.6-luna".into()),
         output: OutputMode::JsonSchema(json!({"const":42})),
         ..Request::text("synthetic input")
     };
+    let mut wrong = request.clone();
+    wrong.model = Some("unqualified-default".into());
+    assert_eq!(
+        client.run(profile.clone(), wrong).await.err(),
+        Some(Error::CapabilityUnavailable(
+            crate::Capability::StructuredOutput
+        ))
+    );
+    profile.model = "unqualified-default".into();
     let operation = client.run(profile, request).await.unwrap();
     let mut events = operation.events().unwrap();
     let mut provisional = String::new();
@@ -2369,7 +2473,7 @@ async fn codex_lists_models_without_the_catalog_or_a_turn() {
             json!({"data":[{"model":"first","displayName":"First",
                 "supportedReasoningEfforts":[{"reasoningEffort":"low"},{"reasoningEffort":"xhigh"},
                     {"reasoningEffort":"ultra"}],"defaultReasoningEffort":"ultra"},
-                {"displayName":"malformed"}],"nextCursor":"next"}),
+                {"displayName":"malformed"},{"model":"  "},{"model":"bad\u{0000}id"}],"nextCursor":"next"}),
         )
         .await;
         let models = peer.expect("model/list").await;
@@ -2393,6 +2497,7 @@ async fn codex_lists_models_without_the_catalog_or_a_turn() {
                 reasoning: ModelReasoning::Codex {
                     supported: vec![ReasoningEffort::Low, ReasoningEffort::ExtraHigh],
                     default: None,
+                    display_only: vec!["ultra".into()],
                 },
             },
             ModelInfo {
@@ -2401,6 +2506,7 @@ async fn codex_lists_models_without_the_catalog_or_a_turn() {
                 reasoning: ModelReasoning::Codex {
                     supported: vec![ReasoningEffort::Medium],
                     default: Some(ReasoningEffort::Medium),
+                    display_only: Vec::new(),
                 },
             },
         ]
@@ -2419,10 +2525,33 @@ async fn codex_model_list_fails_on_a_failed_page() {
         peer.send(json!({"id":models["id"],"error":{"code":-32603,"message":"failed"}}))
             .await;
         peer.closed().await;
+
+        let mut peer = launches.recv().await.unwrap();
+        peer.initialize("alt-ai/0.172.0").await;
+        let account = peer.expect("account/read").await;
+        peer.reply(&account, json!({"requiresOpenaiAuth":false}))
+            .await;
+        let models = peer.expect("model/list").await;
+        peer.reply(
+            &models,
+            json!({"data":[{"model":"gpt-5.6-luna"}],"nextCursor":1}),
+        )
+        .await;
+        peer.closed().await;
     });
+    let mut profile = profile(&dirs);
+    profile.model = "gpt-5.6-luna".into();
     assert_eq!(
-        client.list_models(&profile(&dirs)).await,
+        client.list_models(&profile).await,
         Err(Error::ModelListUnavailable)
+    );
+    let report = client.check(&profile).await;
+    assert_eq!(report.model, StageStatus::Unknown);
+    assert!(
+        report
+            .capabilities
+            .iter()
+            .all(|(_, status)| *status == crate::CapabilityStatus::Unknown)
     );
     provider.await.unwrap();
 }

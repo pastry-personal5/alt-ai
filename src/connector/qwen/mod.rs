@@ -62,6 +62,13 @@ fn encode(frame: Value) -> Vec<u8> {
     bytes
 }
 
+fn prompt_frame(session_id: &str, prompt: &str) -> Vec<u8> {
+    encode(json!({
+        "jsonrpc":"2.0","id":PROMPT_ID,"method":"session/prompt",
+        "params":{"sessionId":session_id,"prompt":[{"type":"text","text":prompt}]}
+    }))
+}
+
 fn decode(bytes: &[u8]) -> Option<Value> {
     let frame: Value = serde_json::from_slice(bytes).ok()?;
     let method = frame.get("method");
@@ -250,17 +257,27 @@ impl Connector for Qwen {
             }
             .await;
             match preflight {
-                Ok((session_id, model)) => Ok(Box::new(QwenExchange {
-                    pipe,
-                    session_id,
-                    model,
-                    prompt: Some(prompt),
-                    prompt_write: 0,
-                    cancel_write: None,
-                    operation_id: turn.operation_id,
-                    cleanup_budget: budget,
-                    ended: false,
-                }) as Box<dyn Exchange>),
+                Ok((session_id, model)) => {
+                    let frame = prompt_frame(&session_id, &prompt);
+                    if frame.len() > profile.profile.limits.request_bytes {
+                        return Err(if pipe.shutdown(budget).await {
+                            Diagnostic::RequestLimit
+                        } else {
+                            Diagnostic::CleanupFailed
+                        });
+                    }
+                    Ok(Box::new(QwenExchange {
+                        pipe,
+                        session_id,
+                        model,
+                        prompt: Some(frame),
+                        prompt_write: 0,
+                        cancel_write: None,
+                        operation_id: turn.operation_id,
+                        cleanup_budget: budget,
+                        ended: false,
+                    }) as Box<dyn Exchange>)
+                }
                 Err(diagnostic) => {
                     if pipe.shutdown(budget).await {
                         Err(diagnostic)
@@ -342,7 +359,7 @@ struct QwenExchange {
     pipe: CliPipe,
     session_id: String,
     model: String,
-    prompt: Option<String>,
+    prompt: Option<Vec<u8>>,
     prompt_write: usize,
     cancel_write: Option<usize>,
     operation_id: u64,
@@ -464,10 +481,7 @@ impl Exchange for QwenExchange {
                     self.ended = true;
                     return Err(Diagnostic::TransportFailed);
                 }
-                self.pipe.queue_prompt(encode(json!({
-                    "jsonrpc":"2.0","id":PROMPT_ID,"method":"session/prompt",
-                    "params":{"sessionId":self.session_id,"prompt":[{"type":"text","text":prompt}]}
-                })));
+                self.pipe.queue_prompt(prompt);
                 self.prompt_write = self.pipe.write_checkpoint();
             }
             let record = async {

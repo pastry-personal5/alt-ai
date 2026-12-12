@@ -59,6 +59,30 @@ pub enum Part {
     },
 }
 
+impl Part {
+    /// Creates an image part after checking the PNG container.
+    pub fn png(bytes: impl Into<Vec<u8>>) -> Result<Self, super::Error> {
+        let bytes = bytes.into();
+        crate::media::is_png("image/png", &bytes)
+            .then_some(Self::Image {
+                media_type: "image/png".into(),
+                bytes,
+            })
+            .ok_or(super::Error::InvalidRequest)
+    }
+
+    /// Creates an image part after checking the JPEG container.
+    pub fn jpeg(bytes: impl Into<Vec<u8>>) -> Result<Self, super::Error> {
+        let bytes = bytes.into();
+        crate::media::is_jpeg("image/jpeg", &bytes)
+            .then_some(Self::Image {
+                media_type: "image/jpeg".into(),
+                bytes,
+            })
+            .ok_or(super::Error::InvalidRequest)
+    }
+}
+
 /// A caller-owned message.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Message {
@@ -80,6 +104,7 @@ pub enum OutputMode {
 
 /// Reasoning budget selected for a Codex turn.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum ReasoningEffort {
     /// Low effort.
     Low,
@@ -107,76 +132,116 @@ pub enum ClaudeReasoningEffort {
     Max,
 }
 
-/// Typed settings selecting the model or generation options for one request.
+/// Typed generation settings for one request.
 #[derive(Clone, Debug, Default, PartialEq)]
 #[non_exhaustive]
 pub enum ProviderOptions {
     /// Use profile defaults.
     #[default]
     Default,
-    /// Qwen Code settings.
-    Qwen {
-        /// Model override.
-        model: Option<String>,
-    },
     /// Claude Code settings.
-    Claude {
-        /// Model override.
-        model: Option<String>,
-        /// Reasoning effort override. `None` uses Claude Code's default.
-        reasoning_effort: Option<ClaudeReasoningEffort>,
-    },
+    Claude(ClaudeOptions),
     /// Codex settings.
-    Codex {
-        /// Model override.
-        model: Option<String>,
-        /// Reasoning effort override.
-        reasoning_effort: Option<ReasoningEffort>,
-    },
-    /// Ollama settings.
-    Ollama {
-        /// Model override.
-        model: Option<String>,
-        /// Whether to request thinking.
-        think: Option<bool>,
-        /// Maximum number of predicted tokens.
-        prediction_limit: Option<u32>,
-    },
+    Codex(CodexOptions),
+    /// Ollama chat settings.
+    Ollama(OllamaOptions),
     /// Generation settings for a local-only Ollama profile.
-    OllamaLocal {
-        /// Model context length in tokens.
-        num_ctx: u32,
-        /// Model residency in seconds. Negative values request indefinite residency.
-        keep_alive: i64,
-        /// Whether to request thinking.
-        think: bool,
-        /// Maximum number of predicted tokens.
-        prediction_limit: u32,
-        /// Finite nonnegative sampling temperature.
-        temperature: f64,
-    },
+    OllamaLocal(OllamaLocalOptions),
     /// Warm up a local-only Ollama model. Use an empty message list and text output.
-    OllamaWarmup {
-        /// Model context length in tokens.
-        num_ctx: u32,
-        /// Model residency in seconds. Negative values request indefinite residency.
-        keep_alive: i64,
-    },
+    OllamaWarmup(OllamaWarmupOptions),
 }
 
 impl ProviderOptions {
-    pub(crate) fn provider_and_model(&self) -> Option<(Provider, Option<&str>)> {
-        let (provider, model) = match self {
-            Self::Default => return None,
-            Self::Qwen { model } => (Provider::Qwen, model),
-            Self::Claude { model, .. } => (Provider::Claude, model),
-            Self::Codex { model, .. } => (Provider::Codex, model),
-            Self::Ollama { model, .. } => (Provider::Ollama, model),
-            Self::OllamaLocal { .. } | Self::OllamaWarmup { .. } => {
-                return Some((Provider::Ollama, None));
+    pub(crate) fn provider(&self) -> Option<Provider> {
+        match self {
+            Self::Default => None,
+            Self::Claude(_) => Some(Provider::Claude),
+            Self::Codex(_) => Some(Provider::Codex),
+            Self::Ollama(_) | Self::OllamaLocal(_) | Self::OllamaWarmup(_) => {
+                Some(Provider::Ollama)
             }
-        };
-        Some((provider, model.as_deref()))
+        }
+    }
+}
+
+/// Generation settings for a Codex turn.
+#[derive(Clone, Debug, Default, PartialEq)]
+#[non_exhaustive]
+pub struct CodexOptions {
+    /// Reasoning effort override. Omission uses the provider default.
+    pub reasoning_effort: Option<ReasoningEffort>,
+}
+
+/// Generation settings for a Claude Code turn.
+#[derive(Clone, Debug, Default, PartialEq)]
+#[non_exhaustive]
+pub struct ClaudeOptions {
+    /// Reasoning effort override. Omission uses the provider default.
+    pub reasoning_effort: Option<ClaudeReasoningEffort>,
+}
+
+/// Generation settings for Ollama chat.
+#[derive(Clone, Debug, Default, PartialEq)]
+#[non_exhaustive]
+pub struct OllamaOptions {
+    /// Whether to request thinking.
+    pub think: Option<bool>,
+    /// Maximum number of predicted tokens.
+    pub prediction_limit: Option<u32>,
+}
+
+/// Generation settings for a local-only Ollama profile.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct OllamaLocalOptions {
+    /// Model context length in tokens.
+    pub num_ctx: u32,
+    /// Model residency in seconds. Negative values request indefinite residency.
+    pub keep_alive: i64,
+    /// Whether to request thinking.
+    pub think: bool,
+    /// Maximum number of predicted tokens.
+    pub prediction_limit: u32,
+    /// Finite nonnegative sampling temperature.
+    pub temperature: f64,
+}
+
+impl OllamaLocalOptions {
+    /// Creates settings. The client validates the values at submission.
+    pub fn new(
+        num_ctx: u32,
+        keep_alive: i64,
+        think: bool,
+        prediction_limit: u32,
+        temperature: f64,
+    ) -> Self {
+        Self {
+            num_ctx,
+            keep_alive,
+            think,
+            prediction_limit,
+            temperature,
+        }
+    }
+}
+
+/// Warm-up settings for a local-only Ollama profile.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct OllamaWarmupOptions {
+    /// Model context length in tokens.
+    pub num_ctx: u32,
+    /// Model residency in seconds. Negative values request indefinite residency.
+    pub keep_alive: i64,
+}
+
+impl OllamaWarmupOptions {
+    /// Creates settings. The client validates the values at submission.
+    pub fn new(num_ctx: u32, keep_alive: i64) -> Self {
+        Self {
+            num_ctx,
+            keep_alive,
+        }
     }
 }
 
@@ -194,6 +259,9 @@ pub struct RequestLimits {
 /// One-shot conversation or new native-session input.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Request {
+    /// Model ID from the selected connector. Omission uses the session pin or profile default.
+    /// An explicit ID must be nonblank and contain no NUL byte.
+    pub model: Option<String>,
     /// Ordered messages.
     pub messages: Vec<Message>,
     /// Final output contract.
@@ -235,11 +303,15 @@ impl fmt::Debug for OutputMode {
     }
 }
 
+pub(crate) fn valid_model_id(model: &str) -> bool {
+    !model.trim().is_empty() && !model.contains('\0')
+}
+
 /// A model reported by a profile's connector.
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub struct ModelInfo {
-    /// Value for the model field of the matching [`ProviderOptions`] variant.
+    /// Value to pass unchanged as [`Request::model`].
     pub model: String,
     /// Name the provider shows for the model, when reported.
     pub display_name: Option<String>,
@@ -254,15 +326,16 @@ pub enum ModelReasoning {
     /// The provider reports no settable levels.
     #[default]
     Unreported,
-    /// Levels for [`ProviderOptions::Codex`]. Levels that [`ReasoningEffort`]
-    /// can't express, such as `max` and `ultra`, are left out.
+    /// Levels for [`CodexOptions::reasoning_effort`].
     Codex {
         /// Accepted levels.
         supported: Vec<ReasoningEffort>,
         /// The provider's default level, when it is one of `supported`.
         default: Option<ReasoningEffort>,
+        /// Reported levels without a selectable variant, such as `max` and `ultra`.
+        display_only: Vec<String>,
     },
-    /// Levels for [`ProviderOptions::Claude`]. Empty when the model takes no effort setting.
+    /// Levels for [`ClaudeOptions::reasoning_effort`]. Empty when the model takes no effort setting.
     Claude {
         /// Accepted levels.
         supported: Vec<ClaudeReasoningEffort>,

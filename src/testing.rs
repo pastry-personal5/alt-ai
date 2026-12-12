@@ -73,8 +73,29 @@ pub(crate) fn live_profile(
     profile
 }
 
+pub(crate) fn use_local_qwen_inference(dirs: &FixtureDirs, cli: &mut CliConfig, model: &str) {
+    let config = dirs.first.join("qwen-config");
+    fs::create_dir(&config).unwrap();
+    fs::write(
+        config.join("settings.json"),
+        serde_json::json!({
+            "security":{"auth":{"selectedType":"openai-responses"}},
+            "modelProviders":{"openai-responses":[{
+                "id":model,"baseUrl":"http://127.0.0.1:8186/v1",
+                "envKey":"ALT_AI_OLLAMA_FIXTURE_KEY"
+            }]}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    cli.environment
+        .insert("QWEN_HOME".into(), config.into_os_string());
+    cli.environment
+        .insert("ALT_AI_OLLAMA_FIXTURE_KEY".into(), "local".into());
+}
+
 pub(crate) async fn live_text(client: &crate::Client, profile: &Profile) {
-    use crate::{CapabilityStatus, Event, FinalStatus, Provider, Request, StageStatus};
+    use crate::{Capability, CapabilityStatus, Event, FinalStatus, Provider, Request, StageStatus};
 
     let report = client.check(profile).await;
     assert_eq!(report.configuration, StageStatus::Passed, "{report:?}");
@@ -89,12 +110,11 @@ pub(crate) async fn live_text(client: &crate::Client, profile: &Profile) {
         assert_eq!(report.authentication, StageStatus::Unknown);
         assert_eq!(report.model, StageStatus::Unknown);
     }
-    assert!(
-        report
-            .capabilities
-            .iter()
-            .all(|(_, stage)| *stage == CapabilityStatus::Unknown)
-    );
+    assert!(report.capabilities.iter().all(|(capability, stage)| *stage
+        == CapabilityStatus::Unknown
+        || (claude
+            && (*capability, *stage)
+                == (Capability::StructuredOutput, CapabilityStatus::Verified))));
 
     // Literal Qwen input is verified at the loopback endpoint. The live
     // smoke checks that the reference model produces visible text.

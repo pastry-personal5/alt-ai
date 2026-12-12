@@ -37,6 +37,7 @@ pub(crate) fn validate_headless_request(
     limit: usize,
 ) -> Result<usize, Error> {
     prompt(request, limit)?;
+    crate::connector::cli::validate_schema_argument(request)?;
     account_prompt(request, size, limit)
 }
 
@@ -151,6 +152,9 @@ impl Connector for Headless {
             if build_version(profile).await.as_deref() != Some(BUILD_VERSION) {
                 return Err(Diagnostic::ToolUnavailable);
             }
+            if matches!(turn.request.output, OutputMode::JsonSchema(_)) && turn.model != MODEL {
+                return Err(Diagnostic::CapabilityUnverified);
+            }
             let cleanup = limits
                 .cleanup
                 .choose(turn.request.limits.cleanup)
@@ -211,7 +215,11 @@ impl HeadlessExchange {
             if self.session.is_some() || frame["qwen_code_version"] != VERSION {
                 return Err(Diagnostic::InvalidTerminal);
             }
-            if frame["model"] != self.model {
+            let model = frame["model"]
+                .as_str()
+                .filter(|model| !model.trim().is_empty())
+                .ok_or(Diagnostic::ModelUnavailable)?;
+            if !self.schema && model != self.model {
                 return Err(Diagnostic::ModelUnavailable);
             }
             self.session = Some(
@@ -221,6 +229,8 @@ impl HeadlessExchange {
                     .ok_or(Diagnostic::InvalidTerminal)?
                     .to_owned(),
             );
+            self.pending
+                .push_back(ConnectorEventKind::Model(model.to_owned()));
             return Ok(ConnectorEventKind::Accepted);
         }
         if let Some(session) = frame.get("session_id")
@@ -228,6 +238,12 @@ impl HeadlessExchange {
             && self.session.is_some()
         {
             return Err(Diagnostic::InvalidTerminal);
+        }
+        if self.schema
+            && self.session.is_some()
+            && let Some(model) = crate::connector::cli::assistant_model(frame)
+        {
+            self.pending.push_back(ConnectorEventKind::Model(model));
         }
         match kind {
             "result" => self.record_result(frame),
@@ -357,7 +373,7 @@ impl Exchange for HeadlessExchange {
                 kind: ConnectorEventKind::Terminal {
                     operation_id: self.id,
                     status,
-                    effective_model: self.session.as_ref().map(|_| self.model.clone()),
+                    effective_model: None,
                     diagnostic: (status == FinalStatus::Completed && !exit.success())
                         .then_some(Diagnostic::TransportFailed),
                 },

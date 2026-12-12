@@ -1,7 +1,7 @@
 use super::{
     Prepared,
     admission::{AdmissionGates, Reservation},
-    require,
+    needs_evidence, qualification_diagnostic, require,
 };
 use crate::{
     api::*,
@@ -48,6 +48,7 @@ pub(super) struct Supervisor {
     delivery: Arc<Delivery>,
     profile: ResolvedProfile,
     prepared: Prepared,
+    qualified: bool,
     submitted: Instant,
     received: Instant,
     dispatched: Option<Instant>,
@@ -78,6 +79,7 @@ impl Supervisor {
             delivery,
             profile: work.profile.clone(),
             prepared,
+            qualified: needs_evidence(&work.shape, &profile.config),
             submitted,
             received,
             dispatched: None,
@@ -162,15 +164,13 @@ impl Supervisor {
                 return;
             }
             opened = timeout_at(wall.min(startup), async {
-                if !self.prepared.required.is_empty() {
+                if self.qualified {
                     let checked = match admitted_evidence {
                         Some(checked) => checked,
                         None => connector.check(&work.profile).await,
                     };
-                    require(
-                        &checked, &work.profile, &work.model,
-                        self.prepared.mode, &self.prepared.required,
-                    ).map_err(|_| Diagnostic::CapabilityUnverified)?;
+                    require(&checked, &work.profile, &work.shape)
+                        .map_err(qualification_diagnostic)?;
                 }
                 connector.open(work).await
             }) => match opened {
@@ -310,6 +310,10 @@ impl Supervisor {
                 self.accepted = true;
                 Flow::Progress(TurnStage::Accepted)
             }
+            ConnectorEventKind::Model(model) if !self.terminal_seen => {
+                self.observe_model(model);
+                Flow::Continue
+            }
             ConnectorEventKind::Other => Flow::Continue,
             ConnectorEventKind::Usage(usage) => {
                 if usage.input_tokens.is_some() {
@@ -398,7 +402,9 @@ impl Supervisor {
                 self.terminal_at = Some(now);
                 self.outcome.timings.turn = self.dispatched.map(|start| now - start);
                 self.outcome.provider_status = Some(status);
-                self.outcome.effective_model = effective_model;
+                if let Some(model) = effective_model {
+                    self.observe_model(model);
+                }
                 self.outcome.status = status;
                 if let Some(diagnostic) = diagnostic {
                     self.diagnostic(diagnostic);
@@ -415,6 +421,14 @@ impl Supervisor {
                 Flow::Stop
             }
         }
+    }
+
+    fn observe_model(&mut self, model: String) {
+        // A later matching frame cannot requalify a turn that changed models.
+        if self.qualified && model != self.outcome.requested_model {
+            self.diagnostic(Diagnostic::ModelUnavailable);
+        }
+        self.outcome.effective_model = Some(model);
     }
 
     fn progress(&mut self, stage: TurnStage) -> Instant {
@@ -492,6 +506,7 @@ impl Supervisor {
                         | Diagnostic::WireLimit
                         | Diagnostic::ResultLimit
                         | Diagnostic::ModelUnavailable
+                        | Diagnostic::ModelMismatch
                         | Diagnostic::TransportFailed
                 )
             });

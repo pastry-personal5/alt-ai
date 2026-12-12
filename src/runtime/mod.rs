@@ -17,8 +17,12 @@ mod supervisor;
 
 pub(crate) use admission::Reservation;
 pub(crate) use admission::Runtime;
-pub(crate) use capability::{CapabilityEvidence, Mode, check_connector, require, status};
+pub(crate) use capability::{
+    CapabilityEvidence, Mode, check_connector, needs_evidence, qualification_diagnostic, require,
+    status,
+};
 use request::Prepared;
+pub(crate) use request::{OperationKind, RequestShape};
 use supervisor::{Publication, Supervisor};
 
 #[cfg(test)]
@@ -27,13 +31,14 @@ pub(crate) mod tests;
 impl Client {
     pub(crate) async fn submit(
         &self,
-        profile: ResolvedProfile,
+        mut profile: ResolvedProfile,
         request: Request,
         session: Option<&Session>,
         compact: bool,
         received: Instant,
     ) -> Result<Operation, Error> {
-        let mut prepared = Prepared::new(&profile, &request, compact)?;
+        let mode = session.map_or(Mode::OneShot, |session| Mode::session(&session.options));
+        let prepared = Prepared::new(&profile, &request, compact)?;
         if session.is_some()
             && (prepared.model != profile.profile.model
                 || request
@@ -43,24 +48,16 @@ impl Client {
         {
             return Err(Error::InvalidRequest);
         }
-        if let Some(session) = session {
-            prepared.mode = Mode::session(session.options);
-            prepared.required.push(Capability::NativeSession);
-        }
+        profile.profile.model.clone_from(&prepared.model);
+        let shape = RequestShape::new(&request, mode, compact);
         let connector = self.connector(&profile)?;
         let gates =
             self.admission_gates(&profile, session.map(|session| Arc::clone(&session.gate)));
         let reservation = gates.reserve()?;
         let mut admitted_evidence = None;
-        if !prepared.required.is_empty() {
+        if needs_evidence(&shape, &profile.profile.config) {
             let checked = check_connector(Some(Arc::clone(&connector)), &profile).await;
-            require(
-                &checked,
-                &profile,
-                &prepared.model,
-                prepared.mode,
-                &prepared.required,
-            )?;
+            require(&checked, &profile, &shape)?;
             if matches!(reservation, Reservation::Active(_)) {
                 admitted_evidence = Some(checked);
             }
@@ -74,6 +71,7 @@ impl Client {
         let work = Turn {
             profile,
             request,
+            shape,
             model: prepared.model.clone(),
             operation_id,
             native_session: session.map(|session| session.identity.clone()),

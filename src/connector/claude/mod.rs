@@ -2,9 +2,9 @@
 
 use super::cli::{ProfileRules, join_prompt, overlaps_login, resolve_cli, restrict_cli};
 use crate::{
-    Capability, CheckReport, ClaudeConfig, ClaudeReasoningEffort, ConnectorId, Diagnostic, Error,
-    FinalStatus, ModelInfo, ModelReasoning, OutputMode, Part, ProviderOptions, Request,
-    StageStatus, ToolStatus,
+    Capability, CheckReport, ClaudeConfig, ClaudeOptions, ClaudeReasoningEffort, ConnectorId,
+    Diagnostic, Error, FinalStatus, ModelInfo, ModelReasoning, OutputMode, Part, ProviderOptions,
+    Request, StageStatus, ToolStatus,
     connector::cli::{ProvenTools, Version, check_tools, tool_stage},
     connector::cli::{account_prompt, joined_prompt, prompt_start},
     connector::{
@@ -94,10 +94,10 @@ fn arguments(
         arguments.extend(["--tools", &tools]);
     }
     arguments.extend([model_arg.as_str(), "--settings", &settings]);
-    if let ProviderOptions::Claude {
+    if let ProviderOptions::Claude(ClaudeOptions {
         reasoning_effort: Some(effort),
         ..
-    } = &request.options
+    }) = &request.options
     {
         let effort = match effort {
             ClaudeReasoningEffort::Low => "low",
@@ -366,12 +366,19 @@ async fn open_print(turn: Turn, settings: &Value) -> Result<Box<dyn Exchange>, D
     let prompt = prompt(config, &turn.request, limits.request_bytes)
         .map_err(|_| Diagnostic::TransportFailed)?;
     let mut environment = environment();
-    if !config.managed_tools && prompt.contains('@') {
-        if version(&turn.profile).await.map(|(_, version)| version) != Some(LITERAL_MENTION_VERSION)
-        {
-            return Err(Diagnostic::ToolUnavailable);
+    let literal_mentions = !config.managed_tools && prompt.contains('@');
+    let schema = matches!(turn.request.output, OutputMode::JsonSchema(_));
+    if schema || literal_mentions {
+        let observed = version(&turn.profile).await;
+        if literal_mentions {
+            if observed.as_ref().map(|(_, version)| *version) != Some(LITERAL_MENTION_VERSION) {
+                return Err(Diagnostic::ToolUnavailable);
+            }
+            environment.push((DISABLE_FILE_MENTIONS.into(), "1".into()));
         }
-        environment.push((DISABLE_FILE_MENTIONS.into(), "1".into()));
+        if schema && observed.as_ref().map(|(raw, _)| raw.as_str()) != Some(SCHEMA_VERSION) {
+            return Err(Diagnostic::CapabilityUnverified);
+        }
     }
     let cleanup = limits
         .cleanup
@@ -393,7 +400,6 @@ struct ClaudeExchange {
     cleanup: Duration,
     operation_id: u64,
     session: Option<String>,
-    model: Option<String>,
     streamed_text: bool,
     stopping: bool,
     ended: bool,
@@ -461,7 +467,6 @@ impl ClaudeExchange {
             cleanup,
             operation_id: turn.operation_id,
             session: None,
-            model: None,
             streamed_text: false,
             stopping: false,
             ended: false,
@@ -669,10 +674,7 @@ impl ClaudeExchange {
                     .ok_or(Diagnostic::InvalidTerminal)
             };
             self.session = Some(required("session_id")?);
-            self.model = Some(required("model")?);
-            if self.schema && self.model.as_deref() != Some(SCHEMA_MODEL) {
-                return Err(Diagnostic::ModelUnavailable);
-            }
+            let model = required("model")?;
             let Some(tools) = frame["tools"].as_array() else {
                 return Ok(ConnectorEventKind::Violation);
             };
@@ -698,6 +700,7 @@ impl ClaudeExchange {
                 // Reconcile completion against the inventory Claude registered.
                 self.allowed_tools = self.registered_tools.clone();
             }
+            self.push(ConnectorEventKind::Model(model));
             return Ok(ConnectorEventKind::Accepted);
         }
         if self.managed
@@ -761,6 +764,12 @@ impl ClaudeExchange {
         }
         if !matches_session {
             return Ok(ConnectorEventKind::Other);
+        }
+        if self.schema
+            && self.terminal.is_none()
+            && let Some(model) = crate::connector::cli::assistant_model(frame)
+        {
+            self.push(ConnectorEventKind::Model(model));
         }
         if self.slash_prompt
             && kind == "assistant"
@@ -936,7 +945,7 @@ impl ClaudeExchange {
                 kind: ConnectorEventKind::Terminal {
                     operation_id: self.operation_id,
                     status,
-                    effective_model: self.model.take(),
+                    effective_model: None,
                     diagnostic,
                 },
             }))
@@ -1039,5 +1048,6 @@ pub(super) fn validate_request(
     limit: usize,
 ) -> Result<usize, Error> {
     prompt(config, request, limit)?;
+    crate::connector::cli::validate_schema_argument(request)?;
     account_prompt(request, size, limit)
 }

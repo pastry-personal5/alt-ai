@@ -16,7 +16,8 @@ use tokio::time::Instant;
 pub struct SessionHandle {
     pub(crate) owner: u64,
     pub(crate) scope: Scope,
-    pub(crate) model: String,
+    pub(crate) profile_default: String,
+    pub(crate) model: Option<String>,
     pub(crate) identity: SessionIdentity,
 }
 
@@ -60,8 +61,10 @@ impl PartialEq for SessionIdentity {
 impl Eq for SessionIdentity {}
 
 /// Options for opening a native session.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct SessionOptions {
+    /// Model ID to pin for this session. Omission pins the profile default.
+    pub model: Option<String>,
     /// Permit the provider to retain history and expose an in-memory continuation handle.
     pub persistent: bool,
 }
@@ -86,6 +89,7 @@ pub struct Session {
     pub(crate) profile: ResolvedProfile,
     pub(crate) identity: SessionIdentity,
     pub(crate) options: SessionOptions,
+    pub(crate) profile_default: String,
     pub(crate) gate: Arc<Semaphore>,
 }
 
@@ -95,7 +99,8 @@ impl Session {
         self.options.persistent.then(|| SessionHandle {
             owner: self.client.inner.handle_owner,
             scope: self.profile.scope.clone(),
-            model: self.profile.profile.model.clone(),
+            profile_default: self.profile_default.clone(),
+            model: self.options.model.clone(),
             identity: self.identity.clone(),
         })
     }
@@ -126,9 +131,11 @@ impl Session {
 
     /// Starts a replacement conversation using this session's profile.
     pub async fn clear(&self) -> Result<Self, Error> {
+        let mut profile = self.profile.clone();
+        profile.profile.model.clone_from(&self.profile_default);
         let replacement = self
             .client
-            .open_session(self.profile.clone(), None, self.options)
+            .open_session(profile, None, self.options.clone())
             .await?;
         if replacement.identity == self.identity {
             return Err(Error::SessionUnavailable);

@@ -1,6 +1,7 @@
 use super::*;
 use crate::{
-    Client, CredentialError, CredentialRef, Limits, Message, OllamaConfig, Profile, Request, Secret,
+    Client, CredentialError, CredentialRef, Limits, Message, OllamaConfig, OllamaLocalOptions,
+    OllamaWarmupOptions, Profile, Request, Secret,
 };
 use std::{
     future::{Future, poll_fn},
@@ -193,12 +194,12 @@ async fn sends_history_options_and_streams_with_or_without_a_reader() {
                     message(Role::Assistant, &["previous"]),
                     message(Role::User, &["last"]),
                 ],
+                model: read.then(|| "override".into()),
                 options: if read {
-                    ProviderOptions::Ollama {
-                        model: Some("override".into()),
+                    ProviderOptions::Ollama(OllamaOptions {
                         think: Some(false),
                         prediction_limit: Some(8),
-                    }
+                    })
                 } else {
                     ProviderOptions::Default
                 },
@@ -877,6 +878,11 @@ async fn unpolled_and_dropped_reads_resume_the_same_http_exchange() {
         let connector = Ollama::new(None);
         let work = Turn {
             profile: ResolvedProfile::resolve(&profile).unwrap(),
+            shape: crate::runtime::RequestShape::new(
+                &Request::text("fixture"),
+                crate::runtime::Mode::OneShot,
+                false,
+            ),
             request: Request::text("fixture"),
             model: profile.model,
             operation_id: 37,
@@ -1354,6 +1360,13 @@ async fn version_failure_short_circuits_chat_and_readiness() {
         ),
         (
             200,
+            r#"{"version":"1","error":"bad"}"#,
+            Diagnostic::TransportFailed,
+            StageStatus::Failed,
+            StageStatus::Inapplicable,
+        ),
+        (
+            200,
             r#"{"version":""}"#,
             Diagnostic::TransportFailed,
             StageStatus::Failed,
@@ -1436,6 +1449,12 @@ async fn version_failure_short_circuits_chat_and_readiness() {
 async fn reports_model_readiness_without_chat_with_bounded_metadata() {
     for (code, body, model, auth) in [
         (200, "{}", StageStatus::Passed, StageStatus::Inapplicable),
+        (
+            200,
+            r#"{"error":"bad"}"#,
+            StageStatus::Unknown,
+            StageStatus::Inapplicable,
+        ),
         (200, "[{}]", StageStatus::Unknown, StageStatus::Inapplicable),
         (
             200,
@@ -1554,10 +1573,13 @@ async fn rejects_optional_capabilities_and_native_sessions_without_chat() {
                 Request {
                     messages: vec![Message {
                         role: Role::User,
-                        parts: vec![Part::Image {
-                            media_type: "image/png".into(),
-                            bytes: vec![1],
-                        }],
+                        parts: vec![
+                            Part::Text("fixture".into()),
+                            Part::Image {
+                                media_type: "image/png".into(),
+                                bytes: crate::media::RED_PNG.to_vec(),
+                            },
+                        ],
                     }],
                     ..Request::default()
                 },
@@ -1576,14 +1598,21 @@ async fn rejects_optional_capabilities_and_native_sessions_without_chat() {
         ));
         assert!(matches!(
             client
-                .start_session(profile.clone(), crate::SessionOptions { persistent: true })
+                .start_session(
+                    profile.clone(),
+                    crate::SessionOptions {
+                        persistent: true,
+                        ..Default::default()
+                    }
+                )
                 .await,
             Err(Error::SessionUnavailable)
         ));
         let handle = crate::SessionHandle {
             owner: client.test_handle_owner(),
             scope: ResolvedProfile::resolve(&profile).unwrap().scope,
-            model: profile.model.clone(),
+            profile_default: profile.model.clone(),
+            model: None,
             identity: crate::session::SessionIdentity::Loaded("fixture".into()),
         };
         let mut changed = profile.clone();
@@ -1611,6 +1640,7 @@ async fn handles_client_construction_failure_without_dispatch() {
         local_client: None,
         client: None,
         resolver: None,
+        reference_endpoint: None,
     };
     let report = connector.check(&profile).await.report;
     assert_eq!(report.transport, StageStatus::Failed);
@@ -1618,6 +1648,11 @@ async fn handles_client_construction_failure_without_dispatch() {
     let work = Turn {
         model: profile.profile.model.clone(),
         profile,
+        shape: crate::runtime::RequestShape::new(
+            &Request::text("fixture"),
+            crate::runtime::Mode::OneShot,
+            false,
+        ),
         request: Request::text("fixture"),
         operation_id: 0,
         native_session: None,
@@ -1628,6 +1663,102 @@ async fn handles_client_construction_failure_without_dispatch() {
         Err(Diagnostic::TransportFailed)
     ));
     assert!(pending(listener.accept()).await);
+}
+
+#[tokio::test]
+async fn qualifies_selected_png_model_and_rechecks_the_endpoint() {
+    const MODEL: &str = "qwen3.6:35b-a3b";
+    const QUALIFIED: &str = r#"{"version":"0.40.3"}"#;
+    const VISION: &str = r#"{"capabilities":["completion","vision"]}"#;
+    for (startup_version, startup_show) in [
+        (QUALIFIED, VISION),
+        (VERSION, VISION),
+        (QUALIFIED, "{}"),
+        (QUALIFIED, r#"{"capabilities":["completion"]}"#),
+        (
+            QUALIFIED,
+            r#"{"error":"missing","capabilities":["vision"]}"#,
+        ),
+    ] {
+        let (listener, mut profile) = peer().await;
+        let resolved = ResolvedProfile::resolve(&profile).unwrap();
+        let ConnectorConfig::Ollama(config) = resolved.profile.config else {
+            unreachable!()
+        };
+        let mut connector = Ollama::new(None);
+        connector.reference_endpoint = Some(config.endpoint);
+        let client = crate::Client::test_connector(connector);
+        let server = async {
+            let mut socket = accept(&listener).await;
+            for (model, show_body) in [("unqualified", VISION), (MODEL, "{}"), (MODEL, VISION)] {
+                let version = socket.call().await.unwrap();
+                assert_eq!(version.line, "GET /proxy/api/version HTTP/1.1");
+                socket.reply(200, QUALIFIED).await;
+                let show = socket.call().await.unwrap();
+                assert_eq!(show.line, "POST /proxy/api/show HTTP/1.1");
+                assert_eq!(show.json(), json!({"model":model}));
+                socket.reply(200, show_body).await;
+            }
+            let version = socket.call().await.unwrap();
+            assert_eq!(version.line, "GET /proxy/api/version HTTP/1.1");
+            socket.reply(200, startup_version).await;
+            if startup_version == QUALIFIED {
+                let show = socket.call().await.unwrap();
+                assert_eq!(show.line, "POST /proxy/api/show HTTP/1.1");
+                assert_eq!(show.json(), json!({"model":MODEL}));
+                socket.reply(200, startup_show).await;
+            }
+            if startup_version == QUALIFIED && startup_show == VISION {
+                let chat = socket.call().await.unwrap();
+                assert_eq!(chat.line, "POST /proxy/api/chat HTTP/1.1");
+                assert_eq!(chat.json()["model"], MODEL);
+                assert_eq!(chat.json()["messages"][0]["content"], "synthetic");
+                assert_eq!(
+                    chat.json()["messages"][0]["images"][0],
+                    crate::media::base64(crate::media::RED_PNG)
+                );
+                socket.stream().await;
+                socket
+                    .chunk(format!(
+                        "{{\"done\":true,\"done_reason\":\"stop\",\"model\":\"{MODEL}\"}}\n"
+                    ))
+                    .await;
+                socket.end().await;
+            } else {
+                socket.closed().await;
+                assert!(pending(listener.accept()).await);
+            }
+        };
+        let caller = async move {
+            profile.model = MODEL.into();
+            let mut request = Request::text("synthetic");
+            request.messages[0]
+                .parts
+                .push(Part::png(crate::media::RED_PNG).unwrap());
+            request.model = Some("unqualified".into());
+            assert_eq!(
+                client.run(profile.clone(), request.clone()).await.err(),
+                Some(Error::CapabilityUnavailable(Capability::ImageInput))
+            );
+            profile.model = "unqualified".into();
+            request.model = Some(MODEL.into());
+            assert_eq!(
+                client.run(profile.clone(), request.clone()).await.err(),
+                Some(Error::CapabilityUnavailable(Capability::ImageInput))
+            );
+            let result = client.run(profile, request).await.unwrap().result().await;
+            if startup_version == QUALIFIED && startup_show == VISION {
+                assert_eq!(result.status, FinalStatus::Completed, "{result:?}");
+                assert_eq!(result.effective_model.as_deref(), Some(MODEL));
+            } else {
+                assert_eq!(result.status, FinalStatus::Rejected);
+                assert_eq!(result.diagnostics, [Diagnostic::CapabilityUnverified]);
+            }
+        };
+        timeout(TEST_TIMEOUT, async { tokio::join!(server, caller) })
+            .await
+            .unwrap();
+    }
 }
 
 #[test]
@@ -1649,13 +1780,14 @@ fn validates_ollama_image_layout_and_encoded_body() {
     });
     let mut work = Turn {
         profile: ResolvedProfile::resolve(&profile).unwrap(),
+        shape: crate::runtime::RequestShape::new(&request, crate::runtime::Mode::OneShot, false),
         request,
         model: profile.model,
         operation_id: 1,
         native_session: None,
         compact: false,
     };
-    let image = image_input(&work).unwrap().unwrap();
+    let image = image_input(&work.request).unwrap().unwrap();
     let body = chat_body(&work, Some(image)).unwrap();
     let json: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(
@@ -1664,19 +1796,25 @@ fn validates_ollama_image_layout_and_encoded_body() {
     );
     work.profile.profile.limits.request_bytes = body.len() - 1;
     assert_eq!(
-        chat_body(&work, image_input(&work).unwrap()),
-        Err(Diagnostic::TransportFailed)
+        chat_body(&work, image_input(&work.request).unwrap()),
+        Err(Diagnostic::RequestLimit)
     );
     let parts = &mut work.request.messages[0].parts;
     parts.swap(0, 1);
-    assert_eq!(image_input(&work), Err(Diagnostic::CapabilityUnverified));
+    assert_eq!(
+        image_input(&work.request),
+        Err(Diagnostic::CapabilityUnverified)
+    );
     let parts = &mut work.request.messages[0].parts;
     parts.swap(0, 1);
     let Part::Image { bytes, .. } = &mut parts[1] else {
         unreachable!()
     };
     bytes.truncate(8);
-    assert_eq!(image_input(&work), Err(Diagnostic::CapabilityUnverified));
+    assert_eq!(
+        image_input(&work.request),
+        Err(Diagnostic::CapabilityUnverified)
+    );
 }
 
 #[test]
@@ -1696,6 +1834,10 @@ fn ollama_image_output_requires_a_consistent_reported_model() {
     };
     chat.decode(br#"{"model":"unqualified","message":{"content":"text"}}"#)
         .unwrap();
+    assert!(matches!(
+        chat.records.pop_front().unwrap().unwrap().kind,
+        ConnectorEventKind::Model(model) if model == "unqualified"
+    ));
     chat.decode(br#"{"model":"qualified","done":true,"done_reason":"stop"}"#)
         .unwrap();
     let terminal = chat.records.pop_back().unwrap().unwrap();
@@ -1723,13 +1865,13 @@ async fn local_peer() -> (TcpListener, Profile) {
 
 fn local_request() -> Request {
     let mut request = Request::text("synthetic");
-    request.options = ProviderOptions::OllamaLocal {
+    request.options = ProviderOptions::OllamaLocal(OllamaLocalOptions {
         num_ctx: 8192,
         keep_alive: -1,
         think: false,
         prediction_limit: 300,
         temperature: 0.2,
-    };
+    });
     request
 }
 
@@ -1846,10 +1988,10 @@ async fn local_warmup_and_jpeg_are_non_streaming_and_preserve_settings() {
     let consumer = async {
         let client = Client::new();
         let warmup = Request {
-            options: ProviderOptions::OllamaWarmup {
+            options: ProviderOptions::OllamaWarmup(OllamaWarmupOptions {
                 num_ctx: 8192,
                 keep_alive: 0,
-            },
+            }),
             ..Request::default()
         };
         let result = client
@@ -1908,6 +2050,40 @@ async fn local_jpeg_rechecks_version_model_and_digest_before_dispatch() {
 }
 
 #[tokio::test]
+async fn local_jpeg_rejects_contradictory_model_probes() {
+    let qualified = json!({"model":LOCAL_MODEL,"digest":local::JPEG_MODEL_DIGEST});
+    for (tags, diagnostic) in [
+        (
+            json!({"models":[qualified, {"model":LOCAL_MODEL,"digest":"other"}]}),
+            Diagnostic::CapabilityUnverified,
+        ),
+        (
+            json!({"models":[qualified],"error":"incomplete"}),
+            Diagnostic::ProviderReplyError,
+        ),
+    ] {
+        let (listener, profile) = local_peer().await;
+        let server = async {
+            let mut socket = accept(&listener).await;
+            local_version(&mut socket, "0.40.3").await;
+            local_show(&mut socket, LOCAL_MODEL).await;
+            assert_eq!(socket.call().await.unwrap().line, "GET /api/tags HTTP/1.1");
+            socket.reply(200, &tags.to_string()).await;
+            socket.closed().await;
+            assert!(pending(listener.accept()).await);
+        };
+        let caller = async {
+            let outcome = local_outcome(profile, local_caption(LOCAL_JPEG, "image/jpeg")).await;
+            assert_eq!(outcome.status, FinalStatus::Rejected);
+            assert_eq!(outcome.diagnostics, [diagnostic]);
+        };
+        timeout(TEST_TIMEOUT, async { tokio::join!(server, caller) })
+            .await
+            .unwrap();
+    }
+}
+
+#[tokio::test]
 async fn local_jpeg_rejects_wrong_media_truncation_and_oversized_encoded_request() {
     let (listener, mut profile) = local_peer().await;
     let client = Client::new();
@@ -1925,6 +2101,7 @@ async fn local_jpeg_rejects_wrong_media_truncation_and_oversized_encoded_request
     let request = local_caption(LOCAL_JPEG, "image/jpeg");
     let turn = Turn {
         profile: ResolvedProfile::resolve(&profile).unwrap(),
+        shape: crate::runtime::RequestShape::new(&request, crate::runtime::Mode::OneShot, false),
         request: request.clone(),
         model: LOCAL_MODEL.into(),
         operation_id: 1,

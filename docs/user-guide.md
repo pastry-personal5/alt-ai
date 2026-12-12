@@ -27,7 +27,7 @@ alt-ai = { path = "../alt-ai" }
 tokio = { version = "1", features = ["macros", "rt", "net", "time"] }
 ```
 
-```rust
+```rust,no_run
 use alt_ai::{
     Client, FinalStatus, Limits, OllamaConfig, Profile, ConnectorConfig, Request,
 };
@@ -70,9 +70,9 @@ For a credentialed Ollama endpoint, set `credential` to a non-secret `Credential
 
 Select `ConnectorConfig::OllamaLocal { endpoint }` for a server you control and run with cloud disabled. Use a plain HTTP literal loopback origin such as `http://127.0.0.1:8186` or `http://[::1]:11434`. The local profile has no credential field. The connector disables proxies, redirects, and retries, applies a two-second connect timeout, and appends `:local` to the wire model. It rejects replies with a different model or remote execution fields.
 
-Call `client.run` with an empty message list and `ProviderOptions::OllamaWarmup { num_ctx, keep_alive }` to load the model. Publish readiness after the operation completes with a validated load acknowledgement. `client.check` performs observational probes and does not load the model.
+Call `client.run` with an empty message list and `ProviderOptions::OllamaWarmup(OllamaWarmupOptions::new(num_ctx, keep_alive))` to load the model. Publish readiness after the operation completes with a validated load acknowledgement. `client.check` performs observational probes and does not load the model.
 
-For generation, use `ProviderOptions::OllamaLocal { num_ctx, keep_alive, think, prediction_limit, temperature }` and text output. Set `keep_alive` in signed seconds. Zero requests immediate unload and negative values request indefinite residency. The operation publishes final text only after validating the full JSON reply. Use the profile’s record and wire limits to bound the reply and the request limit to bound the serialized JSON.
+For generation, use `ProviderOptions::OllamaLocal(OllamaLocalOptions::new(num_ctx, keep_alive, think, prediction_limit, temperature))` and text output. Set `keep_alive` in signed seconds. Zero requests immediate unload and negative values request indefinite residency. The operation publishes final text only after validating the full JSON reply. Use the profile’s record and wire limits to bound the reply and the request limit to bound the serialized JSON.
 
 JPEG accepts one user message with a text part followed by one `Part::Image` with media type `image/jpeg`. Before dispatch, the connector checks JPEG container framing and the encoded body bound. It then verifies Ollama 0.40.3 and the live-qualified `qwen3.6:35b-a3b` model digest on the selected loopback origin. Other models and versions can use the local text operation, but they lack JPEG admission. [Qualification scope](phase-1/milestone-10-bu-ollama-migration-overview.md#owner-decisions)
 
@@ -175,24 +175,30 @@ Claude Code requires a matching result, a complete stream, and a zero exit code 
 
 ## List and choose models
 
-`Client::list_models` returns the models a profile's connector reports and the reasoning levels each accepts. It sends no prompt and, like `check`, runs within the profile's startup limit. Pass `ModelInfo::model` and one of its levels back through the matching `ProviderOptions` variant:
+`Client::list_models` returns the models a profile's connector reports and the reasoning levels each accepts. It sends no prompt and, like `check`, runs within the profile's startup limit. Pass `ModelInfo::model` unchanged through `Request::model`. Profile defaults, request overrides and session pins must be nonblank and contain no NUL byte. Set a selectable reasoning level through the corresponding settings struct.
 
-```rust,ignore
-let models = client.list_models(&profile).await?;
-let choice = &models[0];
-let reasoning_effort = match &choice.reasoning {
-    ModelReasoning::Codex { supported, default } => default.or(supported.first().copied()),
-    _ => None,
-};
-let request = Request {
-    options: ProviderOptions::Codex { model: Some(choice.model.clone()), reasoning_effort },
-    ..Request::text("Hello")
-};
+```rust
+use alt_ai::{CodexOptions, ModelInfo, ModelReasoning, ProviderOptions, Request};
+
+fn codex_request(choice: &ModelInfo) -> Request {
+    let mut settings = CodexOptions::default();
+    settings.reasoning_effort = match &choice.reasoning {
+        ModelReasoning::Codex { supported, default, .. } => {
+            default.or(supported.first().copied())
+        }
+        _ => None,
+    };
+    Request {
+        model: Some(choice.model.clone()),
+        options: ProviderOptions::Codex(settings),
+        ..Request::text("Hello")
+    }
+}
 ```
 
 | Connector | Models | Reasoning levels | Live-tested |
 |---|---|---|---|
-| Codex | App Server `model/list` | `ModelReasoning::Codex`. Levels `ReasoningEffort` can't express, such as `max` and `ultra`, are left out. | Codex 0.172.0 |
+| Codex | App Server `model/list` | `ModelReasoning::Codex`. The `display_only` field contains reported levels such as `max` and `ultra` that have no selectable variant. | Codex 0.172.0 |
 | Claude Code | The CLI's `initialize` response. The `default` picker entry is left out. | `ModelReasoning::Claude`. Empty for models without an effort setting. | Claude Code 2.1.340 (listing) |
 | Qwen Code ACP | `availableModels` from a new ACP session, as bare model IDs. IDs with a provider suffix other than `(openai-responses)` are left out, because the connector can't select them. If the list is empty, check that the Qwen configuration defines its models under `openai-responses`. | `Unreported`. Qwen has no reasoning setting. | Qwen Code 0.29.4 |
 | Ollama | `/api/tags` | `Unreported`. Use `think` in `ProviderOptions::Ollama`. | Ollama 0.40.3 |
@@ -201,20 +207,91 @@ Qwen headless and local-only Ollama profiles return `Error::ModelListUnavailable
 
 ## Optional capabilities
 
-Use `Client::check` and the [support matrix](phase-1/evidence/README.md#optional-capability-evidence) to select a qualified profile. Submission checks the specific combination of model, optional features, and session mode. `check()` runs no live cancellation probe, so it reports `Capability::Cancellation` as `Unknown` on every connector. See the [Cancellation column](phase-1/evidence/README.md#built-in-connector-support) for live evidence.
+Use `Client::check` and the [support matrix](phase-1/evidence/README.md#optional-capability-evidence) to select a qualified profile. Submission checks the selected model, session mode, and ordered request shape against scoped evidence. `CapabilityCombinationUnavailable` identifies the requested features when their combination lacks proof. `Part::png` and `Part::jpeg` check their containers. The connector still applies its qualification and shape rules. `check()` runs no live cancellation probe, so it reports `Capability::Cancellation` as `Unknown` on every connector. See the [Cancellation column](phase-1/evidence/README.md#built-in-connector-support) for live evidence.
 
 - **Schema output.** Set `Request::output` to `OutputMode::JsonSchema`. Read `Outcome::structured` after completion. A missing or invalid final value fails the output contract, even when the provider reports completion.
-- **PNG input.** Add caller-owned bytes in `Part::Image` with `media_type` set to `image/png`. On the reference Ollama endpoint, supply one user message with text followed by one image. Codex carries an inline image part in message order. The connector checks the PNG container and encoded request size before dispatch.
-- **Retained Codex sessions.** Enable `CliPolicy::allow_persistence` and call `start_session` with `SessionOptions { persistent: true }`. The first `Session::run` request creates the provider thread. Later requests reload it in a new process. Use `Client::resume_session` with the same client or one of its clones. Handles are in memory and scoped to the original profile and model. Call `compact` on a session that has received a turn. `clear` returns a fresh conversation and the provider retains the previous conversation under its policy.
+- **PNG input.** Add caller-owned bytes in `Part::Image` with `media_type` set to `image/png`. On the reference Ollama endpoint, supply one user message with text followed by one image. The selected model must report `vision` in `/api/show` at admission and again before dispatch. Codex carries an inline image part in message order. The connector checks the PNG container and encoded request size before dispatch.
+- **Retained Codex sessions.** Enable `CliPolicy::allow_persistence` and call `start_session` with `SessionOptions { persistent: true, model: None }`. The first `Session::run` request creates the provider thread. Later requests reload it in a new process. Use `Client::resume_session` with the same client or one of its clones. Use `SessionOptions::model` to pin a different model at creation. Handles are in memory and bound to the original profile default and to the pinned model. Turn requests inherit that pin and reject a conflicting choice before contacting the provider. Call `compact` on a session that has received a turn. `clear` returns a fresh conversation and the provider retains the previous conversation under its policy.
 
 ## Caveats
 
 - The application owns message history. Include prior messages in each Ollama request when needed. For Codex and Claude, provide any context the turn needs as user-role text.
-- Set model or generation overrides through the matching `ProviderOptions` variant. Profile `Limits` bound admission, time, and data sizes. The wall, stop, and cleanup budgets in `RequestLimits` must fit within the profile ceilings.
-- Use `ProviderOptions::Claude { model: None, reasoning_effort: Some(ClaudeReasoningEffort::Low) }` to send an explicit Claude effort setting. An omitted override leaves Claude's default in effect.
+- Set the model through `Request::model` and generation settings through the matching `ProviderOptions` variant. The provider validates a bare model ID. Settings intended for a different provider still return `InvalidRequest`. Profile `Limits` bound admission, time, and data sizes. The wall, stop, and cleanup budgets in `RequestLimits` must fit within the profile ceilings.
+- To set Claude effort explicitly, assign `Some(ClaudeReasoningEffort::Low)` to `ClaudeOptions::reasoning_effort` and wrap the settings in `ProviderOptions::Claude`. Omission uses the provider default. Ollama chat distinguishes omitted thinking from `Some(false)` and `Some(true)`.
 - The caller handles rate-limit retry scheduling. Check for provider work or side effects before retrying an `Uncertain` outcome. Inspect diagnostics even on `Completed`, since a denied tool can leave the answer missing information.
 
 ## API migration
+
+### From 1.3.0
+
+This checkout has a source-breaking API migration. To keep the 1.3.0 API, pin the Git dependency to commit `343a1ebe5dedb0630d59d947d1b8abd0bbbaab37` or use a path checkout of that revision.
+
+| 1.3.0 pattern | Current pattern |
+|---|---|
+| `ProviderOptions::Codex { model, reasoning_effort }` | Put `model` on `Request`. Assign the effort to `CodexOptions` and wrap it in `ProviderOptions::Codex(settings)`. Claude follows the same pattern with its own effort type. |
+| `ProviderOptions::Qwen { model: Some(id) }` | Set `Request::model = Some(id)` and use default options. |
+| A request literal listing every field | Add `model: None` to preserve the old default, or build from `..Request::default()`. |
+| `ProviderOptions::Ollama { model, think, prediction_limit }` | Move `model` to the request and put the generation fields on `OllamaOptions`. |
+| Match `ProviderOptions::Codex { reasoning_effort, .. }` | Match `ProviderOptions::Codex(settings)` and read `settings.reasoning_effort`. Include a wildcard arm for the non-exhaustive enum. |
+| `SessionOptions { persistent: true }` | Set `model: None` or an explicit pin. Clone options when you need to reuse them. |
+
+The public settings structs are non-exhaustive. Initialize the optional settings with `Default` and assign fields. Use the local-only constructors for generation and warm-up.
+
+A retained session takes the model pin at creation. The profile must also allow persistence.
+
+```rust
+use alt_ai::{Client, Error, ModelInfo, Profile, Session, SessionOptions};
+
+async fn open_session(client: &Client, profile: Profile, choice: &ModelInfo)
+    -> Result<Session, Error>
+{
+    client.start_session(profile, SessionOptions {
+        model: Some(choice.model.clone()),
+        persistent: true,
+    }).await
+}
+```
+
+A GU schema request keeps its existing schema and uses the settings for the chosen connector. For Claude, for example:
+
+```rust
+use alt_ai::{ClaudeOptions, ClaudeReasoningEffort, OutputMode, ProviderOptions, Request};
+
+fn schema_request(model: String, prompt: String, schema: serde_json::Value) -> Request {
+    let mut settings = ClaudeOptions::default();
+    settings.reasoning_effort = Some(ClaudeReasoningEffort::Low);
+    Request {
+        model: Some(model),
+        output: OutputMode::JsonSchema(schema),
+        options: ProviderOptions::Claude(settings),
+        ..Request::text(prompt)
+    }
+}
+```
+
+A BU local-only request takes the model from the profile. Use the same profile for warm-up and generation.
+
+```rust
+use alt_ai::{Error, OllamaLocalOptions, OllamaWarmupOptions, Part, ProviderOptions, Request};
+
+fn warmup() -> Request {
+    Request {
+        options: ProviderOptions::OllamaWarmup(OllamaWarmupOptions::new(8192, -1)),
+        ..Request::default()
+    }
+}
+
+fn caption(jpeg: Vec<u8>) -> Result<Request, Error> {
+    let mut request = Request {
+        options: ProviderOptions::OllamaLocal(OllamaLocalOptions::new(8192, -1, false, 300, 0.2)),
+        ..Request::text("Describe the image.")
+    };
+    request.messages[0].parts.push(Part::jpeg(jpeg)?);
+    Ok(request)
+}
+```
+
+### Earlier migrations
 
 | Earlier API | Current API |
 |---|---|
@@ -226,11 +303,11 @@ Use `Client::check` and the [support matrix](phase-1/evidence/README.md#optional
 | `ProfileConfig` and `ProfileConfig::transport()` | `ConnectorConfig` and `ConnectorConfig::connector()` |
 | `CodexProfileConfig`, `OllamaProfileConfig`, `TurnLimits` | `CodexConfig`, `OllamaConfig`, `RequestLimits` |
 | `Error::AdapterUnavailable` | `Error::ConnectorUnavailable` |
-| `ProviderOptions::Claude { model }` | `ProviderOptions::Claude { model, reasoning_effort: None }` preserves default effort in 1.1.0. Add `..` to patterns that inspect only the model. |
+
 
 `ConnectorId` retains the existing built-in variants. The `transport` field in `CheckReport` still reports transport compatibility. Outcome debug output and operation tracing use the `connector` label for connector provenance.
 
-Use a wildcard arm when matching a non-exhaustive enum from an application. This applies to `Provider`, `ConnectorId`, `ConnectorConfig`, `ProviderOptions`, `ClaudeReasoningEffort`, `ModelReasoning`, `Capability`, `Diagnostic`, `Error`, `Event`, `ToolStatus`, and `FinalStatus`.
+Use a wildcard arm when matching a non-exhaustive enum from an application. This applies to `Provider`, `ConnectorId`, `ConnectorConfig`, `ProviderOptions`, `ClaudeReasoningEffort`, `ReasoningEffort`, `ModelReasoning`, `Capability`, `Diagnostic`, `Error`, `Event`, `ToolStatus`, and `FinalStatus`.
 
 ```rust
 use alt_ai::ConnectorId;

@@ -21,7 +21,7 @@ println!("{}", outcome.text);
 - **Timings included.** Every outcome reports how long each stage took, along with typed diagnostics.
 - **More than text, where proven.** Profiles can use JSON-schema output, image input, retained Codex sessions with compaction, and Codex web search, each limited to the configurations it was verified on.
 - **Live-tested.** Every listed capability was tested against real installations. See the [support matrix](docs/phase-1/evidence/README.md).
-- **Pick a model at run time.** `Client::list_models` lists a profile's models and their reasoning levels, so your app can let users choose. Live-tested on Codex and Claude Code; see the [user guide](docs/user-guide.md#list-and-choose-models).
+- **Pick a model at run time.** `Client::list_models` lists a profile's models and their reasoning levels, so your app can let users choose. Set `Request::model` for one turn or `SessionOptions::model` for a retained session. Optional features require evidence for the selected model. See the [user guide](docs/user-guide.md#list-and-choose-models).
 
 ## How it works
 

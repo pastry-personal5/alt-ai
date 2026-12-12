@@ -5,12 +5,91 @@ use std::time::Duration;
 
 pub(crate) struct Prepared {
     pub(super) model: String,
-    pub(super) mode: Mode,
-    pub(super) required: Vec<Capability>,
     pub(super) validator: Option<jsonschema::Validator>,
     pub(super) wall: Duration,
     pub(super) stop: Duration,
     pub(super) cleanup: Duration,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum OperationKind {
+    Generate,
+    Compact,
+    Warmup,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum PartKind {
+    Text,
+    Image(String),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct MessageShape {
+    pub(crate) role: Role,
+    pub(crate) parts: Vec<PartKind>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct RequestShape {
+    pub(crate) operation: OperationKind,
+    pub(crate) mode: Mode,
+    pub(crate) messages: Vec<MessageShape>,
+    pub(crate) schema: bool,
+}
+
+impl RequestShape {
+    pub(crate) fn new(request: &Request, mode: Mode, compact: bool) -> Self {
+        let operation = if compact {
+            OperationKind::Compact
+        } else if matches!(request.options, ProviderOptions::OllamaWarmup(_)) {
+            OperationKind::Warmup
+        } else {
+            OperationKind::Generate
+        };
+        Self {
+            operation,
+            mode,
+            messages: request
+                .messages
+                .iter()
+                .map(|message| MessageShape {
+                    role: message.role,
+                    parts: message
+                        .parts
+                        .iter()
+                        .map(|part| match part {
+                            Part::Text(_) => PartKind::Text,
+                            Part::Image { media_type, .. } => PartKind::Image(media_type.clone()),
+                        })
+                        .collect(),
+                })
+                .collect(),
+            schema: matches!(request.output, OutputMode::JsonSchema(_)),
+        }
+    }
+
+    pub(crate) fn features(&self) -> Vec<Capability> {
+        let mut features = Vec::new();
+        if self
+            .messages
+            .iter()
+            .flat_map(|message| &message.parts)
+            .any(|part| matches!(part, PartKind::Image(_)))
+        {
+            features.push(Capability::ImageInput);
+        }
+        if self.schema {
+            features.push(Capability::StructuredOutput);
+        }
+        if self.mode != Mode::OneShot {
+            features.push(Capability::NativeSession);
+        }
+        if self.operation == OperationKind::Compact {
+            features.push(Capability::Compaction);
+        }
+        features
+    }
 }
 
 impl Prepared {
@@ -21,24 +100,24 @@ impl Prepared {
     ) -> Result<Self, Error> {
         let profile = &profile.profile;
         let limits = &profile.limits;
-        let model = match request.options.provider_and_model() {
-            Some((provider, model)) if provider == profile.config.provider() => {
-                model.unwrap_or(&profile.model)
-            }
-            Some(_) => return Err(Error::InvalidRequest),
-            None => &profile.model,
-        };
+        if request
+            .options
+            .provider()
+            .is_some_and(|provider| provider != profile.config.provider())
+        {
+            return Err(Error::InvalidRequest);
+        }
+        let model = request.model.as_deref().unwrap_or(&profile.model);
         let local = matches!(profile.config, ConnectorConfig::OllamaLocal { .. });
-        let warmup = matches!(request.options, ProviderOptions::OllamaWarmup { .. });
-        let local_options =
-            warmup || matches!(request.options, ProviderOptions::OllamaLocal { .. });
-        if model.trim().is_empty()
+        let warmup = matches!(request.options, ProviderOptions::OllamaWarmup(_));
+        let local_options = warmup || matches!(request.options, ProviderOptions::OllamaLocal(_));
+        if !valid_model_id(model)
             || local != local_options
+            || (local && request.model.is_some())
             || (request.messages.is_empty() && !compact && !warmup)
         {
             return Err(Error::InvalidRequest);
         }
-        let mut required = Vec::new();
         let mut size = 0usize;
         for message in &request.messages {
             if message.parts.is_empty() {
@@ -48,22 +127,28 @@ impl Prepared {
             for part in &message.parts {
                 let length = match part {
                     Part::Text(text) => text.len(),
-                    Part::Image { media_type, bytes }
-                        if !bytes.is_empty() && media_type.starts_with("image/") =>
-                    {
-                        // Local Ollama verifies the endpoint and model at connector startup,
-                        // so failed probes retain typed diagnostics in the final outcome.
-                        if !local && !required.contains(&Capability::ImageInput) {
-                            required.push(Capability::ImageInput);
-                        }
+                    Part::Image { media_type, bytes } => {
                         bytes.len().saturating_add(media_type.len())
                     }
-                    Part::Image { .. } => return Err(Error::InvalidRequest),
                 };
                 size = size.saturating_add(length);
             }
         }
         if size > limits.request_bytes {
+            return Err(Error::InvalidRequest);
+        }
+        if request
+            .messages
+            .iter()
+            .flat_map(|message| &message.parts)
+            .any(|part| match part {
+                Part::Text(_) => false,
+                Part::Image { media_type, bytes } => {
+                    !crate::media::is_png(media_type, bytes)
+                        && !(local && crate::media::is_jpeg(media_type, bytes))
+                }
+            })
+        {
             return Err(Error::InvalidRequest);
         }
         let size = crate::connector::validate_request(
@@ -78,7 +163,6 @@ impl Prepared {
                 if schema.to_string().len() > limits.request_bytes - size {
                     return Err(Error::InvalidRequest);
                 }
-                required.push(Capability::StructuredOutput);
                 Some(
                     jsonschema::options()
                         .with_retriever(InlineSchemas)
@@ -87,13 +171,8 @@ impl Prepared {
                 )
             }
         };
-        if compact {
-            required.push(Capability::Compaction);
-        }
         Ok(Self {
             model: model.to_owned(),
-            mode: Mode::OneShot,
-            required,
             validator,
             wall: limits.wall_time.choose(request.limits.wall_time)?,
             stop: limits.stop_wait.choose(request.limits.stop_wait)?,

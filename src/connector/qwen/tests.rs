@@ -75,6 +75,50 @@ fn a_flag_shaped_model_stays_in_the_model_argument() {
 }
 
 #[tokio::test]
+async fn acp_bounds_the_encoded_prompt_before_dispatch() {
+    let dirs = FixtureDirs::new();
+    let init = STARTUP.lines().next().unwrap();
+    let script = format!(
+        r#"
+        IFS= read -r request
+        printf '%s\n' '{init}'
+        IFS= read -r request
+        printf '%s\n' '{SESSION}'
+        if IFS= read -r request; then
+            printf '%s\n' "$request" > prompt
+            printf '%s\n' '{{"jsonrpc":"2.0","id":3,"result":{{"stopReason":"end_turn"}}}}'
+        fi
+    "#
+    );
+    let mut profile = profile(&dirs, ConnectorConfig::Qwen, &executable(&dirs, &script));
+    let client = Client::new();
+    let text = "quote \" and newline\n in a synthetic prompt";
+    let exact = prompt_frame("session", text).len();
+    profile.limits.request_bytes = exact - 1;
+    let outcome = client
+        .run(profile.clone(), Request::text(text))
+        .await
+        .unwrap()
+        .result()
+        .await;
+    assert_eq!(outcome.status, FinalStatus::Rejected);
+    assert_eq!(outcome.diagnostics, [Diagnostic::RequestLimit]);
+    assert!(!dirs.second.join("prompt").exists());
+    profile.limits.request_bytes = exact;
+    let outcome = client
+        .run(profile, Request::text(text))
+        .await
+        .unwrap()
+        .result()
+        .await;
+    assert_eq!(outcome.status, FinalStatus::Completed, "{outcome:?}");
+    assert_eq!(
+        fs::read(dirs.second.join("prompt")).unwrap(),
+        prompt_frame("session", text)
+    );
+}
+
+#[tokio::test]
 async fn rejects_nonempty_tool_allowlist_before_starting_qwen() {
     let dirs = FixtureDirs::new();
     let mut profile = profile(
@@ -367,7 +411,7 @@ async fn sends_once_after_first_poll_even_if_a_partial_write_is_dropped() {
         pipe,
         session_id: "session".into(),
         model: "fixture-model".into(),
-        prompt: Some("ab\n\ncd".into()),
+        prompt: Some(prompt_frame("session", "ab\n\ncd")),
         prompt_write: 0,
         cancel_write: None,
         operation_id: 42,
@@ -507,7 +551,7 @@ async fn queued_cancel_cannot_confirm_a_buffered_cancellation_result() {
         ),
         session_id: "session".into(),
         model: "fixture-model".into(),
-        prompt: Some("fixture".into()),
+        prompt: Some(prompt_frame("session", "fixture")),
         prompt_write: 0,
         cancel_write: None,
         operation_id: 42,
@@ -702,7 +746,7 @@ async fn unqualified_capabilities_never_open_an_acp_session() {
     let mut image = Request::text("fixture");
     image.messages[0].parts.push(Part::Image {
         media_type: "image/png".into(),
-        bytes: vec![0],
+        bytes: crate::media::RED_PNG.to_vec(),
     });
     let mut structured = Request::text("fixture");
     structured.output = OutputMode::JsonSchema(json!({"type":"string"}));
@@ -716,7 +760,13 @@ async fn unqualified_capabilities_never_open_an_acp_session() {
     }
     assert!(matches!(
         client
-            .start_session(profile, SessionOptions { persistent: false })
+            .start_session(
+                profile,
+                SessionOptions {
+                    persistent: false,
+                    ..Default::default()
+                }
+            )
             .await,
         Err(Error::CapabilityUnavailable(Capability::NativeSession))
     ));
@@ -779,6 +829,9 @@ fn live_profile(dirs: &FixtureDirs) -> crate::Profile {
     let ConnectorConfig::Qwen(cli) = &mut profile.config else {
         unreachable!();
     };
+    if std::env::var_os("ALT_AI_QWEN_LOCAL_FIXTURE").is_some() {
+        crate::testing::use_local_qwen_inference(dirs, cli, &profile.model);
+    }
     crate::testing::record_live_processes(dirs, cli);
     profile
 }
@@ -802,7 +855,7 @@ async fn qwen_text_live_cancellation() {
         .run(
             profile.clone(),
             Request::text(
-                "Print a numbered list counting from 1 to 500, one number per line. Use text only.",
+                "Write a long fictional story about a kite over a seaside town. Start directly with the first sentence and use no tools.",
             ),
         )
         .await

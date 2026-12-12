@@ -115,7 +115,7 @@ impl Worker {
             .ok_or(Diagnostic::TransportFailed)?;
         let frame = encode(json!({"id":id,"method":method,"params":params}));
         if frame.len() > limit {
-            return Err(Diagnostic::TransportFailed);
+            return Err(Diagnostic::RequestLimit);
         }
         Ok(())
     }

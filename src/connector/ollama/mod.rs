@@ -1,7 +1,7 @@
 use crate::{
     Capability, CapabilityStatus, CheckReport, ConnectorConfig, ConnectorId, CredentialResolver,
-    Diagnostic, Error, FinalStatus, ModelInfo, ModelReasoning, OllamaConfig, OutputMode, Part,
-    ProviderOptions, ProviderTimings, Role, StageStatus, Usage,
+    Diagnostic, Error, FinalStatus, ModelInfo, ModelReasoning, OllamaConfig, OllamaOptions,
+    OutputMode, Part, ProviderOptions, ProviderTimings, Role, StageStatus, Usage,
     connector::{
         Connector, ConnectorCheck, ConnectorEvent, ConnectorEventKind, Exchange, SessionSetup,
         Task, Turn,
@@ -26,6 +26,8 @@ pub(crate) struct Ollama {
     client: Option<Client>,
     local_client: Option<Client>,
     resolver: Option<Arc<dyn CredentialResolver>>,
+    #[cfg(test)]
+    reference_endpoint: Option<String>,
 }
 
 impl Ollama {
@@ -39,7 +41,19 @@ impl Ollama {
                 .ok(),
             local_client: local::client(),
             resolver,
+            #[cfg(test)]
+            reference_endpoint: None,
         }
+    }
+
+    fn reference_profile(&self, profile: &ResolvedProfile, version: &str, model: &str) -> bool {
+        let endpoint = "http://127.0.0.1:8186";
+        #[cfg(test)]
+        let endpoint = self.reference_endpoint.as_deref().unwrap_or(endpoint);
+        version == "0.40.3"
+            && model == "qwen3.6:35b-a3b"
+            && matches!(&profile.profile.config, ConnectorConfig::Ollama(config)
+                if config.endpoint == endpoint && config.credential.is_none())
     }
 
     async fn endpoint<'a>(
@@ -85,6 +99,19 @@ struct Endpoint<'a> {
     wire_limit: usize,
 }
 
+#[derive(Default)]
+struct ModelProbe {
+    status: StageStatus,
+    auth_failed: bool,
+    vision: bool,
+}
+
+fn reports_vision(show: &Value) -> bool {
+    show["capabilities"]
+        .as_array()
+        .is_some_and(|items| items.iter().any(|item| item == "vision"))
+}
+
 impl Endpoint<'_> {
     fn request(&self, method: reqwest::Method, route: &str) -> RequestBuilder {
         let request = self
@@ -102,6 +129,34 @@ impl Endpoint<'_> {
             .body(body)
     }
 
+    async fn probe_model(&self, model: &str) -> ModelProbe {
+        let mut probe = ModelProbe::default();
+        let Ok(mut response) = self
+            .post("show", json!({"model":model}).to_string())
+            .send()
+            .await
+        else {
+            return probe;
+        };
+        match response.status() {
+            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => probe.auth_failed = true,
+            StatusCode::OK => {
+                if let Ok(body) = http_json(&mut response, self.wire_limit).await
+                    && body.is_object()
+                    && body.get("error").is_none()
+                {
+                    probe.status = StageStatus::Passed;
+                    probe.vision = reports_vision(&body);
+                }
+            }
+            StatusCode::NOT_FOUND if has_model_error(&mut response, self.wire_limit).await => {
+                probe.status = StageStatus::Failed;
+            }
+            _ => {}
+        }
+        probe
+    }
+
     async fn version(&self) -> Result<String, Diagnostic> {
         let mut response = self
             .request(reqwest::Method::GET, "version")
@@ -116,6 +171,7 @@ impl Endpoint<'_> {
             StatusCode::OK => http_json(&mut response, self.wire_limit)
                 .await
                 .ok()
+                .filter(|body| body.get("error").is_none())
                 .and_then(|body| {
                     body.get("version")?
                         .as_str()
@@ -128,16 +184,8 @@ impl Endpoint<'_> {
     }
 }
 
-fn reference_profile(profile: &ResolvedProfile, version: &str, model: &str) -> bool {
-    version == "0.40.3"
-        && model == "qwen3.6:35b-a3b"
-        && matches!(&profile.profile.config, ConnectorConfig::Ollama(config)
-            if config.endpoint == "http://127.0.0.1:8186" && config.credential.is_none())
-}
-
-fn image_input(turn: &Turn) -> Result<Option<&[u8]>, Diagnostic> {
-    let images = turn
-        .request
+fn image_input(request: &crate::Request) -> Result<Option<&[u8]>, Diagnostic> {
+    let images = request
         .messages
         .iter()
         .flat_map(|message| &message.parts)
@@ -146,7 +194,7 @@ fn image_input(turn: &Turn) -> Result<Option<&[u8]>, Diagnostic> {
         return Ok(None);
     }
     // Native chat groups images by message and has no interleaved part representation.
-    let [message] = turn.request.messages.as_slice() else {
+    let [message] = request.messages.as_slice() else {
         return Err(Diagnostic::CapabilityUnverified);
     };
     if let Some((Part::Image { media_type, bytes }, prefix)) = message.parts.split_last()
@@ -159,6 +207,12 @@ fn image_input(turn: &Turn) -> Result<Option<&[u8]>, Diagnostic> {
     } else {
         Err(Diagnostic::CapabilityUnverified)
     }
+}
+
+pub(super) fn validate_chat_request(request: &crate::Request) -> Result<(), Error> {
+    image_input(request)
+        .map(|_| ())
+        .map_err(|_| Error::InvalidRequest)
 }
 
 impl Connector for Ollama {
@@ -174,13 +228,16 @@ impl Connector for Ollama {
             ) {
                 return local::open(self.local_client.as_ref(), turn).await;
             }
-            let image = image_input(&turn)?;
+            let image = image_input(&turn.request)?;
             let body = chat_body(&turn, image)?;
             let endpoint = self.endpoint(&turn.profile).await?;
             let version = endpoint.version().await?;
             let limits = &turn.profile.profile.limits;
             let has_image = image.is_some();
-            if has_image && !reference_profile(&turn.profile, &version, &turn.model) {
+            if has_image
+                && (!self.reference_profile(&turn.profile, &version, &turn.model)
+                    || !endpoint.probe_model(&turn.model).await.vision)
+            {
                 return Err(Diagnostic::CapabilityUnverified);
             }
             Ok(Box::new(OllamaExchange {
@@ -239,30 +296,10 @@ impl Connector for Ollama {
                 }
             };
             report.transport = StageStatus::Passed;
-            if let Ok(mut response) = endpoint
-                .post("show", json!({"model": profile.profile.model}).to_string())
-                .send()
-                .await
-            {
-                match response.status() {
-                    StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
-                        report.authentication = StageStatus::Failed;
-                    }
-                    StatusCode::OK => {
-                        if http_json(&mut response, endpoint.wire_limit)
-                            .await
-                            .is_ok_and(|body| body.is_object())
-                        {
-                            report.model = StageStatus::Passed;
-                        }
-                    }
-                    StatusCode::NOT_FOUND
-                        if has_model_error(&mut response, endpoint.wire_limit).await =>
-                    {
-                        report.model = StageStatus::Failed;
-                    }
-                    _ => {}
-                }
+            let probe = endpoint.probe_model(&profile.profile.model).await;
+            report.model = probe.status;
+            if probe.auth_failed {
+                report.authentication = StageStatus::Failed;
             }
             let expires = Instant::now() + Duration::from_secs(60);
             let mut evidence: Vec<_> = [Capability::NativeSession, Capability::Compaction]
@@ -271,6 +308,7 @@ impl Connector for Ollama {
                     capabilities: vec![capability],
                     mode: Mode::OneShot,
                     status: CapabilityStatus::Unsupported,
+                    shape: None,
                     model: profile.profile.model.clone(),
                     provider_version: version.clone(),
                     scope: profile.scope.clone(),
@@ -278,18 +316,21 @@ impl Connector for Ollama {
                 })
                 .collect();
             if report.model == StageStatus::Passed
-                && reference_profile(profile, &version, &profile.profile.model)
+                && self.reference_profile(profile, &version, &profile.profile.model)
             {
-                evidence.push(CapabilityEvidence::verified(
-                    profile,
-                    &version,
-                    Mode::OneShot,
-                    &[Capability::ImageInput],
-                ));
+                if probe.vision {
+                    evidence.push(CapabilityEvidence::verified(
+                        profile,
+                        &version,
+                        Mode::OneShot,
+                        &[Capability::ImageInput],
+                    ));
+                }
                 evidence.push(CapabilityEvidence {
                     capabilities: vec![Capability::StructuredOutput],
                     mode: Mode::OneShot,
                     status: CapabilityStatus::Unsupported,
+                    shape: None,
                     model: profile.profile.model.clone(),
                     provider_version: version.clone(),
                     scope: profile.scope.clone(),
@@ -373,11 +414,11 @@ fn chat_body(turn: &Turn, image: Option<&[u8]>) -> Result<String, Diagnostic> {
         messages.push(json!({ "role": role, "content": content }));
     }
     let mut body = json!({ "model": turn.model, "messages": messages, "stream": true });
-    if let ProviderOptions::Ollama {
+    if let ProviderOptions::Ollama(OllamaOptions {
         think,
         prediction_limit,
         ..
-    } = turn.request.options
+    }) = turn.request.options
     {
         if let Some(think) = think {
             body["think"] = json!(think);
@@ -390,8 +431,8 @@ fn chat_body(turn: &Turn, image: Option<&[u8]>) -> Result<String, Diagnostic> {
         body["messages"][0]["images"] = json!([crate::media::base64(bytes)]);
     }
     let body = body.to_string();
-    if image.is_some() && body.len() > turn.profile.profile.limits.request_bytes {
-        return Err(Diagnostic::TransportFailed);
+    if body.len() > turn.profile.profile.limits.request_bytes {
+        return Err(Diagnostic::RequestLimit);
     }
     Ok(body)
 }
@@ -480,6 +521,9 @@ impl OllamaExchange {
             let reason = field(&frame["done_reason"], Value::as_str)?;
             let done = field(&frame["done"], Value::as_bool)?.unwrap_or(false);
             if let Some(expected) = self.required_model.as_deref() {
+                if !done && let Some(observed) = model.filter(|id| *id != expected) {
+                    records.push(ConnectorEventKind::Model(observed.to_owned()));
+                }
                 self.model_unverified |= (done || model.is_some()) && model != Some(expected);
             }
             let thinking = field(&message["thinking"], Value::as_str)?;

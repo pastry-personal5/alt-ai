@@ -38,3 +38,5 @@ These capabilities are gated by the exact model, version, policy, and feature co
 | [Qwen Code](qwen-code.md) | P1-M9 headless one-shot on the `0.28.4-alt-ai-literal.1` build against a loopback endpoint, with GU's two schemas | Unqualified | Unqualified | Unqualified |
 
 The [offline fixture inventory](offline-fixtures.md) links deterministic tests and sanitized fixtures.
+
+The [P2-M2 model-selection record](../../phase-2/milestone-02-model-selection-overview.md#verification-evidence) links the scripted, loopback and live regressions for the selected-model API.

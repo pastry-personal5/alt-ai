@@ -35,10 +35,9 @@ fn codex_profile(dirs: &FixtureDirs, persistent: bool) -> Profile {
 
 fn text_request(prompt: &str) -> Request {
     Request {
-        options: ProviderOptions::Codex {
-            model: None,
+        options: ProviderOptions::Codex(CodexOptions {
             reasoning_effort: Some(ReasoningEffort::Low),
-        },
+        }),
         ..Request::text(prompt)
     }
 }
@@ -167,8 +166,17 @@ async fn codex_retained_live() {
             .contains(&(Capability::NativeSession, CapabilityStatus::Verified)),
         "{report:?}"
     );
+    let pinned = profile.model.clone();
+    let mut profile = profile;
+    profile.model = "unqualified-default".into();
     let session = client
-        .start_session(profile.clone(), SessionOptions { persistent: true })
+        .start_session(
+            profile.clone(),
+            SessionOptions {
+                persistent: true,
+                model: Some(pinned.clone()),
+            },
+        )
         .await
         .unwrap();
     let seeded = session
@@ -180,6 +188,7 @@ async fn codex_retained_live() {
         .result()
         .await;
     assert_eq!(seeded.status, FinalStatus::Completed, "{seeded:?}");
+    assert_eq!(seeded.effective_model.as_deref(), Some(pinned.as_str()));
     let handle = session.handle().unwrap();
     drop(session);
     let session = client
@@ -279,13 +288,16 @@ async fn ollama_images_live() {
             .contains(&(Capability::ImageInput, CapabilityStatus::Verified)),
         "{report:?}"
     );
+    let qualified = profile.model.clone();
+    let mut profile = profile;
+    profile.model = "unqualified-default".into();
     for (bytes, color) in [(RED, "red"), (BLUE, "blue")] {
         let mut request = Request {
-            options: ProviderOptions::Ollama {
-                model: None,
+            model: Some(qualified.clone()),
+            options: ProviderOptions::Ollama(OllamaOptions {
                 think: Some(false),
                 prediction_limit: Some(24),
-            },
+            }),
             ..Request::text(
                 "What single color fills the attached image? Reply with the color only.",
             )
@@ -301,6 +313,8 @@ async fn ollama_images_live() {
             .result()
             .await;
         assert_eq!(outcome.status, FinalStatus::Completed, "{outcome:?}");
+        assert_eq!(outcome.requested_model, qualified);
+        assert_eq!(outcome.effective_model.as_deref(), Some(qualified.as_str()));
         assert_eq!(
             outcome
                 .text
@@ -342,10 +356,10 @@ async fn codex_model_list_and_selection_live() {
     };
     assert!(supported.contains(&ReasoningEffort::Low), "{luna:?}");
     let request = Request {
-        options: ProviderOptions::Codex {
-            model: Some(luna.model.clone()),
+        model: Some(luna.model.clone()),
+        options: ProviderOptions::Codex(CodexOptions {
             reasoning_effort: Some(ReasoningEffort::Low),
-        },
+        }),
         ..Request::text("Reply with the single word SYNTHETIC.")
     };
     let outcome = client.run(profile, request).await.unwrap().result().await;

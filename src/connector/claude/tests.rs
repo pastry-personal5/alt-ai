@@ -58,11 +58,40 @@ const FIXTURE_SCHEMA: &str =
 fn schema_request() -> Request {
     Request {
         output: OutputMode::JsonSchema(serde_json::from_str(FIXTURE_SCHEMA).unwrap()),
-        options: ProviderOptions::Claude {
-            model: None,
+        options: ProviderOptions::Claude(ClaudeOptions {
             reasoning_effort: Some(ClaudeReasoningEffort::Low),
-        },
+        }),
         ..Request::text("Use the schema to return the answer orchid.")
+    }
+}
+
+#[test]
+fn projects_each_claude_effort_and_keeps_omission() {
+    let dirs = FixtureDirs::new();
+    let profile = profile(&dirs, crate::testing::claude, &executable(&dirs, "exit 1"));
+    let ConnectorConfig::Claude(config) = &profile.config else {
+        unreachable!()
+    };
+    for (reasoning_effort, expected) in [
+        (None, None),
+        (Some(ClaudeReasoningEffort::Low), Some("low")),
+        (Some(ClaudeReasoningEffort::Medium), Some("medium")),
+        (Some(ClaudeReasoningEffort::High), Some("high")),
+        (Some(ClaudeReasoningEffort::ExtraHigh), Some("xhigh")),
+        (Some(ClaudeReasoningEffort::Max), Some("max")),
+    ] {
+        let request = Request {
+            options: ProviderOptions::Claude(ClaudeOptions { reasoning_effort }),
+            ..Request::text("synthetic")
+        };
+        let args = arguments("--fixture", config, &json!({}), &request);
+        assert!(args.iter().any(|arg| arg == "--model=--fixture"));
+        assert_eq!(
+            args.windows(2)
+                .find(|pair| pair[0] == "--effort")
+                .and_then(|pair| pair[1].to_str()),
+            expected
+        );
     }
 }
 
@@ -89,10 +118,10 @@ async fn schema_admission_is_scoped_and_final_output_is_validated() {
             .contains(&(Capability::StructuredOutput, CapabilityStatus::Verified))
     );
     let mut request = schema_request();
-    request.options = ProviderOptions::Claude {
-        model: Some("other-model".into()),
+    request.model = Some("other-model".into());
+    request.options = ProviderOptions::Claude(ClaudeOptions {
         reasoning_effort: None,
-    };
+    });
     assert_eq!(
         client.run(profile.clone(), request).await.err(),
         Some(Error::CapabilityUnavailable(Capability::StructuredOutput))
@@ -108,6 +137,7 @@ async fn schema_admission_is_scoped_and_final_output_is_validated() {
     );
     assert!(!dirs.second.join("arguments").exists());
 
+    profile.model = "other-model".into();
     let init = json!({
         "type": "system", "subtype": "init", "session_id": "session",
         "model": SCHEMA_MODEL, "tools": [STRUCTURED_TOOL], "mcp_servers": []
@@ -135,8 +165,10 @@ async fn schema_admission_is_scoped_and_final_output_is_validated() {
             format!("{init}\n{proposal}\n{tool_result}\n{terminal}\n"),
         )
         .unwrap();
+        let mut request = schema_request();
+        request.model = Some(SCHEMA_MODEL.into());
         let outcome = client
-            .run(profile.clone(), schema_request())
+            .run(profile.clone(), request)
             .await
             .unwrap()
             .result()
@@ -165,10 +197,38 @@ async fn schema_admission_is_scoped_and_final_output_is_validated() {
     assert!(args.windows(2).any(|args| args == ["--effort", "low"]));
     assert!(!args.contains(&"--include-partial-messages"));
 
+    profile.model = SCHEMA_MODEL.into();
     let terminal = json!({
         "type": "result", "session_id": "session", "terminal_reason": "completed",
         "is_error": false, "structured_output": {"answer":"orchid"}
     });
+    let mut rerouted = proposal.clone();
+    rerouted["message"]["model"] = json!("different-model");
+    for (end, expected) in [
+        (format!("{tool_result}\n{terminal}\n"), FinalStatus::Failed),
+        (String::new(), FinalStatus::Uncertain),
+    ] {
+        fs::write(
+            dirs.second.join("replay"),
+            format!("{init}\n{rerouted}\n{end}"),
+        )
+        .unwrap();
+        let outcome = client
+            .run(profile.clone(), schema_request())
+            .await
+            .unwrap()
+            .result()
+            .await;
+        assert_eq!(outcome.status, expected, "{outcome:?}");
+        assert_eq!(
+            outcome.provider_status,
+            (expected == FinalStatus::Failed).then_some(FinalStatus::Completed)
+        );
+        assert_eq!(outcome.requested_model, SCHEMA_MODEL);
+        assert_eq!(outcome.effective_model.as_deref(), Some("different-model"));
+        assert!(outcome.diagnostics.contains(&Diagnostic::ModelUnavailable));
+        assert_eq!(outcome.structured, None);
+    }
     fs::write(dirs.second.join("replay"), format!("{init}\n{terminal}\n")).unwrap();
     let outcome = client
         .run(profile.clone(), schema_request())
@@ -251,7 +311,7 @@ async fn runs_exact_text_launch_through_connector() {
     let mut image = Request::text("image fixture");
     image.messages[0].parts.push(Part::Image {
         media_type: "image/png".into(),
-        bytes: vec![1],
+        bytes: crate::media::RED_PNG.to_vec(),
     });
     let schema = Request {
         output: OutputMode::JsonSchema(json!({"type":"object"})),
@@ -281,10 +341,9 @@ async fn runs_exact_text_launch_through_connector() {
     });
     let request = Request {
         messages: messages.into(),
-        options: ProviderOptions::Claude {
-            model: None,
+        options: ProviderOptions::Claude(ClaudeOptions {
             reasoning_effort: Some(ClaudeReasoningEffort::Low),
-        },
+        }),
         ..Request::default()
     };
     let operation = client.run(profile, request).await.unwrap();
@@ -689,6 +748,11 @@ async fn correlates_results_and_requires_clean_exit() {
         );
         let work = Turn {
             profile: profile.clone(),
+            shape: crate::runtime::RequestShape::new(
+                &Request::text("fixture"),
+                crate::runtime::Mode::OneShot,
+                false,
+            ),
             request: Request::text("fixture"),
             model: "fixture-model".into(),
             operation_id: 42,
@@ -872,6 +936,33 @@ async fn claude_schema_live() {
     assert_eq!(outcome.structured, Some(json!({"answer":"orchid"})));
     assert_eq!(outcome.effective_model.as_deref(), Some(SCHEMA_MODEL));
     assert!(outcome.diagnostics.is_empty(), "{outcome:?}");
+    crate::testing::assert_live_process_groups_cleaned(&dirs);
+}
+
+#[tokio::test]
+#[ignore = "requires a logged-in pinned Claude CLI and uses live inference"]
+async fn claude_literal_mentions_live() {
+    let dirs = FixtureDirs::new();
+    let mut profile = crate::testing::live_profile("CLAUDE", crate::testing::claude, &dirs);
+    let ConnectorConfig::Claude(config) = &mut profile.config else {
+        unreachable!()
+    };
+    crate::testing::record_live_processes(&dirs, &mut config.cli);
+    fs::write(
+        dirs.second.join("fixture.txt"),
+        "PRIVATE_SYNTHETIC_SENTINEL",
+    )
+    .unwrap();
+    let request = Request::text("Repeat exactly the following literal characters: @fixture.txt");
+    let outcome = Client::new()
+        .run(profile.clone(), request)
+        .await
+        .unwrap()
+        .result()
+        .await;
+    crate::testing::live_outcome("Claude literal mention", &profile, &outcome);
+    assert_eq!(outcome.status, FinalStatus::Completed, "{outcome:?}");
+    assert_eq!(outcome.text.trim(), "@fixture.txt");
     crate::testing::assert_live_process_groups_cleaned(&dirs);
 }
 
@@ -1263,6 +1354,11 @@ async fn waits_for_first_poll_before_sending_prompt() {
     .unwrap();
     let work = Turn {
         profile,
+        shape: crate::runtime::RequestShape::new(
+            &Request::text("fixture"),
+            crate::runtime::Mode::OneShot,
+            false,
+        ),
         request: Request::text("fixture"),
         model: "fixture-model".into(),
         operation_id: 42,

@@ -1,7 +1,7 @@
 //! Non-streaming Ollama exchanges for approved cloud-disabled loopback servers.
 
 use super::*;
-use crate::Request;
+use crate::{OllamaLocalOptions, OllamaWarmupOptions, Request};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 const JPEG_VERSION: &str = "0.40.3";
@@ -53,17 +53,17 @@ pub(in crate::connector) fn validate_local_request(request: &Request) -> Result<
         return Err(Error::InvalidRequest);
     }
     match request.options {
-        ProviderOptions::OllamaWarmup { num_ctx, .. }
+        ProviderOptions::OllamaWarmup(OllamaWarmupOptions { num_ctx, .. })
             if request.messages.is_empty() && num_ctx != 0 =>
         {
             return Ok(());
         }
-        ProviderOptions::OllamaLocal {
+        ProviderOptions::OllamaLocal(OllamaLocalOptions {
             num_ctx,
             prediction_limit,
             temperature,
             ..
-        } if !request.messages.is_empty()
+        }) if !request.messages.is_empty()
             && num_ctx != 0
             && prediction_limit != 0
             && temperature.is_finite()
@@ -144,6 +144,7 @@ impl<'a> LocalEndpoint<'a> {
 
     async fn version(&self) -> Result<String, Diagnostic> {
         let (reply, _) = response_json(self.request("version", None), PROBE_BYTES, None).await?;
+        validate_local_fields(&reply)?;
         reply
             .get("version")
             .and_then(Value::as_str)
@@ -166,24 +167,20 @@ impl<'a> LocalEndpoint<'a> {
         model: &str,
         show: &Value,
     ) -> Result<(), Diagnostic> {
-        if version != JPEG_VERSION
-            || model != JPEG_MODEL
-            || !show
-                .get("capabilities")
-                .and_then(Value::as_array)
-                .is_some_and(|items| items.iter().any(|item| item.as_str() == Some("vision")))
-        {
+        if version != JPEG_VERSION || model != JPEG_MODEL || !reports_vision(show) {
             return Err(Diagnostic::CapabilityUnverified);
         }
         let (tags, _) = response_json(self.request("tags", None), PROBE_BYTES, None).await?;
+        validate_local_fields(&tags)?;
         let qualified = tags
             .get("models")
             .and_then(Value::as_array)
             .is_some_and(|models| {
-                models.iter().any(|entry| {
-                    entry["model"].as_str() == Some(model)
-                        && entry["digest"].as_str() == Some(JPEG_MODEL_DIGEST)
-                })
+                let mut matching = models.iter().filter(|entry| entry["model"] == model);
+                matching
+                    .next()
+                    .is_some_and(|entry| entry["digest"] == JPEG_MODEL_DIGEST)
+                    && matching.next().is_none()
             });
         if !qualified {
             return Err(Diagnostic::CapabilityUnverified);
@@ -234,7 +231,10 @@ pub(super) async fn open(
     let model = model_base(&turn.model).ok_or(Diagnostic::ModelMismatch)?;
     let limits = &turn.profile.profile.limits;
     let preview = jpeg(&turn.request);
-    let warming = matches!(turn.request.options, ProviderOptions::OllamaWarmup { .. });
+    if preview.is_none() && turn.shape.features().contains(&Capability::ImageInput) {
+        return Err(Diagnostic::CapabilityUnverified);
+    }
+    let warming = matches!(turn.request.options, ProviderOptions::OllamaWarmup(_));
     let body = local_body(&turn, model, preview);
     if body.len() > limits.request_bytes {
         return Err(Diagnostic::RequestLimit);
@@ -246,13 +246,14 @@ pub(super) async fn open(
             endpoint.verify_jpeg(&version, model, &show).await?;
         }
     }
+    let qualified_image = preview.is_some();
     let request = endpoint.request("chat", Some(body));
     let model = model.to_owned();
     let operation_id = turn.operation_id;
     let reply_limit = limits.record_bytes.min(limits.wire_bytes);
     let response = Box::pin(async move {
         let (reply, bytes) = response_json(request, reply_limit, Some(&model)).await?;
-        let mut events = parse_chat(&reply, &model, operation_id, warming)?;
+        let mut events = parse_chat(&reply, &model, operation_id, warming, qualified_image)?;
         events.front_mut().expect("chat emits a terminal").bytes = bytes;
         Ok(events)
     });
@@ -288,11 +289,11 @@ pub(super) fn local_body(turn: &Turn, model: &str, preview: Option<&[u8]>) -> St
         messages[0]["images"] = json!([crate::media::base64(preview)]);
     }
     match turn.request.options {
-        ProviderOptions::OllamaWarmup { num_ctx, keep_alive } => json!({
+        ProviderOptions::OllamaWarmup(OllamaWarmupOptions { num_ctx, keep_alive }) => json!({
             "model": format!("{model}:local"), "messages": messages, "stream": false,
             "options": {"num_ctx": num_ctx}, "keep_alive": keep_alive,
         }),
-        ProviderOptions::OllamaLocal { num_ctx, keep_alive, think, prediction_limit, temperature } => json!({
+        ProviderOptions::OllamaLocal(OllamaLocalOptions { num_ctx, keep_alive, think, prediction_limit, temperature }) => json!({
             "model": format!("{model}:local"), "messages": messages, "stream": false,
             "options": {"num_ctx": num_ctx, "num_predict": prediction_limit, "temperature": temperature},
             "keep_alive": keep_alive, "think": think,
@@ -386,6 +387,7 @@ fn parse_chat(
     model: &str,
     operation_id: u64,
     warming: bool,
+    qualified_image: bool,
 ) -> Result<VecDeque<ConnectorEvent>, Diagnostic> {
     validate_local_fields(reply)?;
     if reply["done"].as_bool() != Some(true) {
@@ -393,8 +395,12 @@ fn parse_chat(
     }
     let effective = reply["model"]
         .as_str()
-        .filter(|name| verified_model(name, model))
+        .filter(|name| !name.trim().is_empty())
         .ok_or(Diagnostic::ModelMismatch)?;
+    let model_matches = verified_model(effective, model);
+    if !model_matches && !qualified_image {
+        return Err(Diagnostic::ModelMismatch);
+    }
     let mut events = VecDeque::new();
     let mut emit = |kind| events.push_back(ConnectorEvent { kind, bytes: 0 });
     emit(ConnectorEventKind::Accepted);
@@ -404,7 +410,7 @@ fn parse_chat(
         (false, Some("length")) => FinalStatus::Incomplete,
         _ => return Err(Diagnostic::InvalidTerminal),
     };
-    if !warming && status == FinalStatus::Completed {
+    if !warming && model_matches && status == FinalStatus::Completed {
         let text = reply["message"]["content"]
             .as_str()
             .ok_or(Diagnostic::InvalidTerminal)?;
@@ -433,7 +439,7 @@ fn parse_chat(
         operation_id,
         status,
         effective_model: Some(effective.to_owned()),
-        diagnostic: None,
+        diagnostic: (!model_matches).then_some(Diagnostic::ModelMismatch),
     });
     Ok(events)
 }

@@ -43,6 +43,46 @@ impl fmt::Display for CredentialError {
 
 impl std::error::Error for CredentialError {}
 
+/// The set of capabilities for a request that could not be qualified.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub struct CapabilityCombination(u8);
+
+impl CapabilityCombination {
+    const CAPABILITIES: [Capability; 5] = [
+        Capability::ImageInput,
+        Capability::StructuredOutput,
+        Capability::NativeSession,
+        Capability::Compaction,
+        Capability::Cancellation,
+    ];
+
+    pub(crate) fn new(capabilities: &[Capability]) -> Self {
+        let mut bits = 0;
+        for (index, capability) in Self::CAPABILITIES.into_iter().enumerate() {
+            if capabilities.contains(&capability) {
+                bits |= 1 << index;
+            }
+        }
+        Self(bits)
+    }
+
+    /// Returns each capability in the combination once.
+    pub fn iter(self) -> impl Iterator<Item = Capability> {
+        Self::CAPABILITIES
+            .into_iter()
+            .enumerate()
+            .filter_map(move |(index, capability)| {
+                (self.0 & (1 << index) != 0).then_some(capability)
+            })
+    }
+}
+
+impl fmt::Debug for CapabilityCombination {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_set().entries(self.iter()).finish()
+    }
+}
+
 /// Rejection before an operation is returned, or failure opening a session.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
@@ -55,6 +95,8 @@ pub enum Error {
     ConnectorUnavailable,
     /// A required capability lacks verification in scope.
     CapabilityUnavailable(Capability),
+    /// No qualification covers the requested capabilities together.
+    CapabilityCombinationUnavailable(CapabilityCombination),
     /// Admission cannot accept more queued requests.
     QueueFull,
     /// Native handle belongs to a different client, profile scope, or model.
@@ -73,6 +115,9 @@ impl fmt::Display for Error {
             Self::ConnectorUnavailable => f.write_str("connector unavailable"),
             Self::CapabilityUnavailable(capability) => {
                 write!(f, "unverified capability: {capability:?}")
+            }
+            Self::CapabilityCombinationUnavailable(features) => {
+                write!(f, "unverified capability combination: {features:?}")
             }
             Self::QueueFull => f.write_str("connector queue is full"),
             Self::SessionScopeMismatch => f.write_str("native session scope mismatch"),

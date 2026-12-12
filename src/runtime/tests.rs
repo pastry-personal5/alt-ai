@@ -66,6 +66,7 @@ struct Peer {
     next_session_result: Mutex<Option<Result<String, Error>>>,
     scope: Mutex<Option<Scope>>,
     checks: AtomicUsize,
+    version: Mutex<Option<String>>,
     id: Option<ConnectorId>,
     workers: Mutex<HashMap<WorkerKey, usize>>,
     approvals: Arc<Mutex<Vec<bool>>>,
@@ -84,12 +85,18 @@ impl Connector for Peer {
             .clone()
             .unwrap_or_else(|| profile.scope.clone());
         let model = profile.profile.model.clone();
+        let provider_version = self
+            .version
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap_or_else(|| "fixture-1".into());
         Box::pin(async move {
             self.checks.fetch_add(1, Ordering::Relaxed);
             ConnectorCheck {
                 report: CheckReport {
                     transport: StageStatus::Passed,
-                    provider_version: Some("fixture-1".into()),
+                    provider_version: Some(provider_version),
                     ..CheckReport::default()
                 },
                 evidence: [
@@ -102,10 +109,12 @@ impl Connector for Peer {
                     ),
                 ]
                 .into_iter()
+                .filter(|(mode, _)| *mode != Mode::OneShot || model == "fixture-model")
                 .map(|(mode, capabilities)| CapabilityEvidence {
                     mode,
                     capabilities,
                     status: CapabilityStatus::Verified,
+                    shape: None,
                     model: model.clone(),
                     provider_version: "fixture-1".into(),
                     scope: scope.clone(),
@@ -147,6 +156,13 @@ impl Connector for Peer {
                 stopped: false,
                 waiting_until: None,
                 id: work.operation_id,
+                model: if work.native_session.is_some()
+                    || matches!(work.request.output, OutputMode::JsonSchema(_))
+                {
+                    work.model
+                } else {
+                    "fixture-model-effective".into()
+                },
                 approvals: Arc::clone(&self.approvals),
             }) as Box<dyn Exchange>)
         })
@@ -175,6 +191,7 @@ struct Scripted {
     stopped: bool,
     waiting_until: Option<Instant>,
     id: u64,
+    model: String,
     approvals: Arc<Mutex<Vec<bool>>>,
 }
 
@@ -213,11 +230,16 @@ impl Exchange for Scripted {
                         self.frames.pop_front();
                         continue;
                     }
-                    Frame::Terminal(status) => terminal(self.id, *status, None),
-                    Frame::WrongTerminal => terminal(self.id + 1, FinalStatus::Completed, None),
-                    Frame::RateLimit => {
-                        terminal(self.id, FinalStatus::Failed, Some(Diagnostic::RateLimited))
+                    Frame::Terminal(status) => terminal(self.id, *status, None, &self.model),
+                    Frame::WrongTerminal => {
+                        terminal(self.id + 1, FinalStatus::Completed, None, &self.model)
                     }
+                    Frame::RateLimit => terminal(
+                        self.id,
+                        FinalStatus::Failed,
+                        Some(Diagnostic::RateLimited),
+                        &self.model,
+                    ),
                     Frame::Usage(usage) => ConnectorEventKind::Usage(*usage),
                     Frame::Structured(value) => ConnectorEventKind::Structured(value.clone()),
                     Frame::Approval(eligible, tool) => ConnectorEventKind::Approval {
@@ -281,11 +303,12 @@ fn terminal(
     operation_id: u64,
     status: FinalStatus,
     diagnostic: Option<Diagnostic>,
+    model: &str,
 ) -> ConnectorEventKind {
     ConnectorEventKind::Terminal {
         operation_id,
         status,
-        effective_model: Some("fixture-model-effective".into()),
+        effective_model: Some(model.into()),
         diagnostic,
     }
 }
@@ -501,6 +524,67 @@ async fn rejects_before_returning_operation() {
     );
 }
 
+#[tokio::test]
+async fn rejects_invalid_model_choices_and_wrong_provider_settings_before_preflight() {
+    let (client, peer) = client(Vec::new(), None);
+    let request = Request {
+        options: ProviderOptions::Codex(CodexOptions::default()),
+        ..Request::text("synthetic")
+    };
+    assert_eq!(
+        client.run(profile(), request).await.err(),
+        Some(Error::InvalidRequest)
+    );
+    for model in ["", " \t", "model\0other"] {
+        let invalid = Profile {
+            model: model.into(),
+            ..profile()
+        };
+        assert_eq!(
+            client.check(&invalid).await.configuration,
+            StageStatus::Failed
+        );
+        assert_eq!(
+            client.list_models(&invalid).await,
+            Err(Error::InvalidProfile)
+        );
+        assert_eq!(
+            client
+                .start_session(invalid.clone(), SessionOptions::default())
+                .await
+                .err(),
+            Some(Error::InvalidProfile)
+        );
+        assert_eq!(
+            client.run(invalid, Request::text("synthetic")).await.err(),
+            Some(Error::InvalidProfile)
+        );
+        let request = Request {
+            model: Some(model.into()),
+            ..Request::text("synthetic")
+        };
+        assert_eq!(
+            client.run(profile(), request).await.err(),
+            Some(Error::InvalidRequest)
+        );
+    }
+    let mut local = profile();
+    local.config = ConnectorConfig::OllamaLocal {
+        endpoint: "http://127.0.0.1:8186".into(),
+    };
+    let request = Request {
+        model: Some(local.model.clone()),
+        options: ProviderOptions::OllamaLocal(OllamaLocalOptions::new(8192, -1, false, 32, 0.2)),
+        ..Request::text("synthetic")
+    };
+    assert_eq!(
+        client.run(local, request).await.err(),
+        Some(Error::InvalidRequest)
+    );
+    assert_eq!(peer.checks.load(Ordering::Relaxed), 0);
+    assert_eq!(peer.dispatches.load(Ordering::Relaxed), 0);
+}
+
 #[tokio::test(start_paused = true)]
 async fn keeps_readiness_and_capability_evidence_scoped() {
     let (client, peer) = client(Vec::new(), None);
@@ -512,11 +596,11 @@ async fn keeps_readiness_and_capability_evidence_scoped() {
     assert_eq!(codex.tools, StageStatus::Unknown);
     let request = Request {
         output: OutputMode::JsonSchema(serde_json::json!({"type":"string"})),
-        options: ProviderOptions::Ollama {
-            model: Some("untested".into()),
+        model: Some("untested".into()),
+        options: ProviderOptions::Ollama(OllamaOptions {
             think: None,
             prediction_limit: None,
-        },
+        }),
         ..Request::text("fixture")
     };
     assert!(matches!(
@@ -766,46 +850,50 @@ async fn optional_evidence_requires_an_exact_unambiguous_mode_and_feature_set() 
             ),
         ],
     };
-    assert!(
-        require(
-            &check,
-            &profile,
-            model,
-            Mode::OneShot,
-            &[Capability::ImageInput]
-        )
-        .is_ok()
+    let mut request = Request::text("fixture");
+    request.messages[0].parts.push(Part::Image {
+        media_type: "image/png".into(),
+        bytes: vec![],
+    });
+    let png = RequestShape::new(&request, Mode::OneShot, false);
+    assert_eq!(require(&check, &profile, &png), Ok(()));
+    request.output = OutputMode::JsonSchema(serde_json::json!({"type":"string"}));
+    let combined = RequestShape::new(&request, Mode::OneShot, false);
+    assert_eq!(
+        require(&check, &profile, &combined),
+        Err(Error::CapabilityCombinationUnavailable(
+            CapabilityCombination::new(&[Capability::ImageInput, Capability::StructuredOutput])
+        ))
     );
-    assert!(
-        require(
-            &check,
-            &profile,
-            model,
-            Mode::OneShot,
-            &[Capability::ImageInput, Capability::StructuredOutput]
-        )
-        .is_err()
+    let mut exact = CapabilityEvidence::verified(
+        &profile,
+        version,
+        Mode::OneShot,
+        &[Capability::StructuredOutput, Capability::ImageInput],
     );
-    assert!(
-        require(
-            &check,
-            &profile,
-            model,
-            Mode::Retained,
-            &[Capability::ImageInput]
-        )
-        .is_err()
+    exact.shape = Some(combined.clone());
+    check.evidence.push(exact);
+    assert_eq!(require(&check, &profile, &combined), Ok(()));
+    request.messages[0].parts.reverse();
+    let reversed = RequestShape::new(&request, Mode::OneShot, false);
+    assert_eq!(
+        require(&check, &profile, &reversed),
+        Err(Error::CapabilityCombinationUnavailable(
+            CapabilityCombination::new(&[Capability::ImageInput, Capability::StructuredOutput])
+        ))
     );
-    assert!(
-        require(
-            &check,
-            &profile,
-            "different-model",
-            Mode::OneShot,
-            &[Capability::ImageInput]
-        )
-        .is_err()
+    let extra_image = request.messages[0].parts[0].clone();
+    request.messages[0].parts.push(extra_image);
+    let extra = RequestShape::new(&request, Mode::OneShot, false);
+    assert_eq!(
+        require(&check, &profile, &extra),
+        Err(Error::CapabilityCombinationUnavailable(
+            CapabilityCombination::new(&[Capability::ImageInput, Capability::StructuredOutput])
+        ))
     );
+    let mut wrong = profile.clone();
+    wrong.profile.model = "different-model".into();
+    assert!(require(&check, &wrong, &png).is_err());
     let contradictory =
         CapabilityEvidence::verified(&profile, version, Mode::OneShot, &[Capability::ImageInput]);
     check.evidence.push(contradictory);
@@ -820,16 +908,7 @@ async fn optional_evidence_requires_an_exact_unambiguous_mode_and_feature_set() 
         status(&check, &profile.scope, model, Capability::ImageInput),
         CapabilityStatus::Unknown
     );
-    assert!(
-        require(
-            &check,
-            &profile,
-            model,
-            Mode::OneShot,
-            &[Capability::ImageInput]
-        )
-        .is_err()
-    );
+    assert!(require(&check, &profile, &png).is_err());
     tokio::time::advance(Duration::from_secs(61)).await;
     assert_eq!(
         status(&check, &profile.scope, model, Capability::StructuredOutput),
@@ -850,14 +929,18 @@ async fn optional_preflight_respects_admission_capacity() {
     let mut profile = profile();
     profile.limits.active = 1;
     profile.limits.queued = 0;
+    profile.model = "unqualified-default".into();
     let request = Request {
+        model: Some("fixture-model".into()),
         output: OutputMode::JsonSchema(serde_json::json!({})),
         ..Request::text("fixture")
     };
     let active = client.run(profile.clone(), request.clone()).await.unwrap();
     active.events().unwrap().recv().await.unwrap();
+    let mut another_model = request;
+    another_model.model = Some("another-model".into());
     assert!(matches!(
-        client.run(profile, request).await,
+        client.run(profile, another_model).await,
         Err(Error::QueueFull)
     ));
     assert_eq!(peer.checks.load(Ordering::Relaxed), 1);
@@ -883,13 +966,13 @@ async fn rechecks_optional_evidence_after_waiting_in_queue() {
         ..Request::text("fixture")
     };
     let queued = client.run(profile.clone(), request).await.unwrap();
-    profile.revision += 1;
-    *peer.scope.lock().unwrap() = Some(ResolvedProfile::resolve(&profile).unwrap().scope);
+    *peer.version.lock().unwrap() = Some("fixture-2".into());
     running.cancel().await;
     let rejected = queued.result().await;
     assert_eq!(rejected.status, FinalStatus::Rejected);
     assert_eq!(rejected.diagnostics, [Diagnostic::CapabilityUnverified]);
     assert_eq!(peer.dispatches.load(Ordering::Relaxed), 1);
+    assert_eq!(peer.checks.load(Ordering::Relaxed), 2);
 }
 
 #[tokio::test]
@@ -912,7 +995,13 @@ async fn session_handle_accepts_a_clone_and_rejects_an_independent_connector() {
     let (independent, peer) = client(Vec::new(), Some(ConnectorId::CodexAppServer));
     let profile = cli_profile();
     let session = original
-        .start_session(profile.clone(), SessionOptions { persistent: true })
+        .start_session(
+            profile.clone(),
+            SessionOptions {
+                persistent: true,
+                ..Default::default()
+            },
+        )
         .await
         .unwrap();
     let handle = session.handle().unwrap();
@@ -1127,7 +1216,13 @@ async fn rejects_cross_scope_resume_before_dispatch() {
     let (client, peer) = client(Vec::new(), Some(ConnectorId::CodexAppServer));
     let original = cli_profile();
     let session = client
-        .start_session(original.clone(), SessionOptions { persistent: true })
+        .start_session(
+            original.clone(),
+            SessionOptions {
+                persistent: true,
+                ..Default::default()
+            },
+        )
         .await
         .unwrap();
     let mut revised = original.clone();
@@ -1158,7 +1253,13 @@ async fn rejects_wrong_native_identity_and_preserves_session_after_failed_clear(
     );
     let profile = cli_profile();
     let session = client
-        .start_session(profile.clone(), SessionOptions { persistent: true })
+        .start_session(
+            profile.clone(),
+            SessionOptions {
+                persistent: true,
+                ..Default::default()
+            },
+        )
         .await
         .unwrap();
     *peer.next_session_result.lock().unwrap() = Some(Ok("wrong-provider-id".into()));
@@ -1186,6 +1287,66 @@ async fn rejects_wrong_native_identity_and_preserves_session_after_failed_clear(
 }
 
 #[tokio::test(start_paused = true)]
+async fn session_resume_keeps_selected_model_and_original_default() {
+    let (client, peer) = client(
+        (0..3).map(|_| Script::new(vec![completed()])).collect(),
+        Some(ConnectorId::CodexAppServer),
+    );
+    let profile = cli_profile();
+    let pinned = "session-model";
+    let session = client
+        .start_session(
+            profile.clone(),
+            SessionOptions {
+                persistent: true,
+                model: Some(pinned.into()),
+            },
+        )
+        .await
+        .unwrap();
+    let handle = session.handle().unwrap();
+    let mut changed = profile.clone();
+    changed.model = pinned.into();
+    assert_eq!(
+        client.resume_session(changed, handle.clone()).await.err(),
+        Some(Error::SessionScopeMismatch)
+    );
+    let resumed = client
+        .clone()
+        .resume_session(profile, handle.clone())
+        .await
+        .unwrap();
+    let mut conflicting = Request::text("synthetic");
+    conflicting.model = Some("conflicting".into());
+    assert_eq!(
+        resumed.run(conflicting).await.err(),
+        Some(Error::InvalidRequest)
+    );
+    assert_eq!(peer.dispatches.load(Ordering::Relaxed), 0);
+
+    let turn = resumed
+        .run(Request::text("synthetic"))
+        .await
+        .unwrap()
+        .result()
+        .await;
+    let compact = resumed.compact(Default::default()).await.unwrap().outcome;
+    let replacement = resumed.clear().await.unwrap();
+    assert!(replacement.handle().unwrap() != handle);
+    let fresh = replacement
+        .run(Request::text("synthetic"))
+        .await
+        .unwrap()
+        .result()
+        .await;
+    for result in [turn, compact, fresh] {
+        assert_eq!(result.status, FinalStatus::Completed);
+        assert_eq!(result.requested_model, pinned);
+        assert_eq!(result.effective_model.as_deref(), Some(pinned));
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn serializes_mutations_across_local_handles() {
     let (client, peer) = client(
         vec![
@@ -1200,7 +1361,13 @@ async fn serializes_mutations_across_local_handles() {
     profile.limits.active = 2;
     profile.limits.queued = 1;
     let first = client
-        .start_session(profile.clone(), SessionOptions { persistent: true })
+        .start_session(
+            profile.clone(),
+            SessionOptions {
+                persistent: true,
+                ..Default::default()
+            },
+        )
         .await
         .unwrap();
     let alias = client
@@ -1771,7 +1938,13 @@ async fn scopes_codex_reuse_to_resolved_home() {
     let cached = ResolvedProfile::resolve(&original).unwrap();
     *peer.scope.lock().unwrap() = Some(cached.scope);
     let session = client
-        .start_session(original.clone(), SessionOptions { persistent: true })
+        .start_session(
+            original.clone(),
+            SessionOptions {
+                persistent: true,
+                ..Default::default()
+            },
+        )
         .await
         .unwrap();
     for _ in 0..2 {

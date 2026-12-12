@@ -242,6 +242,30 @@ pub(super) fn resolve_cli(cli: &mut CliConfig) -> Result<(), Error> {
     Ok(())
 }
 
+/// Read only provider-generated message metadata after session correlation.
+pub(super) fn assistant_model(frame: &serde_json::Value) -> Option<String> {
+    let message = match frame["type"].as_str()? {
+        "assistant" => &frame["message"],
+        "stream_event" if frame["event"]["type"] == "message_start" => &frame["event"]["message"],
+        _ => return None,
+    };
+    message["model"]
+        .as_str()
+        .filter(|model| crate::api::valid_model_id(model))
+        .map(str::to_owned)
+}
+
+pub(super) fn validate_schema_argument(request: &Request) -> Result<(), Error> {
+    // Leave space for the remaining arguments and environment in exec's budget.
+    const MAX_ARGUMENT_BYTES: usize = 128 * 1024;
+    if let crate::OutputMode::JsonSchema(schema) = &request.output
+        && schema.to_string().len() >= MAX_ARGUMENT_BYTES
+    {
+        return Err(Error::InvalidRequest);
+    }
+    Ok(())
+}
+
 pub(super) fn account_prompt(request: &Request, size: usize, limit: usize) -> Result<usize, Error> {
     let size = size.saturating_add(request.messages.len().saturating_sub(1).saturating_mul(2));
     if size > limit {

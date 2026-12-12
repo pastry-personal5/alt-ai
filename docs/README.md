@@ -47,7 +47,7 @@ Find current support, architecture, and implementation plans here. See [AGENTS.m
 | [Phase 2 changelog](phase-2/changelog.md) | Owner decisions and changes to the Phase 2 plan. |
 | [P2-M1 model discovery overview](phase-2/milestone-01-model-discovery-overview.md) | Scope and completion checklist for `Client::list_models`. |
 | [P2-M1 model discovery architecture plan](phase-2/milestone-01-model-discovery-architecture.md) | Public types and how each connector lists models. |
-| [P2-M2 model selection overview](phase-2/milestone-02-model-selection-overview.md) | Owner decisions, provider versions, sequence and completion checklist. |
+| [P2-M2 model selection overview](phase-2/milestone-02-model-selection-overview.md) | Owner decisions, verification evidence, provider turn counts and completion checklist. |
 | [P2-M2 model selection architecture plan](phase-2/milestone-02-model-selection-architecture.md) | API migration, selected-model evidence, request matching and session identity. |
 | [P2-M3 capability inspection overview](phase-2/milestone-03-backend-capabilities-overview.md) | Open decisions, scope, sequence and completion checklist. |
 | [P2-M3 capability inspection architecture plan](phase-2/milestone-03-backend-capabilities-architecture.md) | Capability report, application policy, connector inspection rules and acceptance cases. |
