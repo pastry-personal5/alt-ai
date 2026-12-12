@@ -6,6 +6,7 @@ Owner decisions and changes to the Phase 2 plan.
 
 ## Entries
 
+- 2026-12-12 — plan review — Correct [P2-M3](milestone-03-backend-capabilities-architecture.md) against the code. Add a local access query, a table of connector restrictions that evidence rows do not record, and a definition of agreement between lookup and submission. Keep Codex compaction `Verified` in `Client::check`, stop the lookup from reporting an unqualified local JPEG as plain text, and report images on Qwen ACP as `Unsupported` because the connector has no image path. Assign a feasible stub to each consumer example role. The public names are recommendations and remain open.
 - 2026-12-12 — implementation — Mark [P2-M2](milestone-02-model-selection-overview.md#completion-checklist) done. Model selection lives on requests and session options, typed settings carry generation controls, and optional requests match the selected model and ordered request shape. The CLI schema argument is capped below 128 KiB. The [regression record](milestone-02-model-selection-overview.md#verification-evidence) includes the Cargo gate, migration examples, live results and turn counts.
 
 - 2026-12-12 — plan update — After the split, count P2-M2 and P2-M3 against one shared 500-turn [budget](milestone-04-capability-experiments-overview.md#inference-budget), so the split does not raise the owner's limit.

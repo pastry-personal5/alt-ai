@@ -50,7 +50,7 @@ Find current support, architecture, and implementation plans here. See [AGENTS.m
 | [P2-M2 model selection overview](phase-2/milestone-02-model-selection-overview.md) | Owner decisions, verification evidence, provider turn counts and completion checklist. |
 | [P2-M2 model selection architecture plan](phase-2/milestone-02-model-selection-architecture.md) | API migration, selected-model evidence, request matching and session identity. |
 | [P2-M3 capability inspection overview](phase-2/milestone-03-backend-capabilities-overview.md) | Open decisions, scope, sequence and completion checklist. |
-| [P2-M3 capability inspection architecture plan](phase-2/milestone-03-backend-capabilities-architecture.md) | Capability report, application policy, connector inspection rules and acceptance cases. |
+| [P2-M3 capability inspection architecture plan](phase-2/milestone-03-backend-capabilities-architecture.md) | Proposed public contract, support rules, application policy, connector inspection and acceptance cases. |
 | [P2-M4 capability experiments overview](phase-2/milestone-04-capability-experiments-overview.md) | Prerequisites, evidence dispositions and completion checklist for the live experiments. |
 | [P2-M4 capability experiments architecture plan](phase-2/milestone-04-capability-experiments-architecture.md) | Combined Codex recognition, retention candidates and paired measurements. |
 | [P2-M3 application permission controls](research/application-permission-controls.md) | Desktop app workflows, sandbox boundaries, task modes, tool permissions and approval options across six profiles. |
