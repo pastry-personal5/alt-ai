@@ -335,6 +335,54 @@ const BLUE: &[u8] = &[
 ];
 
 #[tokio::test]
+#[ignore = "requires a cloud-disabled Ollama server and a qualified local Qwen manifest"]
+async fn ollama_local_jpeg_live() {
+    let endpoint = env::var("ALT_AI_LOCAL_OLLAMA_ENDPOINT").expect("ALT_AI_LOCAL_OLLAMA_ENDPOINT");
+    let profile = Profile {
+        id: "ollama-local-jpeg-live".into(),
+        revision: 1,
+        model: "qwen3.6:35b-a3b".into(),
+        config: ConnectorConfig::OllamaLocal { endpoint },
+        limits: Limits {
+            no_progress: Duration::from_secs(90),
+            ..Limits::default()
+        },
+    };
+    let client = Client::new();
+    let checked = client.check(&profile).await;
+    assert!(
+        checked
+            .capabilities
+            .contains(&(Capability::ImageInput, CapabilityStatus::Verified)),
+        "{checked:?}"
+    );
+    let mut request = Request {
+        options: ProviderOptions::OllamaLocal(crate::OllamaLocalOptions::new(
+            8192, 0, false, 40, 0.0,
+        )),
+        ..Request::text("What color and shape appear in the center? Reply with two words.")
+    };
+    request.messages[0].parts.push(
+        Part::jpeg(include_bytes!("../../../tests/fixtures/ollama/red-circle.jpg").as_slice())
+            .unwrap(),
+    );
+    let outcome = client.run(profile, request).await.unwrap().result().await;
+    assert_eq!(outcome.status, FinalStatus::Completed, "{outcome:?}");
+    assert_eq!(outcome.provider_status, Some(FinalStatus::Completed));
+    let model = outcome.effective_model.as_deref().unwrap();
+    assert_eq!(
+        model.strip_suffix(":local").unwrap_or(model),
+        "qwen3.6:35b-a3b"
+    );
+    let text = outcome
+        .text
+        .trim()
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
+    assert_eq!(text, "red circle");
+}
+
+#[tokio::test]
 #[ignore = "requires Codex App Server login and uses one low-effort live turn"]
 async fn codex_model_list_and_selection_live() {
     let dirs = FixtureDirs::new();

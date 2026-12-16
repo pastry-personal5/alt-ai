@@ -646,7 +646,9 @@ async fn claude_inspection_reads_levels_and_skips_managed_launches() {
     assert!(
         report
             .conditions
-            .contains(&SubmissionCondition::MentionNeedsVersion("2.1.334"))
+            .contains(&SubmissionCondition::MentionNeedsOneOfVersions(&[
+                "2.1.334", "2.1.348"
+            ]))
     );
 
     fs::remove_file(dirs.second.join("launches")).unwrap();

@@ -8,6 +8,8 @@ const JPEG_VERSION: &str = "0.40.3";
 const JPEG_MODEL: &str = "qwen3.6:35b-a3b";
 pub(super) const JPEG_MODEL_DIGEST: &str =
     "0ce5ff81f9ffdf89dd8192ca7b5d34cefd8996a875b3aaaaafaf5c4813569eba";
+pub(super) const JPEG_MODEL_REFRESHED_DIGEST: &str =
+    "ea74e05c0c271485864cebc537b70e9af425b60ad29603063c46f81fec29a318";
 const PROBE_BYTES: usize = 64 * 1024;
 
 pub(super) fn client() -> Option<Client> {
@@ -177,10 +179,12 @@ impl<'a> LocalEndpoint<'a> {
             .and_then(Value::as_array)
             .is_some_and(|models| {
                 let mut matching = models.iter().filter(|entry| entry["model"] == model);
-                matching
-                    .next()
-                    .is_some_and(|entry| entry["digest"] == JPEG_MODEL_DIGEST)
-                    && matching.next().is_none()
+                matching.next().is_some_and(|entry| {
+                    matches!(
+                        entry["digest"].as_str(),
+                        Some(JPEG_MODEL_DIGEST | JPEG_MODEL_REFRESHED_DIGEST)
+                    )
+                }) && matching.next().is_none()
             });
         if !qualified {
             return Err(Diagnostic::CapabilityUnverified);

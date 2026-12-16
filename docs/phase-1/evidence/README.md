@@ -28,13 +28,13 @@ The [release qualification](../milestone-08-release-qualification-overview.md) r
 
 ## Optional capability evidence
 
-These capabilities are gated by the exact model, version, policy, and feature combination. See the [P1-M7 live scope and dispositions](optional-capabilities.md).
+These capabilities are gated by the exact model, version, policy, and feature combination. See the [P1-M7 live scope and dispositions](optional-capabilities.md) and the [P4-M1 live evidence](../../archive/phases/phase-4/milestone-01-app-connector-qualification-overview.md#live-evidence).
 
 | Connector | Structured output | Image input | Native resume | Compaction |
 |---|---|---|---|---|
-| [Ollama](ollama.md) | Unsupported on the reference endpoint | One trailing PNG on the original reference profile. One trailing JPEG on the local non-streaming profile with Ollama `0.40.3` and the [qualified model digest](../milestone-10-bu-ollama-migration-overview.md#baseline-verification). [BU live parity](../milestone-10-bu-ollama-migration-overview.md#bu-live-parity) | Unsupported on native chat | Unsupported on native chat |
-| [Codex](codex.md) | One-shot on `0.172.0` with `gpt-5.6-luna` and tools off | One-shot inline PNG. Schema also qualifies with exactly one text part followed by one PNG and explicit low effort. | Retained with explicit persistence opt-in | Confirmed in retained sessions |
-| [Claude Code](claude-code.md) | P1-M9 one-shot on `2.1.334` with `claude-sonnet-4-6` and the isolated profile | Deferred | Disabled under the qualified tool policy | Deferred |
+| [Ollama](ollama.md) | Unsupported on the reference endpoint | One trailing PNG on the original reference profile. One trailing JPEG on the local non-streaming profile with Ollama `0.40.3` and a qualified model digest. [Original digest](../milestone-10-bu-ollama-migration-overview.md#baseline-verification) · [Installed digest](../../archive/phases/phase-4/milestone-01-app-connector-qualification-overview.md#live-evidence). [BU live parity](../milestone-10-bu-ollama-migration-overview.md#bu-live-parity) | Unsupported on native chat | Unsupported on native chat |
+| [Codex](codex.md) | One-shot on `0.172.0` and `0.178.0` with `gpt-5.6-luna` and tools off | One-shot inline PNG. Schema also qualifies with exactly one text part followed by one PNG and explicit low effort. | 0.172.0 with explicit persistence opt-in | 0.172.0 in retained sessions |
+| [Claude Code](claude-code.md) | One-shot on `2.1.334` and `2.1.348` with `claude-sonnet-4-6` and the isolated profile | Deferred | Disabled under the qualified tool policy | Deferred |
 | [Qwen Code](qwen-code.md) | P1-M9 headless one-shot on the `0.28.4-alt-ai-literal.1` build against a loopback endpoint, with GU's two schemas | Unqualified | Stock ACP `0.29.4`, `qwen3.6:35b-a3b(openai-responses)`, default approvals and both persistence opt-ins. Verified on local Ollama. | Unqualified |
 
 `Client::capabilities` reports the same rows for a whole request shape, together with the connector restrictions that rows do not record. [Inspection evidence](../../archive/phases/phase-2/milestone-03-backend-capabilities-overview.md#verification-evidence).

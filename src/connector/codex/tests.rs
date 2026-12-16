@@ -2579,6 +2579,56 @@ async fn inspected(launches: &mut mpsc::UnboundedReceiver<Peer>, agent: &str, en
 }
 
 #[tokio::test]
+async fn codex_0_178_qualifies_only_the_verified_one_shot_scope() {
+    use crate::{Capability, CapabilityStatus, PartShape, Support};
+
+    let dirs = FixtureDirs::new();
+    let (connector, mut launches) = fixture();
+    let client = Client::test_connector(connector);
+    let mut profile = profile(&dirs);
+    profile.model = "gpt-5.6-luna".into();
+    let ConnectorConfig::Codex(config) = &mut profile.config else {
+        unreachable!();
+    };
+    config.cli.policy.allow_persistence = true;
+    let (report, ()) = tokio::join!(
+        client.capabilities(&profile, None),
+        inspected(
+            &mut launches,
+            "alt-ai/0.178.0",
+            json!({"model":"gpt-5.6-luna","inputModalities":["text","image"]}),
+        ),
+    );
+    let report = report.unwrap();
+    for (capability, verified) in [
+        (Capability::StructuredOutput, true),
+        (Capability::ImageInput, true),
+        (Capability::NativeSession, false),
+        (Capability::Compaction, false),
+    ] {
+        assert_eq!(
+            report
+                .check
+                .capabilities
+                .contains(&(capability, CapabilityStatus::Verified)),
+            verified,
+            "{capability:?}"
+        );
+    }
+    let mut combined = shape(vec![
+        PartShape::Text,
+        PartShape::Image {
+            media_type: "image/png".into(),
+        },
+    ]);
+    combined.json_schema = true;
+    combined.options = ProviderOptions::Codex(CodexOptions {
+        reasoning_effort: Some(ReasoningEffort::Low),
+    });
+    assert_eq!(report.support(&combined), Ok(Support::Verified));
+}
+
+#[tokio::test]
 async fn codex_inspection_agrees_with_submission() {
     use crate::{
         Capability, DeclarationSource, MessageShape, OperationShape, PartShape, RequestShape, Role,

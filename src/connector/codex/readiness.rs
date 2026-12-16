@@ -7,7 +7,7 @@ use crate::{
 };
 use serde_json::{Value, json};
 
-// Qualified on App Server 0.172.0 with the restricted model catalog.
+// Qualified with the restricted model catalog.
 const OPTION_MODES: &[(Mode, &[Capability])] = &[
     (Mode::OneShot, &[Capability::StructuredOutput]),
     (Mode::OneShot, &[Capability::ImageInput]),
@@ -23,8 +23,10 @@ pub(super) fn optional_evidence(
     version: Option<&str>,
 ) -> Vec<CapabilityEvidence> {
     let config = policy::config(profile);
-    if version != Some("0.172.0")
-        || profile.profile.model != "gpt-5.6-luna"
+    let Some(version @ ("0.172.0" | "0.178.0")) = version else {
+        return Vec::new();
+    };
+    if profile.profile.model != "gpt-5.6-luna"
         || config.filesystem.is_some()
         || !config.cli.policy.allowed_tools.is_empty()
     {
@@ -32,8 +34,10 @@ pub(super) fn optional_evidence(
     }
     let mut rows: Vec<_> = OPTION_MODES
         .iter()
-        .filter(|(mode, _)| *mode != Mode::Retained || config.cli.policy.allow_persistence)
-        .map(|&(mode, features)| CapabilityEvidence::verified(profile, "0.172.0", mode, features))
+        .filter(|(mode, _)| {
+            *mode != Mode::Retained || (version == "0.172.0" && config.cli.policy.allow_persistence)
+        })
+        .map(|&(mode, features)| CapabilityEvidence::verified(profile, version, mode, features))
         .collect();
     rows.push(CapabilityEvidence {
         shape: Some(TurnShape {
@@ -53,7 +57,7 @@ pub(super) fn optional_evidence(
         }),
         ..CapabilityEvidence::verified(
             profile,
-            "0.172.0",
+            version,
             Mode::OneShot,
             &[Capability::ImageInput, Capability::StructuredOutput],
         )

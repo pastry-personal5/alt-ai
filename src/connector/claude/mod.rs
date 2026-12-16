@@ -28,9 +28,9 @@ pub(crate) struct Claude;
 const PROVEN_TOOLS: &ProvenTools = &[];
 const ENV: &[(&str, &str)] = &[("DISABLE_AUTOUPDATER", "1")];
 const STRUCTURED_TOOL: &str = "StructuredOutput";
-const SCHEMA_VERSION: &str = "2.1.334";
+const SCHEMA_VERSIONS: &[&str] = &["2.1.334", "2.1.348"];
 const SCHEMA_MODEL: &str = "claude-sonnet-4-6";
-const LITERAL_MENTION_VERSION: &str = "2.1.334";
+const LITERAL_MENTION_VERSIONS: &[&str] = &["2.1.334", "2.1.348"];
 const DISABLE_FILE_MENTIONS: &str = "CLAUDE_CODE_DISABLE_FILE_MENTIONS";
 
 fn environment() -> Vec<(OsString, OsString)> {
@@ -137,7 +137,7 @@ pub(super) fn conditions(config: &ClaudeConfig) -> Vec<SubmissionCondition> {
         rules.push(if config.managed_tools {
             NoMentions
         } else {
-            MentionNeedsVersion(LITERAL_MENTION_VERSION)
+            MentionNeedsOneOfVersions(LITERAL_MENTION_VERSIONS)
         });
     }
     rules
@@ -390,14 +390,17 @@ async fn check_profile(profile: &ResolvedProfile, proven: &ProvenTools) -> Conne
             .await
             .unwrap_or(StageStatus::Unknown);
     }
-    let evidence = if report.provider_version.as_deref() == Some(SCHEMA_VERSION)
+    let evidence = if let Some(version) = report
+        .provider_version
+        .as_deref()
+        .filter(|version| SCHEMA_VERSIONS.contains(version))
         && report.authentication == StageStatus::Passed
         && profile.profile.model == SCHEMA_MODEL
         && schema_profile(config(profile))
     {
         vec![CapabilityEvidence::verified(
             profile,
-            SCHEMA_VERSION,
+            version,
             Mode::OneShot,
             &[Capability::StructuredOutput],
         )]
@@ -433,14 +436,15 @@ async fn open_print(turn: Turn, settings: &Value) -> Result<Box<dyn Exchange>, D
     let literal_mentions = !config.managed_tools && prompt.contains('@');
     let schema = matches!(turn.request.output, OutputMode::JsonSchema(_));
     if schema || literal_mentions {
-        let observed = version(&turn.profile).await;
+        let observed = version(&turn.profile).await.map(|(raw, _)| raw);
+        let observed = observed.as_deref();
         if literal_mentions {
-            if observed.as_ref().map(|(raw, _)| raw.as_str()) != Some(LITERAL_MENTION_VERSION) {
+            if !observed.is_some_and(|raw| LITERAL_MENTION_VERSIONS.contains(&raw)) {
                 return Err(Diagnostic::ToolUnavailable);
             }
             environment.push((DISABLE_FILE_MENTIONS.into(), "1".into()));
         }
-        if schema && observed.as_ref().map(|(raw, _)| raw.as_str()) != Some(SCHEMA_VERSION) {
+        if schema && !observed.is_some_and(|raw| SCHEMA_VERSIONS.contains(&raw)) {
             return Err(Diagnostic::CapabilityUnverified);
         }
     }

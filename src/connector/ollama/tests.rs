@@ -2318,7 +2318,11 @@ fn image_shape(media_type: &str) -> crate::RequestShape {
 #[tokio::test]
 async fn local_jpeg_support_follows_the_observed_digest() {
     use crate::{Support, UnknownReason};
-    for (digest, verified) in [(local::JPEG_MODEL_DIGEST, true), ("other", false)] {
+    for (digest, verified) in [
+        (local::JPEG_MODEL_DIGEST, true),
+        (local::JPEG_MODEL_REFRESHED_DIGEST, true),
+        ("other", false),
+    ] {
         let (listener, profile) = local_peer().await;
         let client = Client::new();
         let mut shape = image_shape("image/jpeg");

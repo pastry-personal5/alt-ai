@@ -19,7 +19,7 @@ println!("{}", outcome.text);
 - **Cancellation that finishes the job.** `operation.cancel()` stops the turn, waits for the provider's answer, and cleans up the processes alt-ai started.
 - **Safe defaults.** Tools stay off until you opt in. CLIs get no secrets from alt-ai, Ollama credentials go only to loopback, and every request has size and time limits.
 - **Timings included.** Every outcome reports how long each stage took, along with typed diagnostics.
-- **More than text, where proven.** Qualified profiles can use JSON Schema, image input, retained Codex and Qwen ACP sessions, Codex compaction, and Codex web search. The support matrix gives the exact scope of each feature, including combined PNG and schema output on Codex.
+- **More than text, where proven.** Qualified profiles can use JSON Schema, image input, retained Codex and Qwen ACP sessions, Codex compaction, and Codex web search. The [support matrix](docs/phase-1/evidence/README.md#optional-capability-evidence) gives the tested scopes, including combined PNG and schema output on Codex 0.178.0 and JPEG recognition with local Ollama.
 - **Live-tested.** Every listed capability was tested against real installations. See the [support matrix](docs/phase-1/evidence/README.md).
 - **Pick a model at run time.** `Client::list_models` lists a profile's models and their reasoning levels, so your app can let users choose. Set `Request::model` for one turn or `SessionOptions::model` for a retained session. Optional features require evidence for the selected model. See the [user guide](docs/user-guide.md#list-and-choose-models).
 

@@ -100,7 +100,7 @@ async fn schema_admission_is_scoped_and_final_output_is_validated() {
     let dirs = FixtureDirs::new();
     let script = r#"
         case "$1" in
-            --version) printf '2.1.334 (Claude Code)\n'; exit ;;
+            --version) printf '2.1.348 (Claude Code)\n'; exit ;;
             auth) printf '{"loggedIn":true}\n'; exit ;;
         esac
         printf '%s\n' "$@" > arguments
@@ -945,7 +945,13 @@ async fn claude_schema_live() {
     };
     crate::testing::record_live_processes(&dirs, &mut config.cli);
     let checked = client.check(&profile).await;
-    assert_eq!(checked.provider_version.as_deref(), Some(SCHEMA_VERSION));
+    assert!(
+        checked
+            .provider_version
+            .as_deref()
+            .is_some_and(|version| SCHEMA_VERSIONS.contains(&version)),
+        "{checked:?}"
+    );
     assert!(
         checked
             .capabilities

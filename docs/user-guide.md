@@ -74,7 +74,7 @@ Call `client.run` with an empty message list and `ProviderOptions::OllamaWarmup(
 
 For generation, use `ProviderOptions::OllamaLocal(OllamaLocalOptions::new(num_ctx, keep_alive, think, prediction_limit, temperature))` and text output. Set `keep_alive` in signed seconds. Zero requests immediate unload and negative values request indefinite residency. The operation publishes final text only after validating the full JSON reply. Use the profile’s record and wire limits to bound the reply and the request limit to bound the serialized JSON.
 
-JPEG accepts one user message with a text part followed by one `Part::Image` with media type `image/jpeg`. Before dispatch, the connector checks JPEG container framing and the encoded body bound. It then verifies Ollama 0.40.3 and the live-qualified `qwen3.6:35b-a3b` model digest on the selected loopback origin. Other models and versions can use the local text operation, but they lack JPEG admission. [Qualification scope](phase-1/milestone-10-bu-ollama-migration-overview.md#owner-decisions)
+JPEG accepts one user message with a text part followed by one `Part::Image` with media type `image/jpeg`. Before dispatch, the connector checks JPEG container framing and the encoded body bound. It then verifies Ollama 0.40.3 and one of the live-qualified `qwen3.6:35b-a3b` model digests on the selected loopback origin. Other models and versions can use the local text operation, but they lack JPEG admission. [Original JPEG qualification](phase-1/milestone-10-bu-ollama-migration-overview.md#owner-decisions) · [Installed digest qualification](archive/phases/phase-4/milestone-01-app-connector-qualification-overview.md#live-evidence)
 
 ## Configure Codex
 
@@ -126,7 +126,7 @@ Use the same `check()` and `run()` calls as in the Ollama example. Readiness che
 
 Claude suppresses user and workspace customizations for this launch. Treat administrator-managed Claude policy as part of the trusted CLI configuration because it can still apply. [Claude Code hook settings](https://code.claude.com/docs/en/hooks#disable-or-remove-hooks).
 
-The tools-off profile forwards `@` literally on Claude Code 2.1.334 with file mentions disabled. With a different CLI version, it withholds prompts containing `@` before dispatch. Managed profiles keep their separate `prompt_commands` opt-in.
+The tools-off profile forwards `@` literally on Claude Code 2.1.334 and 2.1.348 with file mentions disabled. With a different CLI version, it withholds prompts containing `@` before dispatch. Managed profiles keep their separate `prompt_commands` opt-in.
 
 Two opt-ins exist; read the [security warnings](#security-warnings) first.
 
@@ -198,7 +198,7 @@ fn codex_request(choice: &ModelInfo) -> Request {
 
 | Connector | Models | Reasoning levels | Live-tested |
 |---|---|---|---|
-| Codex | App Server `model/list` | `ModelReasoning::Codex`. The `display_only` field contains reported levels such as `max` and `ultra` that have no selectable variant. | Codex 0.172.0 |
+| Codex | App Server `model/list` | `ModelReasoning::Codex`. The `display_only` field contains reported levels such as `max` and `ultra` that have no selectable variant. | Codex 0.172.0 and 0.178.0 |
 | Claude Code | The CLI's `initialize` response. The `default` picker entry is left out. | `ModelReasoning::Claude`. Empty for models without an effort setting. | Claude Code 2.1.340 (listing) |
 | Qwen Code ACP | `availableModels` from a new ACP session, as bare model IDs. IDs with a provider suffix other than `(openai-responses)` are left out, because the connector can't select them. If the list is empty, check that the Qwen configuration defines its models under `openai-responses`. | `Unreported`. Qwen has no reasoning setting. | Qwen Code 0.29.4 |
 | Ollama | `/api/tags` | `Unreported`. Use `think` in `ProviderOptions::Ollama`. | Ollama 0.40.3 |
@@ -257,7 +257,7 @@ Use `Client::check`, [`Client::capabilities`](#inspect-before-sending) and the [
 
 - **Schema output.** Set `Request::output` to `OutputMode::JsonSchema`. Read `Outcome::structured` after completion. A missing or invalid final value fails the output contract, even when the provider reports completion.
 - **PNG input.** Add caller-owned bytes in `Part::Image` with `media_type` set to `image/png`. On the reference Ollama endpoint, supply one user message with text followed by one image. The selected model must report `vision` in `/api/show` at admission and again before dispatch. Codex carries an inline image part in message order. The connector checks the PNG container and encoded request size before dispatch.
-- **PNG with schema output on Codex.** Use App Server `0.172.0`, `gpt-5.6-luna`, tools and filesystem MCP off, and `CodexOptions` with `Some(ReasoningEffort::Low)`. Send one user message with one text part followed by one PNG, and set `Request::output` to `OutputMode::JsonSchema`. Set the same options on `RequestShape` when checking support. The combined scope is one-shot only.
+- **PNG with schema output on Codex.** Use App Server `0.172.0` or `0.178.0`, `gpt-5.6-luna`, tools and filesystem MCP off, and `CodexOptions` with `Some(ReasoningEffort::Low)`. Send one user message with one text part followed by one PNG, and set `Request::output` to `OutputMode::JsonSchema`. Set the same options on `RequestShape` when checking support. The combined scope is one-shot only.
 - **Retained Codex sessions.** Enable `CliPolicy::allow_persistence` and call `start_session` with `SessionOptions { persistent: true, model: None }`. The first `Session::run` request creates the provider thread. Later requests reload it in a new process. Use `Client::resume_session` with the same client or one of its clones. Use `SessionOptions::model` to pin a different model at creation. Handles are in memory and bound to the original profile default and to the pinned model. Turn requests inherit that pin and reject a conflicting choice before contacting the provider. Call `compact` on a session that has received a turn. `clear` returns a fresh conversation and the provider retains the previous conversation under its policy.
 
 - **Retained Qwen ACP sessions.** Use stock Qwen Code `0.29.4` with an unambiguous `qwen3.6:35b-a3b` model on the `openai-responses` route and both persistence opt-ins, as for Codex. This was verified against local Ollama. Qwen stores the conversation and reloads it in a fresh process with default approvals. Keep the same profile and client or clone to resume. One-shot calls keep recording off. `clear` starts a new conversation, and Qwen retains recordings in its configuration directory. The qualified Qwen mode supports text only.

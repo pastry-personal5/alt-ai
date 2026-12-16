@@ -9,3 +9,4 @@ Tracks project phases in order and records their status.
 | P1 | [Project foundation](phase-1/phase-1.md) | `1.0.0`, then `1.1.0` for P1-M9, private `1.2.0` for P1-M10, and `1.2.1` for P1-M15 | Done |
 | P2 | [Model discovery and backend capabilities](archive/phases/phase-2/phase-2.md) | `1.3.0` for P2-M1, with the completed phase shipping in `2.0.0` | Done |
 | P3 | [Phase 2 release](archive/phases/phase-3/phase-3.md) | `2.0.0` | Done |
+| P4 | [Connector compatibility](archive/phases/phase-4/phase-4.md) | Pending | Done |

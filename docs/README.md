@@ -29,6 +29,10 @@ Find current support, architecture, and implementation plans here. See [AGENTS.m
 | [Phase 3 changelog](archive/phases/phase-3/changelog.md) | Owner decisions for the release. |
 | [P3-M1 release overview](archive/phases/phase-3/milestone-01-v2-release-overview.md) | Release scope, completion checklist, and verification record. |
 | [P3-M1 release architecture](archive/phases/phase-3/milestone-01-v2-release-architecture.md) | Candidate, package verification, and GitHub publication sequence. |
+| [Phase 4 plan](archive/phases/phase-4/phase-4.md) | Installed connector and local model compatibility. |
+| [Phase 4 changelog](archive/phases/phase-4/changelog.md) | Owner decision for the installed Qwen JPEG path. |
+| [P4-M1 app connector qualification overview](archive/phases/phase-4/milestone-01-app-connector-qualification-overview.md) | Scope, owner decision, and completion checklist. |
+| [P4-M1 app connector qualification architecture](archive/phases/phase-4/milestone-01-app-connector-qualification-architecture.md) | Proof required before enabling installed builds. |
 | [Development process](development-process.md) | Phase and milestone status, plan formats, and completion criteria. |
 | [Contribution guide](contribution-guide.md) | Rust setup, Cargo validation, and commit conventions. |
 
