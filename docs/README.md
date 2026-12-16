@@ -33,6 +33,11 @@ Find current support, architecture, and implementation plans here. See [AGENTS.m
 | [Phase 4 changelog](archive/phases/phase-4/changelog.md) | Owner decision for the installed Qwen JPEG path. |
 | [P4-M1 app connector qualification overview](archive/phases/phase-4/milestone-01-app-connector-qualification-overview.md) | Scope, owner decision, and completion checklist. |
 | [P4-M1 app connector qualification architecture](archive/phases/phase-4/milestone-01-app-connector-qualification-architecture.md) | Proof required before enabling installed builds. |
+| [Phase 5 plan](phase-5/phase-5.md) | Image file input goal, milestone order, and exit criteria. |
+| [Phase 5 changelog](phase-5/changelog.md) | Owner decisions and plan changes for Phase 5. |
+| [P5-M1 HEIF image input overview](phase-5/milestone-01-heif-image-input-overview.md) | Current JPEG support, HEIF and HEIC scope, and completion checklist. |
+| [P5-M1 HEIF image input architecture](phase-5/milestone-01-heif-image-input-architecture.md) | Delivery options, runtime admission, capability inspection, and verification. |
+| [P5-M1 image format findings](phase-5/milestone-01-heif-image-input-findings.md) | JPEG, HEIF, and HEIC disposition and qualification evidence by backend. |
 | [Development process](development-process.md) | Phase and milestone status, plan formats, and completion criteria. |
 | [Contribution guide](contribution-guide.md) | Rust setup, Cargo validation, and commit conventions. |
 
@@ -48,6 +53,12 @@ Find current support, architecture, and implementation plans here. See [AGENTS.m
 | [Codex evidence](phase-1/evidence/codex.md) | Codex App Server probes and capability scope. |
 | [P1-M7 optional capability evidence](phase-1/evidence/optional-capabilities.md) | Qualified schema, PNG, and retained-session scopes and disabled candidates. |
 | [Offline fixture inventory](phase-1/evidence/offline-fixtures.md) | Deterministic tests and sanitized fixtures for the runtime and connectors. |
+
+## Phase 5 research
+
+| Doc | What it covers |
+|---|---|
+| [JPEG, HEIF, and HEIC backend input](research/jpeg-heif-heic-backend-input.md) | Backend format support, connector gaps, and local conversion feasibility. |
 
 ## Phase 2 plans, findings, and proposals
 

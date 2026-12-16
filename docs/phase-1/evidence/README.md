@@ -47,6 +47,10 @@ These capabilities are gated by the exact model, version, policy, and feature co
 
 The [offline fixture inventory](offline-fixtures.md) links deterministic tests and sanitized fixtures.
 
+On local Ollama 0.40.3 with the qualified `qwen3.6:35b-a3b` digest, both JPEG controls passed. Native AV1-in-HEIF and HEVC-in-HEIC samples returned HTTP 400. [P5-M1 first-round results](../../phase-5/milestone-01-heif-image-input-findings.md#local-ollama-first-round)
+
+Direct CLI probes found a processing failure on Codex App Server, PNG conversion in Claude Code, and omission of HEIF and HEIC image blocks on Qwen Code ACP with local Ollama. These probes cover the tested AV1-in-HEIF and HEVC-in-HEIC samples. [Codex and Claude Code results](../../phase-5/milestone-01-heif-image-input-findings.md#codex-and-claude-code-second-round) · [Qwen Code results](../../phase-5/milestone-01-heif-image-input-findings.md#qwen-code-acp-second-round)
+
 The [P2-M2 model-selection record](../../archive/phases/phase-2/milestone-02-model-selection-overview.md#verification-evidence) links the scripted, loopback and live regressions for the selected-model API.
 
 The [capability experiments](../../archive/phases/phase-2/milestone-04-capability-experiments-findings.md) record combined recognition, retention dispositions and paired performance results.
