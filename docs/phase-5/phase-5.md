@@ -45,6 +45,6 @@ Send PNG, JPEG, WebP, and AV1 HEIF images to the qualified oMLX model through th
 
 ### P5-M5 — v5.1.0 release
 
-Status: Active
+Status: Done
 
 Publish the oMLX image input as `v5.1.0`, a GitHub release with a verified Cargo archive. [Overview](milestone-05-v5-1-release-overview.md)

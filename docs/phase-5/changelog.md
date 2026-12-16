@@ -6,6 +6,7 @@ Records owner decisions and plan changes for Phase 5.
 
 ## Entries
 
+- 2026-12-17 — Completed P5-M5. v5.1.0 was published from commit `251ea0d` with a verified archive. Phase 5 stays open until the owner approves closing it. [Verification record](milestone-05-v5-1-release-overview.md#verification-record)
 - 2026-12-17 — Completed P5-M4. The project owner requested P5-M5 to release `v5.1.0` with the oMLX image input. The only API change since `v5.0.0` is the additive `Part::heif`. [Milestone plan](milestone-05-v5-1-release-overview.md)
 - 2026-12-17 — The project owner requested P5-M4 to admit oMLX image input. Images qualify on oMLX 0.8.5 with `Qwen4-35B-A3B-oQ6e-mtp` listed as `vlm`, in PNG, JPEG, WebP, and AV1 HEIF. [Milestone plan](milestone-04-omlx-image-input-overview.md)
 - 2026-12-17 — Completed P5-M3. The project owner approved publication, and v5.0.0 was published from commit `5e47cba` with a verified archive. Phase 5 stays open until the owner approves closing it. [Verification record](milestone-03-v5-release-overview.md#verification-record)
