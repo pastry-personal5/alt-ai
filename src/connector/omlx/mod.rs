@@ -1,5 +1,10 @@
 use super::{Connector, ConnectorCheck, Exchange, Inspection, SessionSetup, Task, Turn};
-use crate::{api::*, profile::ResolvedProfile, runtime::TurnShape, transport::http_json};
+use crate::{
+    api::*,
+    profile::ResolvedProfile,
+    runtime::{CapabilityEvidence, Mode, TurnShape},
+    transport::http_json,
+};
 use reqwest::{
     Client, RequestBuilder, StatusCode,
     header::{AUTHORIZATION, CONTENT_TYPE, HeaderValue},
@@ -11,6 +16,9 @@ use tokio::time::timeout;
 mod stream;
 
 const QUALIFIED_VERSION: &str = "0.8.5";
+/// The model whose image input was probed on the qualified version.
+const IMAGE_MODEL: &str = "Qwen4-35B-A3B-oQ6e-mtp";
+const IMAGE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/webp", "image/heif"];
 
 pub(super) struct Omlx {
     client: Option<Client>,
@@ -66,6 +74,7 @@ impl Omlx {
         use StageStatus::{Failed, Passed, Unknown};
         let mut report = CheckReport::default();
         let mut image_input = None;
+        let mut evidence = Vec::new();
         if let Ok(endpoint) = self.endpoint(profile) {
             // Leave time for the caller to receive any stages that did complete.
             let budget = profile.profile.limits.startup * 3 / 4;
@@ -111,12 +120,15 @@ impl Omlx {
                 Some(_) => Failed,
                 None => Unknown,
             };
+            if report.tools == Passed
+                && profile.profile.model == IMAGE_MODEL
+                && image_input.as_ref().is_some_and(|image| image.supported)
+            {
+                evidence = image_evidence(profile);
+            }
         }
         Inspection {
-            checked: ConnectorCheck {
-                report,
-                evidence: Vec::new(),
-            },
+            checked: ConnectorCheck { report, evidence },
             image_input,
             reasoning: ModelReasoning::Unreported,
         }
@@ -169,8 +181,14 @@ impl Connector for Omlx {
             let endpoint = self.endpoint(&turn.profile)?;
             let authorization = self.authorization(endpoint.config).await?;
             let catalog = endpoint.catalog(authorization.as_ref()).await?;
-            if !catalog.contains_key(&turn.model) {
+            let Some(kind) = catalog.get(&turn.model) else {
                 return Err(Diagnostic::ModelUnavailable);
+            };
+            // Recheck the qualified image model just before dispatch.
+            if turn.shape.has_images()
+                && (turn.model != IMAGE_MODEL || kind.as_deref() != Some("vlm"))
+            {
+                return Err(Diagnostic::CapabilityUnverified);
             }
             // This version's chat handler suppresses server-configured MCP tools
             // when the request explicitly sets tool_choice to none.
@@ -329,13 +347,28 @@ fn chat_body(turn: &Turn, limit: usize) -> Result<String, Diagnostic> {
                 Role::User => "user",
                 Role::Assistant => "assistant",
             };
-            let mut content = String::new();
-            for part in &message.parts {
-                let Part::Text(text) = part else {
-                    return Err(Diagnostic::CapabilityUnverified);
-                };
-                content.push_str(text);
+            if message.parts.iter().all(|part| matches!(part, Part::Text(_))) {
+                let mut content = String::new();
+                for part in &message.parts {
+                    if let Part::Text(text) = part {
+                        content.push_str(text);
+                    }
+                }
+                return Ok(json!({"role": role, "content": content}));
             }
+            let content: Vec<_> = message
+                .parts
+                .iter()
+                .map(|part| match part {
+                    Part::Text(text) => json!({"type": "text", "text": text}),
+                    Part::Image { media_type, bytes } => json!({
+                        "type": "image_url",
+                        "image_url": {
+                            "url": format!("data:{media_type};base64,{}", crate::media::base64(bytes))
+                        }
+                    }),
+                })
+                .collect();
             Ok(json!({"role": role, "content": content}))
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -392,6 +425,53 @@ pub(super) fn resolve_endpoint(config: &mut OmlxConfig) -> Result<(), Error> {
     let url = reqwest::Url::parse(&config.endpoint).map_err(|_| InvalidProfile)?;
     config.endpoint = url.origin().ascii_serialization();
     Ok(())
+}
+
+/// One row per probed format, for one user message with text then an image.
+fn image_evidence(profile: &ResolvedProfile) -> Vec<CapabilityEvidence> {
+    IMAGE_TYPES
+        .into_iter()
+        .map(|media_type| {
+            let mut request = Request::text("");
+            request.messages[0].parts.push(Part::Image {
+                media_type: media_type.into(),
+                bytes: Vec::new(),
+            });
+            CapabilityEvidence {
+                shape: Some(TurnShape::new(&request, Mode::OneShot, false)),
+                ..CapabilityEvidence::verified(
+                    profile,
+                    QUALIFIED_VERSION,
+                    Mode::OneShot,
+                    &[Capability::ImageInput],
+                )
+            }
+        })
+        .collect()
+}
+
+/// Rejects image parts whose container doesn't match a qualified format.
+pub(super) fn validate_request(request: &Request) -> Result<(), Error> {
+    let valid = |media_type: &str, bytes: &[u8]| match media_type {
+        "image/png" => crate::media::is_png(media_type, bytes),
+        "image/jpeg" => crate::media::is_jpeg(media_type, bytes),
+        "image/webp" => crate::media::is_webp(media_type, bytes),
+        "image/heif" => crate::media::is_heif(media_type, bytes),
+        _ => false,
+    };
+    let all_valid = request
+        .messages
+        .iter()
+        .flat_map(|message| &message.parts)
+        .all(|part| match part {
+            Part::Text(_) => true,
+            Part::Image { media_type, bytes } => valid(media_type, bytes),
+        });
+    if all_valid {
+        Ok(())
+    } else {
+        Err(Error::InvalidRequest)
+    }
 }
 
 pub(super) fn restriction(shape: &TurnShape, report: &CheckReport) -> Option<Support> {

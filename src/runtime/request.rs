@@ -159,7 +159,10 @@ impl Prepared {
         if size > limits.request_bytes {
             return Err(Error::InvalidRequest);
         }
+        // oMLX checks each admitted image format in its own validation.
+        let omlx = matches!(profile.config, ConnectorConfig::Omlx(_));
         if !local
+            && !omlx
             && request
                 .messages
                 .iter()

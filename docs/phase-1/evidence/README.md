@@ -39,7 +39,7 @@ These capabilities are gated by the exact model, version, policy, and feature co
 
 | Connector | Structured output | Image input | Native resume | Compaction |
 |---|---|---|---|---|
-| [oMLX](#omlx-reference-verification) | Outside connector scope | Unqualified. The inference catalog lacks backing checkpoint identity. | Outside connector scope | Outside connector scope |
+| [oMLX](#omlx-reference-verification) | Outside connector scope | One user message with text then one PNG, JPEG, still WebP, or AV1 HEIF on oMLX `0.8.5` with `Qwen4-35B-A3B-oQ6e-mtp` listed as `vlm`. The model ID and version pin the scope because the catalog lacks checkpoint identity. [P5-M4](../../phase-5/milestone-04-omlx-image-input-overview.md) | Outside connector scope | Outside connector scope |
 | [Ollama](ollama.md) | Unsupported on the reference endpoint | One trailing PNG on the reference profile. The local non-streaming profile accepts JPEG on both qualified digests, and PNG or simple still WebP on the installed digest. [Local image evidence](../../phase-5/milestone-01-heif-image-input-findings.md#public-local-ollama-image-input) | Unsupported on native chat | Unsupported on native chat |
 | [Codex](codex.md) | One-shot on `0.172.0` and `0.178.0` with `gpt-5.6-luna` and tools off | One-shot inline PNG. Schema also qualifies with exactly one text part followed by one PNG and explicit low effort. | 0.172.0 with explicit persistence opt-in | 0.172.0 in retained sessions |
 | [Claude Code](claude-code.md) | One-shot on `2.1.334` and `2.1.348` with `claude-sonnet-4-6` and the isolated profile | Deferred | Disabled under the qualified tool policy | Deferred |
@@ -64,6 +64,8 @@ ALT_AI_OMLX_MODEL=Qwen4-35B-A3B-oQ6e-mtp cargo test --locked --offline --test om
 ```
 
 Optional `ALT_AI_OMLX_ENDPOINT` selects another plain HTTP loopback origin. The command also tests the thinking toggle against `Qwen4-35B-A3B-oQ6e-mtp`. Both explicit values produced the correct final answer. The public event stream reported reasoning progress with thinking enabled and omitted it with thinking disabled. [Thinking test](../../../tests/omlx_live.rs) · [P5-M2 image evidence](../../archive/milestone-02-omlx-connector-overview.md#image-probe-results)
+
+On 2026-12-17 the same command also ran `reference_omlx_image_formats` through the public client with thinking off. A text-only control replied `unavailable`. PNG, JPEG, lossy and lossless WebP, and AV1 HEIF were each recognized for the expected color, shape, and count, covering both scenes for PNG, JPEG, and HEIF and one scene for each WebP variant. [Image test](../../../tests/omlx_live.rs) · [P5-M4](../../phase-5/milestone-04-omlx-image-input-overview.md)
 
 ## Direct image format probes
 

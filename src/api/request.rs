@@ -96,6 +96,20 @@ impl Part {
             })
             .ok_or(super::Error::InvalidRequest)
     }
+
+    /// Creates an `image/heif` part after checking the container.
+    ///
+    /// Accepts only an `avif`-branded, `mif1`-compatible file whose primary
+    /// item is AV1. HEVC HEIC files are rejected.
+    pub fn heif(bytes: impl Into<Vec<u8>>) -> Result<Self, super::Error> {
+        let bytes = bytes.into();
+        crate::media::is_heif("image/heif", &bytes)
+            .then_some(Self::Image {
+                media_type: "image/heif".into(),
+                bytes,
+            })
+            .ok_or(super::Error::InvalidRequest)
+    }
 }
 
 /// A caller-owned message.

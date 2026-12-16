@@ -145,3 +145,85 @@ async fn reference_omlx_thinking_toggle() {
         assert_eq!(reasoning_progress, enabled, "thinking requested: {enabled}");
     }
 }
+
+#[tokio::test]
+#[ignore = "requires the reference oMLX 0.8.5 Qwen vision model"]
+async fn reference_omlx_image_formats() {
+    const PROMPT: &str = "What are the fill color, shape, and number of shapes in the image? Answer only with the three values, or say unavailable if there is no image.";
+    let profile = reference_profile("Qwen4-35B-A3B-oQ6e-mtp".into());
+    let client = Client::with_credentials(Arc::new(InferenceKey));
+    let red = ["red", "circle", "1|one"];
+    let blue = ["blue", "square", "2|two"];
+    let cases = [
+        (
+            "PNG",
+            Part::png(include_bytes!("fixtures/codex/shape-a.png").as_slice()),
+            red,
+        ),
+        (
+            "PNG",
+            Part::png(include_bytes!("fixtures/codex/shape-b.png").as_slice()),
+            blue,
+        ),
+        (
+            "JPEG",
+            Part::jpeg(include_bytes!("fixtures/ollama/red-circle.jpg").as_slice()),
+            red,
+        ),
+        (
+            "JPEG",
+            Part::jpeg(include_bytes!("fixtures/omlx/blue-squares.jpg").as_slice()),
+            blue,
+        ),
+        (
+            "lossy WebP",
+            Part::webp(include_bytes!("fixtures/ollama/red-circle.webp").as_slice()),
+            red,
+        ),
+        (
+            "lossless WebP",
+            Part::webp(include_bytes!("fixtures/ollama/blue-squares.webp").as_slice()),
+            blue,
+        ),
+        (
+            "HEIF",
+            Part::heif(include_bytes!("fixtures/omlx/red-circle.heif").as_slice()),
+            red,
+        ),
+        (
+            "HEIF",
+            Part::heif(include_bytes!("fixtures/omlx/blue-squares.heif").as_slice()),
+            blue,
+        ),
+    ];
+    let mut options = OmlxOptions::default();
+    options.enable_thinking = Some(false);
+    let run = |image: Option<Part>| {
+        let mut request = Request {
+            options: ProviderOptions::Omlx(options.clone()),
+            ..Request::text(PROMPT)
+        };
+        request.messages[0].parts.extend(image);
+        let (client, profile) = (client.clone(), profile.clone());
+        async move {
+            let outcome = client.run(profile, request).await.unwrap().result().await;
+            assert_eq!(outcome.status, FinalStatus::Completed, "{outcome:?}");
+            outcome.text.to_ascii_lowercase()
+        }
+    };
+    let control = run(None).await;
+    assert!(
+        control.contains("unavailable"),
+        "text-only control: {control}"
+    );
+    for (format, part, expected) in cases {
+        let text = run(Some(part.unwrap())).await;
+        for value in expected {
+            assert!(
+                value.split('|').any(|word| text.contains(word)),
+                "{format}: expected {value} in {text:?}"
+            );
+        }
+        println!("{format}: {}", text.trim());
+    }
+}

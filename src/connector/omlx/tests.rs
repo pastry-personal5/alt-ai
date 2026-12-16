@@ -786,3 +786,151 @@ async fn peer_with_proxy_environment() {
         FinalStatus::Completed
     );
 }
+
+const IMAGE_CATALOG: &str =
+    r#"{"object":"list","data":[{"id":"Qwen4-35B-A3B-oQ6e-mtp","model_type":"vlm"}]}"#;
+
+fn image_request(part: Part) -> Request {
+    let mut request = Request::text("what is this?");
+    request.messages[0].parts.push(part);
+    request
+}
+
+#[tokio::test]
+async fn qualified_image_formats_are_sent_as_data_urls() {
+    for (media_type, bytes) in [
+        ("image/png", crate::media::RED_PNG),
+        ("image/jpeg", crate::media::PLACEHOLDER_JPEG),
+        ("image/webp", crate::media::PLACEHOLDER_WEBP),
+        ("image/heif", crate::media::PLACEHOLDER_HEIF),
+    ] {
+        let (listener, mut profile) = fixture(false).await;
+        profile.model = IMAGE_MODEL.into();
+        let peer = tokio::spawn(async move {
+            let ok = Some((200, r#"{"status":"healthy"}"#));
+            inspection(&listener, ok, Some((200, IMAGE_CATALOG)), VERSION, false).await;
+            catalog(&listener, false, IMAGE_CATALOG).await;
+            version(&listener, VERSION).await;
+            let connection = receive(&listener, "POST /v1/chat/completions", false).await;
+            let request: Value = serde_json::from_slice(&connection.body).unwrap();
+            assert_eq!(
+                request["messages"],
+                json!([{"role": "user", "content": [
+                    {"type": "text", "text": "what is this?"},
+                    {"type": "image_url", "image_url": {
+                        "url": format!("data:{media_type};base64,{}", crate::media::base64(bytes))
+                    }}
+                ]}])
+            );
+            let body = format!("{}{DONE}", finish()).replace(MODEL, IMAGE_MODEL);
+            connection
+                .respond(200, "Content-Type: text/event-stream\r\n", &body)
+                .await;
+        });
+        let part = Part::Image {
+            media_type: media_type.into(),
+            bytes: bytes.to_vec(),
+        };
+        let outcome = crate::Client::new()
+            .run(profile, image_request(part))
+            .await
+            .unwrap()
+            .result()
+            .await;
+        assert_eq!(
+            outcome.status,
+            FinalStatus::Completed,
+            "{media_type}: {outcome:?}"
+        );
+        peer.await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn images_need_the_qualified_version_type_layout_and_container() {
+    let ok = Some((200, r#"{"status":"healthy"}"#));
+    let llm = IMAGE_CATALOG.replace("vlm", "llm");
+    let newer = VERSION.replace("0.8.5", "0.8.6");
+    for (catalog, version) in [(llm.as_str(), VERSION), (IMAGE_CATALOG, newer.as_str())] {
+        let (listener, mut profile) = fixture(false).await;
+        profile.model = IMAGE_MODEL.into();
+        let (catalog, version) = (catalog.to_owned(), version.to_owned());
+        let peer = tokio::spawn(async move {
+            inspection(&listener, ok, Some((200, &catalog)), &version, false).await;
+        });
+        let part = Part::png(crate::media::RED_PNG.to_vec()).unwrap();
+        assert!(matches!(
+            crate::Client::new().run(profile, image_request(part)).await,
+            Err(Error::CapabilityUnavailable(Capability::ImageInput))
+        ));
+        peer.await.unwrap();
+    }
+
+    // An image before the text is outside the qualified layout.
+    let (listener, mut profile) = fixture(false).await;
+    profile.model = IMAGE_MODEL.into();
+    let peer = tokio::spawn(async move {
+        inspection(&listener, ok, Some((200, IMAGE_CATALOG)), VERSION, false).await;
+        listener
+    });
+    let mut request = image_request(Part::png(crate::media::RED_PNG.to_vec()).unwrap());
+    request.messages[0].parts.reverse();
+    assert!(matches!(
+        crate::Client::new().run(profile.clone(), request).await,
+        Err(Error::CapabilityUnavailable(Capability::ImageInput))
+    ));
+    let listener = peer.await.unwrap();
+
+    // Unlisted or mislabeled containers fail before any connection.
+    for (media_type, bytes) in [
+        ("image/heic", crate::media::PLACEHOLDER_HEIF),
+        ("image/avif", crate::media::PLACEHOLDER_HEIF),
+        ("image/heif", crate::media::RED_PNG),
+        ("image/jpeg", crate::media::PLACEHOLDER_WEBP),
+    ] {
+        let part = Part::Image {
+            media_type: media_type.into(),
+            bytes: bytes.to_vec(),
+        };
+        assert!(matches!(
+            crate::Client::new()
+                .run(profile.clone(), image_request(part))
+                .await,
+            Err(Error::InvalidRequest)
+        ));
+    }
+    assert!(
+        timeout(Duration::from_millis(50), listener.accept())
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn encoded_image_counts_toward_the_request_limit() {
+    let (listener, mut profile) = fixture(false).await;
+    profile.model = IMAGE_MODEL.into();
+    let part = Part::png(crate::media::RED_PNG.to_vec()).unwrap();
+    // The raw bytes fit, but base64 and JSON framing do not.
+    profile.limits.request_bytes = 300;
+    let peer = tokio::spawn(async move {
+        let ok = Some((200, r#"{"status":"healthy"}"#));
+        inspection(&listener, ok, Some((200, IMAGE_CATALOG)), VERSION, false).await;
+        assert!(
+            timeout(Duration::from_millis(100), listener.accept())
+                .await
+                .is_err()
+        );
+    });
+    let outcome = crate::Client::new()
+        .run(profile, image_request(part))
+        .await
+        .unwrap()
+        .result()
+        .await;
+    assert!(
+        outcome.diagnostics.contains(&Diagnostic::RequestLimit),
+        "{outcome:?}"
+    );
+    peer.await.unwrap();
+}

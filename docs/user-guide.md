@@ -8,7 +8,7 @@ Configure alt-ai in a Rust application, submit a text request, and handle stream
 
 | Connector | Available in this checkout |
 |---|---|
-| [oMLX](#configure-omlx) | Loopback model discovery and text, with caller-managed history and provisional events. |
+| [oMLX](#configure-omlx) | Loopback model discovery and text, with caller-managed history and provisional events. One still image on the qualified model. |
 | Ollama chat | One-shot text and streaming over HTTP. Pass conversation history as ordered system, user, and assistant messages. |
 | Ollama local-only | Non-streaming generation and model warm-up on a cloud-disabled loopback server. See [local Ollama setup](#local-ollama-warm-up-and-image-input). |
 | Codex | App Server with one-shot text and streaming. Use user-role text messages. Cached web search and read-only filesystem access are opt-in. |
@@ -37,7 +37,7 @@ let request = Request {
 };
 ```
 
-The public connector qualifies text on oMLX 0.8.5. It checks the serving version and selected model and disables tool use before sending chat. The inference catalog does not provide enough identity to qualify public image input. A cancelled HTTP exchange can leave the provider outcome uncertain. [oMLX evidence and opt-in command](phase-1/evidence/README.md#omlx-reference-verification)
+The public connector qualifies text on oMLX 0.8.5. It checks the serving version and selected model and disables tool use before sending chat. Image input is qualified only on oMLX 0.8.5 with `Qwen4-35B-A3B-oQ6e-mtp` listed as `vlm`. Send one user message with a text part followed by one image built with `Part::png`, `Part::jpeg`, `Part::webp`, or `Part::heif`. `Part::heif` accepts only AV1 files with the `avif` brand; HEVC HEIC is rejected. Other models, versions, and layouts return `Error::CapabilityUnavailable`. A cancelled HTTP exchange can leave the provider outcome uncertain. [oMLX evidence and opt-in command](phase-1/evidence/README.md#omlx-reference-verification)
 
 ## Run an Ollama request
 

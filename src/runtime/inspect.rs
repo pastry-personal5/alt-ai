@@ -121,6 +121,7 @@ fn placeholder(part: &PartShape) -> Part {
             bytes: match media_type.as_str() {
                 "image/jpeg" => crate::media::PLACEHOLDER_JPEG,
                 "image/webp" => crate::media::PLACEHOLDER_WEBP,
+                "image/heif" => crate::media::PLACEHOLDER_HEIF,
                 _ => crate::media::RED_PNG,
             }
             .to_vec(),

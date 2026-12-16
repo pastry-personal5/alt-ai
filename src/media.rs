@@ -76,6 +76,109 @@ pub(crate) fn is_webp(media_type: &str, bytes: &[u8]) -> bool {
     }
 }
 
+/// The smallest container accepted by [`is_heif`]. Its one `mdat` byte is not image data.
+pub(crate) const PLACEHOLDER_HEIF: &[u8] = b"\0\0\0\x14ftypavif\0\0\0\0mif1\
+\0\0\0\x3dmeta\0\0\0\0\
+\0\0\0\x0epitm\0\0\0\0\0\x01\
+\0\0\0\x23iinf\0\0\0\0\0\x01\
+\0\0\0\x15infe\x02\0\0\0\0\x01\0\0av01\0\
+\0\0\0\x09mdat\0";
+
+/// Splits one ISO base media box into its type, body, and the bytes after it.
+fn split_box(bytes: &[u8]) -> Option<(&[u8], &[u8], &[u8])> {
+    let size = u32::from_be_bytes(bytes.get(..4)?.try_into().ok()?) as usize;
+    let kind = bytes.get(4..8)?;
+    let (header, size) = match size {
+        // shortcut: size 0 (box runs to end of file) is rejected; libheif doesn't write it.
+        0 => return None,
+        1 => (
+            16,
+            usize::try_from(u64::from_be_bytes(bytes.get(8..16)?.try_into().ok()?)).ok()?,
+        ),
+        size => (8, size),
+    };
+    let body = bytes.get(header..size)?;
+    Some((kind, body, &bytes[size..]))
+}
+
+/// Child boxes of a full box body, after its version and flags.
+fn children(body: &[u8], skip: usize) -> impl Iterator<Item = (&[u8], &[u8])> {
+    let mut rest = body.get(skip..);
+    std::iter::from_fn(move || {
+        let (kind, body, after) = split_box(rest?)?;
+        rest = Some(after);
+        Some((kind, body))
+    })
+}
+
+/// Checks an AVIF-branded, `mif1`-compatible HEIF whose primary item is AV1.
+pub(crate) fn is_heif(media_type: &str, bytes: &[u8]) -> bool {
+    if media_type != "image/heif" {
+        return false;
+    }
+    let Some((b"ftyp", ftyp, mut rest)) = split_box(bytes) else {
+        return false;
+    };
+    if ftyp.len() < 8 || ftyp.len() % 4 != 0 || &ftyp[..4] != b"avif" {
+        return false;
+    }
+    if !ftyp[8..].chunks(4).any(|brand| brand == b"mif1") {
+        return false;
+    }
+    let (mut meta, mut mdat) = (None, false);
+    while !rest.is_empty() {
+        let Some((kind, body, after)) = split_box(rest) else {
+            return false;
+        };
+        match kind {
+            b"meta" if meta.is_none() => meta = Some(body),
+            b"meta" => return false,
+            b"mdat" => mdat |= !body.is_empty(),
+            _ => {}
+        }
+        rest = after;
+    }
+    let Some(meta) = meta.filter(|_| mdat) else {
+        return false;
+    };
+    let mut primary = None;
+    let mut items = None;
+    for (kind, body) in children(meta, 4) {
+        match (kind, body.first()) {
+            (b"pitm", Some(0)) => {
+                primary = body
+                    .get(4..6)
+                    .map(|id| u16::from_be_bytes([id[0], id[1]]) as u32)
+            }
+            (b"pitm", Some(_)) => {
+                primary = body
+                    .get(4..8)
+                    .map(|id| u32::from_be_bytes(id.try_into().unwrap()))
+            }
+            (b"iinf", Some(0)) => items = Some(children(body, 6)),
+            (b"iinf", Some(_)) => items = Some(children(body, 8)),
+            _ => {}
+        }
+    }
+    let (Some(primary), Some(mut items)) = (primary, items) else {
+        return false;
+    };
+    // Item info entries of version 2 and 3 carry the item type.
+    items.any(|(kind, infe)| {
+        let entry = match infe.first() {
+            Some(2) => infe
+                .get(4..6)
+                .map(|id| (u16::from_be_bytes([id[0], id[1]]) as u32, 8)),
+            Some(3) => infe
+                .get(4..8)
+                .map(|id| (u32::from_be_bytes(id.try_into().unwrap()), 10)),
+            _ => None,
+        };
+        kind == b"infe"
+            && entry.is_some_and(|(id, at)| id == primary && infe.get(at..at + 4) == Some(b"av01"))
+    })
+}
+
 pub(crate) fn base64(bytes: &[u8]) -> String {
     const BASE64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut encoded = String::with_capacity(bytes.len().div_ceil(3) * 4);
@@ -224,5 +327,42 @@ mod tests {
         let mut alpha = PLACEHOLDER_WEBP.to_vec();
         alpha[24] = 0x10;
         assert!(!is_webp("image/webp", &alpha));
+    }
+
+    #[test]
+    fn accepts_only_complete_av1_heif() {
+        for bytes in [
+            include_bytes!("../tests/fixtures/omlx/red-circle.heif").as_slice(),
+            include_bytes!("../tests/fixtures/omlx/blue-squares.heif").as_slice(),
+            PLACEHOLDER_HEIF,
+        ] {
+            assert!(is_heif("image/heif", bytes));
+            assert!(!is_heif("image/heic", bytes));
+            assert!(!is_heif("image/avif", bytes));
+            for end in 0..bytes.len() {
+                assert!(!is_heif("image/heif", &bytes[..end]));
+            }
+            let mut trailing = bytes.to_vec();
+            trailing.push(0);
+            assert!(!is_heif("image/heif", &trailing));
+        }
+        let replace = |from: &[u8], to: &[u8]| {
+            let mut bytes = PLACEHOLDER_HEIF.to_vec();
+            let at = bytes.windows(4).position(|window| window == from).unwrap();
+            bytes[at..at + 4].copy_from_slice(to);
+            bytes
+        };
+        // HEVC primary item, HEIC brand, missing mif1, and another primary item.
+        assert!(!is_heif("image/heif", &replace(b"av01", b"hvc1")));
+        assert!(!is_heif("image/heif", &replace(b"avif", b"heic")));
+        assert!(!is_heif("image/heif", &replace(b"mif1", b"miaf")));
+        let mut other = PLACEHOLDER_HEIF.to_vec();
+        other[45] = 2;
+        assert!(!is_heif("image/heif", &other));
+        // An empty media data box carries no image.
+        let mut empty = PLACEHOLDER_HEIF[..PLACEHOLDER_HEIF.len() - 1].to_vec();
+        let size = empty.len() - 5;
+        empty[size] = 8;
+        assert!(!is_heif("image/heif", &empty));
     }
 }

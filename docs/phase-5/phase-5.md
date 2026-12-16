@@ -36,3 +36,9 @@ Add a local oMLX connector with model discovery and text generation. Use port 81
 Status: Done
 
 Qualify and publish the Phase 4 and Phase 5 work as `v5.0.0`. [Overview](milestone-03-v5-release-overview.md) · [Architecture](milestone-03-v5-release-architecture.md)
+
+### P5-M4 — oMLX image input
+
+Status: Done
+
+Send PNG, JPEG, WebP, and AV1 HEIF images to the qualified oMLX model through the public client. [Overview](milestone-04-omlx-image-input-overview.md)

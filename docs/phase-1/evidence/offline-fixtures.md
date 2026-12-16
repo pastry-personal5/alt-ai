@@ -124,7 +124,7 @@ The Claude terminal table combines sanitized observed frames and synthetic test 
 
 ### oMLX Chat Completions
 
-The loopback fixtures exercise the built-in connector through the public client. They cover credentialed discovery and inspection, rejected endpoints, proxy and redirect suppression, model and version checks before chat, tools-off framing, SSE fragmentation and reconciliation, request and record limits, secret redaction, and disconnect cancellation. An unqualified image request produces no chat request.
+The loopback fixtures exercise the built-in connector through the public client. They cover credentialed discovery and inspection, rejected endpoints, proxy and redirect suppression, model and version checks before chat, tools-off framing, SSE fragmentation and reconciliation, request and record limits, secret redaction, and disconnect cancellation. Image fixtures send PNG, JPEG, WebP, and AV1 HEIF as data URLs on the qualified version and model. Another version, catalog type, layout, or container, or an encoded body over the request limit, produces no chat request. [HEIF container checks](../../../src/media.rs)
 
 Readiness fixtures exercise a stalled health route, an unavailable inference credential, and an empty version. Stream fixtures verify that trailing data or a response left open after `[DONE]` keeps the outcome uncertain. Record and wire limits count raw CRLF bytes in SSE events. [oMLX fixtures](../../../src/connector/omlx/tests.rs)
 
