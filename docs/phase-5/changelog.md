@@ -6,6 +6,7 @@ Records owner decisions and plan changes for Phase 5.
 
 ## Entries
 
+- 2026-12-17 — Completed P5-M3. The project owner approved publication, and v5.0.0 was published from commit `5e47cba` with a verified archive. Phase 5 stays open until the owner approves closing it. [Verification record](milestone-03-v5-release-overview.md#verification-record)
 - 2026-12-17 — The project owner requested P5-M3 to release `v5.0.0`. The API changes since `v2.0.0` are additive. [Milestone plan](milestone-03-v5-release-overview.md)
 - 2026-12-17 — Updated oMLX readiness to retain catalog and version observations when health stalls. Stream completion now requires a clean end to the HTTP response after `[DONE]`. [P5-M2 implementation review](../archive/milestone-02-omlx-connector-overview.md#implementation-review-follow-up)
 - 2026-12-17 — Added a per-request oMLX thinking override and verified both settings on the reference model. [P5-M2 follow-up](../archive/milestone-02-omlx-connector-overview.md#per-request-thinking-follow-up)

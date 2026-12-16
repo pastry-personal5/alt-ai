@@ -33,6 +33,6 @@ Add a local oMLX connector with model discovery and text generation. Use port 81
 
 ### P5-M3 — v5.0.0 release
 
-Status: Active
+Status: Done
 
 Qualify and publish the Phase 4 and Phase 5 work as `v5.0.0`. [Overview](milestone-03-v5-release-overview.md) · [Architecture](milestone-03-v5-release-architecture.md)
