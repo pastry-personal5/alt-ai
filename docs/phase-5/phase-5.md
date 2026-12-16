@@ -24,3 +24,9 @@ Test native HEIF and HEIC image input, verify JPEG compatibility, and record for
 Status: Done
 
 Add a local oMLX connector with model discovery and text generation. Use port 8196 by default and record which image inputs qualify. [Overview](../archive/milestone-02-omlx-connector-overview.md) · [Architecture](../archive/milestone-02-omlx-connector-architecture.md)
+
+#### Connector names documentation follow-up
+
+- [x] Verify all six production `ConnectorId` values and seven `ConnectorConfig` mappings against the Rust definitions. [Connector names](../connector-names.md)
+- [x] Verify the documentation index entry and reference links.
+- [x] Pass the standard Cargo gate. Formatting and Clippy passed, and all 255 default tests passed with loopback access.

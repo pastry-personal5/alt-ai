@@ -9,6 +9,7 @@ Find current support, architecture, and implementation plans here. See [AGENTS.m
 | Doc | What it covers |
 |---|---|
 | [User guide](user-guide.md) | Connector setup, text and streaming examples, caveats, and security warnings. |
+| [Canonical connector names](connector-names.md) | Built-in connector names, Rust IDs, and configuration variants. |
 | [Troubleshooting guide](troubleshooting-guide.md) | Readiness, configuration errors, request failures, and streaming diagnostics. |
 | [v1.0.0 release notes](releases/v1.0.0.md) | v1.0.0 release notes covering highlights, tested configurations, install, limitations, and verification. |
 | [v1.2.0 release notes](releases/v1.2.0.md) | v1.2.0 release notes covering breaking change, new profiles, tested configurations, install, and verification. |
