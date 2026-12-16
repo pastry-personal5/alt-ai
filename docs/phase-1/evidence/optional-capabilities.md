@@ -2,7 +2,7 @@
 
 Status: Active
 
-Records public connector checks for optional capabilities on the reference host and the scope that can ship. The [live tests](../../../src/runtime/tests/optional_live.rs) use synthetic content and disposable workspaces. The owner authorized up to 90 inference attempts per remote provider, using GPT-5.6-Luna and Sonnet 4.6, plus local Ollama.
+Records the Phase 1 native-session and optional capability checks on the reference host. See the [support matrix](README.md#optional-capability-evidence) for later qualifications. The [live tests](../../../src/runtime/tests/optional_live.rs) use synthetic content and disposable workspaces. The owner authorized up to 90 inference attempts per remote provider, using GPT-5.6-Luna and Sonnet 4.6, plus local Ollama.
 
 ## Qualified scope
 
@@ -13,7 +13,7 @@ Records public connector checks for optional capabilities on the reference host 
 | Same Codex scope with provider retention explicitly allowed | Retained text and compaction | A fresh thread remembered a synthetic marker after a new-process resume and after confirmed compaction. Clear created an isolated conversation. A separate retained turn reconciled a cancellation request after a streamed delta and completed cleanup. |
 | Ollama `0.40.3` at `http://127.0.0.1:8186`, `qwen3.6:35b-a3b`, no credential | One user message with text followed by one PNG | Both synthetic colors tracked the corresponding pixels through the connector, with successful terminals. This supersedes the earlier PNG rejection for the reference scope. |
 
-Codex starts a retained thread on first send because a zero-turn thread ID could not be resumed in a new process. The adapter applies the same effective model, workspace, approval, sandbox, hooks, remote control, and MCP checks to retained start and resume. Compaction requires the matching turn to complete and a completed `contextCompaction` item on that turn. Provider-reported cumulative usage is omitted on retained turns.
+Codex starts a retained thread on first send because a zero-turn thread ID could not be resumed in a new process. The connector applies the same effective model, workspace, approval, sandbox, hooks, remote control, and MCP checks to retained start and resume. Compaction requires the matching turn to complete and a completed `contextCompaction` item on that turn. Provider-reported cumulative usage is omitted on retained turns.
 
 Ollama image encoding uses the native per-message image array and restricts layout to the qualified text-then-PNG shape. Codex sends ordered inline image parts. Each route bounds the encoded request before dispatch. The Codex structured value comes from the completed final assistant item and is validated locally without external schema retrieval.
 

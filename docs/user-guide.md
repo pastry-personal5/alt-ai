@@ -8,10 +8,12 @@ Configure alt-ai in a Rust application, submit a text request, and handle stream
 
 | Connector | Available in this checkout |
 |---|---|
-| Ollama | Native HTTP chat with one-shot text and streaming. Pass conversation history as ordered system, user, and assistant messages. |
+| Ollama chat | One-shot text and streaming over HTTP. Pass conversation history as ordered system, user, and assistant messages. |
+| Ollama local-only | Non-streaming generation and model warm-up on a cloud-disabled loopback server. See [local Ollama setup](#local-ollama-warm-up-and-jpeg). |
 | Codex | App Server with one-shot text and streaming. Use user-role text messages. Cached web search and read-only filesystem access are opt-in. |
 | Claude Code | Print mode with one-shot text, streaming, and cancellation that Claude confirms through its interrupt result. Use user-role text messages and keep `allowed_tools` empty. |
-| Qwen Code | Stock ACP with one-shot text, streaming, and cancellation. Use user-role text messages and an empty alt-ai `allowed_tools` set. Qwen Code applies its own tool permissions. |
+| Qwen Code ACP | One-shot text, streaming, and cancellation. Use user-role text messages and an empty alt-ai `allowed_tools` set. Qwen Code applies its own tool permissions. |
+| Qwen Code headless | Isolated one-shot text or schema output on the pinned literal build. See [Qwen setup](#configure-qwen-code). |
 
 See the [support matrix](phase-1/evidence/README.md) for qualification and tested versions and the [product scope](product-scope.md) for the reference platform.
 
@@ -64,7 +66,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 `check()` probes the profile's default model without running inference. A stage can remain `Unknown` even when a request works. See the [readiness table](troubleshooting-guide.md#readiness-and-configuration) for how to interpret the report.
 
-For a credentialed Ollama endpoint, set `credential` to a non-secret `CredentialRef` and create the client with `Client::with_credentials` and your application's `CredentialResolver`. The resolver is called once per credentialed check or admitted operation. Use a literal loopback IP in the endpoint, such as `127.0.0.1` or `[::1]`.
+For a credentialed Ollama endpoint, set `credential` to a non-secret `CredentialRef` and create the client with `Client::with_credentials` and your application's `CredentialResolver`. The client resolves the reference once per credentialed readiness check, capability inspection, model listing, or admitted operation. Use a literal loopback IP in the endpoint, such as `127.0.0.1` or `[::1]`.
 
 ### Local Ollama warm-up and JPEG
 
@@ -122,13 +124,13 @@ Keep a client alive across requests to benefit from Codex worker reuse. Each one
 
 Sign in with Claude Code on the same macOS account as your application. Set `Profile::config` to `ConnectorConfig::Claude(cli.into())`, where `cli` is a `CliConfig`. This builds a tools-off `ClaudeConfig`. Supply the trusted Claude executable, absolute search directories and login home, the workspace, and an available model such as `sonnet`. Set `CliConfig::environment["USER"]` to the short account name for that login home. The connector clears the child environment before applying its own values and the allowed caller entries. Leave `credential` unset and use `CliPolicy::default()` for tools-off text. Leave `CLAUDE_CONFIG_DIR` unset for the default login location.
 
-Use the same `check()` and `run()` calls as in the Ollama example. Readiness checks the CLI version and login without sending a prompt. Each turn joins user-role text messages with a blank line and sends them on stdin. Empty or whitespace-only prompts, leading slash commands, and prompts containing `@` return `InvalidRequest` before submission. The joined prompt must fit both the profile's request limit and the 10 MiB stdin cap.
+Use the same `check()` and `run()` calls as in the Ollama example. Readiness checks the CLI version and login without sending a prompt. Each turn joins user-role text messages with a blank line and sends them on stdin. Empty or whitespace-only prompts return `InvalidRequest`. The default profile also rejects leading slash commands. The joined prompt must fit both the profile's request limit and the 10 MiB stdin cap.
 
 Claude suppresses user and workspace customizations for this launch. Treat administrator-managed Claude policy as part of the trusted CLI configuration because it can still apply. [Claude Code hook settings](https://code.claude.com/docs/en/hooks#disable-or-remove-hooks).
 
-The tools-off profile forwards `@` literally on Claude Code 2.1.334 and 2.1.348 with file mentions disabled. With a different CLI version, it withholds prompts containing `@` before dispatch. Managed profiles keep their separate `prompt_commands` opt-in.
+The tools-off profile forwards `@` as literal text on Claude Code 2.1.334 and 2.1.348. On other versions, the operation withholds the prompt and reports `ToolUnavailable`. With managed tools enabled, an `@` prompt requires the `prompt_commands` opt-in.
 
-Two opt-ins exist; read the [security warnings](#security-warnings) first.
+Review the [security warnings](#security-warnings) before enabling either opt-in.
 
 - **`ClaudeConfig::managed_tools`** lets Claude's managed policy choose the tools and run its hooks. User, project, and MCP configuration stay suppressed. `allowed_tools` must stay empty, and the workspace must not contain or sit inside the Claude login directory. `Event::Tool` reports the tools Claude registered. `check()` reports `tools: Unknown`.
 - **`ClaudeConfig::prompt_commands`** requires `managed_tools`. It forwards `@` file mentions and leading slash commands to Claude. Empty prompts are still rejected. If Claude reports that a command is unavailable in print mode, the operation returns `Rejected` with `PromptCommandUnavailable`.
@@ -141,7 +143,7 @@ Configure a model in Qwen Code using the same account that will run your applica
 
 Use `check()` to verify that ACP initializes. Authentication, model and inference readiness, and tool availability remain `Unknown`. On submission, the connector verifies the session's effective model and approval mode. It joins user-role text messages with a blank line and rejects a leading slash command. Read the [Qwen tool warning](#security-warnings) before submitting prompts.
 
-The Qwen headless route, qualified in P1-M9 for GU, uses `ConnectorConfig::QwenHeadless` for isolated one-shot text or schema results. It uses Qwen's own login, requires an empty tool allowlist and disables recording. Build the separate `0.28.4-alt-ai-literal.1` executable from the reference macOS arm64 portable distribution and point `CliConfig::executable` at its `bin/qwen` launcher. The connector withholds prompts when the build check fails. Follow the [qualification record](phase-1/evidence/qwen-code.md#headless-fallback-evaluation) for acceptance evidence.
+The Qwen headless profile uses `ConnectorConfig::QwenHeadless` for isolated one-shot text or schema results. It uses Qwen's own login, requires an empty tool allowlist and disables recording. Build the separate `0.28.4-alt-ai-literal.1` executable from the reference macOS arm64 portable distribution and point `CliConfig::executable` at its `bin/qwen` launcher. The connector withholds prompts when the build check fails. Follow the [qualification record](phase-1/evidence/qwen-code.md#headless-fallback-evaluation) for acceptance evidence.
 
 ```sh
 python3 scripts/build-qwen-literal.py /path/to/qwen-code-0.28.4 /path/to/new-qwen-literal
@@ -175,35 +177,49 @@ Claude Code requires a matching result, a complete stream, and a zero exit code 
 
 ## List and choose models
 
-`Client::list_models` returns the models a profile's connector reports and the reasoning levels each accepts. It sends no prompt and, like `check`, runs within the profile's startup limit. Pass `ModelInfo::model` unchanged through `Request::model`. Profile defaults, request overrides and session pins must be nonblank and contain no NUL byte. Set a selectable reasoning level through the corresponding settings struct.
+Call `client.list_models(&profile).await` to get the model IDs, optional display names, and reasoning choices reported by the connector. Listing sends no prompt and runs within `Limits::startup`.
+
+Pass `ModelInfo::model` as returned in `Request::model` for a one-shot turn or in `SessionOptions::model` when opening a supported retained session. Model IDs must be nonblank and contain no NUL bytes. Use `Client::capabilities` to check optional features for a model before submitting a request.
+
+For Claude Code, this example looks up the model ID selected by the user and sets low effort if the CLI reports it for that model. Leaving `reasoning_effort` unset lets Claude choose its default.
 
 ```rust
-use alt_ai::{CodexOptions, ModelInfo, ModelReasoning, ProviderOptions, Request};
+use alt_ai::{
+    ClaudeOptions, ClaudeReasoningEffort, Client, Error, ModelReasoning, Profile,
+    ProviderOptions, Request,
+};
 
-fn codex_request(choice: &ModelInfo) -> Request {
-    let mut settings = CodexOptions::default();
-    settings.reasoning_effort = match &choice.reasoning {
-        ModelReasoning::Codex { supported, default, .. } => {
-            default.or(supported.first().copied())
-        }
-        _ => None,
+async fn claude_request(
+    client: &Client,
+    profile: &Profile,
+    selected_model: &str,
+) -> Result<Option<Request>, Error> {
+    let models = client.list_models(profile).await?;
+    let Some(choice) = models.into_iter().find(|entry| entry.model == selected_model) else {
+        return Ok(None);
     };
-    Request {
-        model: Some(choice.model.clone()),
-        options: ProviderOptions::Codex(settings),
-        ..Request::text("Hello")
+    let mut settings = ClaudeOptions::default();
+    if let ModelReasoning::Claude { supported } = &choice.reasoning {
+        if supported.contains(&ClaudeReasoningEffort::Low) {
+            settings.reasoning_effort = Some(ClaudeReasoningEffort::Low);
+        }
     }
+    Ok(Some(Request {
+        model: Some(choice.model),
+        options: ProviderOptions::Claude(settings),
+        ..Request::text("Hello")
+    }))
 }
 ```
 
 | Connector | Models | Reasoning levels | Live-tested |
 |---|---|---|---|
 | Codex | App Server `model/list` | `ModelReasoning::Codex`. The `display_only` field contains reported levels such as `max` and `ultra` that have no selectable variant. | Codex 0.172.0 and 0.178.0 |
-| Claude Code | The CLI's `initialize` response. The `default` picker entry is left out. | `ModelReasoning::Claude`. Empty for models without an effort setting. | Claude Code 2.1.340 (listing) |
-| Qwen Code ACP | `availableModels` from a new ACP session, as bare model IDs. IDs with a provider suffix other than `(openai-responses)` are left out, because the connector can't select them. If the list is empty, check that the Qwen configuration defines its models under `openai-responses`. | `Unreported`. Qwen has no reasoning setting. | Qwen Code 0.29.4 |
+| Claude Code | The CLI's `initialize` response supplies model IDs and aliases. alt-ai skips the `default` picker entry. | `ModelReasoning::Claude`. An empty `supported` list means the response supplied no effort choices that alt-ai can select. | [Claude Code 2.1.348](phase-1/evidence/claude-code.md#model-listing) |
+| Qwen Code ACP | `availableModels` from a new ACP session, as bare model IDs. IDs with a provider suffix other than `(openai-responses)` are left out, because the connector can't select them. If the list is empty, check that the Qwen configuration defines its models under `openai-responses`. | `Unreported`. The connector exposes no reasoning option. | Qwen Code 0.29.4 |
 | Ollama | `/api/tags` | `Unreported`. Use `think` in `ProviderOptions::Ollama`. | Ollama 0.40.3 |
 
-Qwen headless and local-only Ollama profiles return `Error::ModelListUnavailable`, as does a provider that fails to answer.
+Qwen headless and local-only Ollama profiles return `Error::ModelListUnavailable`. A failed discovery call or startup timeout can also return that error. See [troubleshooting](troubleshooting-guide.md#readiness-and-configuration).
 
 ## Inspect before sending
 
@@ -253,20 +269,19 @@ The [private draft example](../tests/private_draft.rs) uses these calls to keep 
 
 ## Optional capabilities
 
-Use `Client::check`, [`Client::capabilities`](#inspect-before-sending) and the [support matrix](phase-1/evidence/README.md#optional-capability-evidence) to select a qualified profile. Submission checks the selected model, session mode, and ordered request shape against scoped evidence. `CapabilityCombinationUnavailable` identifies the requested features when their combination lacks proof. `Part::png` and `Part::jpeg` check their containers. The connector still applies its qualification and shape rules. `check()` runs no live cancellation probe, so it reports `Capability::Cancellation` as `Unknown` on every connector. See the [Cancellation column](phase-1/evidence/README.md#built-in-connector-support) for live evidence.
+Use `Client::check`, [`Client::capabilities`](#inspect-before-sending) and the [support matrix](phase-1/evidence/README.md#optional-capability-evidence) to select a qualified profile. Submission checks the selected model, session mode, and ordered request shape against scoped evidence. `CapabilityCombinationUnavailable` identifies the requested features when their combination lacks proof. `Part::png` and `Part::jpeg` check their containers. The connector still applies its qualification and shape rules. `check()` reports cancellation support as `Unknown` because it runs no cancellation probe. See the [Cancellation column](phase-1/evidence/README.md#built-in-connector-support) for live evidence.
 
 - **Schema output.** Set `Request::output` to `OutputMode::JsonSchema`. Read `Outcome::structured` after completion. A missing or invalid final value fails the output contract, even when the provider reports completion.
 - **PNG input.** Add caller-owned bytes in `Part::Image` with `media_type` set to `image/png`. On the reference Ollama endpoint, supply one user message with text followed by one image. The selected model must report `vision` in `/api/show` at admission and again before dispatch. Codex carries an inline image part in message order. The connector checks the PNG container and encoded request size before dispatch.
 - **PNG with schema output on Codex.** Use App Server `0.172.0` or `0.178.0`, `gpt-5.6-luna`, tools and filesystem MCP off, and `CodexOptions` with `Some(ReasoningEffort::Low)`. Send one user message with one text part followed by one PNG, and set `Request::output` to `OutputMode::JsonSchema`. Set the same options on `RequestShape` when checking support. The combined scope is one-shot only.
 - **Retained Codex sessions.** Enable `CliPolicy::allow_persistence` and call `start_session` with `SessionOptions { persistent: true, model: None }`. The first `Session::run` request creates the provider thread. Later requests reload it in a new process. Use `Client::resume_session` with the same client or one of its clones. Use `SessionOptions::model` to pin a different model at creation. Handles are in memory and bound to the original profile default and to the pinned model. Turn requests inherit that pin and reject a conflicting choice before contacting the provider. Call `compact` on a session that has received a turn. `clear` returns a fresh conversation and the provider retains the previous conversation under its policy.
-
 - **Retained Qwen ACP sessions.** Use stock Qwen Code `0.29.4` with an unambiguous `qwen3.6:35b-a3b` model on the `openai-responses` route and both persistence opt-ins, as for Codex. This was verified against local Ollama. Qwen stores the conversation and reloads it in a fresh process with default approvals. Keep the same profile and client or clone to resume. One-shot calls keep recording off. `clear` starts a new conversation, and Qwen retains recordings in its configuration directory. The qualified Qwen mode supports text only.
 - **Timing experiments.** The Codex retained-worker prototype and isolated Claude resume experiments are outside the qualified scope. Ollama local-only callers can set thinking explicitly for the workload. [Experiment findings](archive/phases/phase-2/milestone-04-capability-experiments-findings.md).
 
 ## Caveats
 
 - For one-shot requests, include the context the turn needs. Ollama accepts ordered system, user and assistant messages. The CLI profiles take user-role input. Native session handles last for the lifetime of their client and its clones.
-- Set the model through `Request::model` and generation settings through the matching `ProviderOptions` variant. The provider validates a bare model ID. Settings intended for a different provider still return `InvalidRequest`. Profile `Limits` bound admission, time, and data sizes. The wall, stop, and cleanup budgets in `RequestLimits` must fit within the profile ceilings.
+- Set the model through `Request::model` and generation settings through the matching `ProviderOptions` variant. Use the model ID expected by the connector. Options for a different provider return `InvalidRequest`. Profile `Limits` bound admission, time, and data sizes. The wall, stop, and cleanup budgets in `RequestLimits` must fit within the profile ceilings.
 - To set Claude effort explicitly, assign `Some(ClaudeReasoningEffort::Low)` to `ClaudeOptions::reasoning_effort` and wrap the settings in `ProviderOptions::Claude`. Omission uses the provider default. Ollama chat distinguishes omitted thinking from `Some(false)` and `Some(true)`.
 - The caller handles rate-limit retry scheduling. Check for provider work or side effects before retrying an `Uncertain` outcome. Inspect diagnostics even on `Completed`, since a denied tool can leave the answer missing information.
 
@@ -355,7 +370,6 @@ fn caption(jpeg: Vec<u8>) -> Result<Request, Error> {
 | `CodexProfileConfig`, `OllamaProfileConfig`, `TurnLimits` | `CodexConfig`, `OllamaConfig`, `RequestLimits` |
 | `Error::AdapterUnavailable` | `Error::ConnectorUnavailable` |
 
-
 `ConnectorId` retains the existing built-in variants. The `transport` field in `CheckReport` still reports transport compatibility. Outcome debug output and operation tracing use the `connector` label for connector provenance.
 
 Use a wildcard arm when matching a non-exhaustive enum from an application. This applies to `Provider`, `ConnectorId`, `ConnectorConfig`, `ProviderOptions`, `ClaudeReasoningEffort`, `ReasoningEffort`, `ModelReasoning`, `Capability`, `Diagnostic`, `Error`, `Event`, `ToolStatus`, and `FinalStatus`.
@@ -379,7 +393,7 @@ fn connector_label(id: ConnectorId) -> &'static str {
 
 - **Ollama traffic is plain HTTP.** Use loopback or another trusted deployment that you control. Prompts and responses to a non-loopback endpoint travel unencrypted. Bearer credentials go only to literal loopback IPs. The client disables redirects and environment proxies. A local endpoint can still forward or retain data, so verify where it sends requests before providing private content.
 - **CLI configuration runs with access to the CLI's own login.** Keep executable paths, search directories, provider state, and environment additions under application control. Leave CLI `credential` unset and keep secrets out of environment additions and prompts. Avoid letting an untrusted user or model choose profiles, endpoints, workspaces, or tool permissions.
-- **The environment check is a blocklist, not an allowlist.** alt-ai rejects variable names that are empty or contain `=` or a NUL byte, as well as known credential, policy, and code-loading names and `NODE_TLS_REJECT_UNAUTHORIZED`. The blocked names differ by connector. Other variables can still change where a CLI connects or which servers it trusts, such as proxy settings (`HTTPS_PROXY`), CA bundles (`NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`), and provider base-URL variables. Depending on the CLI, these can route prompts, output, and its login credentials through another server. Add only the variables you need, with values your application controls.
+- **Keep CLI environment additions under application control.** alt-ai rejects variable names that are empty or contain `=` or a NUL byte, as well as known credential, policy, and code-loading names and `NODE_TLS_REJECT_UNAUTHORIZED`. The blocked names differ by connector. Other variables can still change where a CLI connects or which servers it trusts, such as proxy settings (`HTTPS_PROXY`), CA bundles (`NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`), and provider base-URL variables. Depending on the CLI, these can route prompts, output, and its login credentials through another server. Add only the variables you need, with values your application controls.
 - **Protect the CLI executables.** alt-ai rejects an executable that group or other users can write, judging a symlink by its target. This also applies to the Codex filesystem server. It doesn't check who owns the file or who can write to its directory. Anyone who can modify the executable, its directory, a directory in `search_path`, or the Codex filesystem server can run code with your application's account and the CLI's login. Keep these files and directories writable only by that account or an administrator. `scripts/build-qwen-literal.py` checks only the release manifest and the two files it patches, so download the Qwen Code distribution from a source you trust.
 - **Qwen Code can use its own tools even when alt-ai’s `allowed_tools` is empty.** Qwen’s default approval policy governs these calls. Qwen can read files outside the workspace without asking your application and may modify files, run commands, or access the network with the launching account’s permissions. The workspace sets the starting directory. Safe mode limits customizations. Use a dedicated low-privilege account or an isolated environment for untrusted inputs.
 - **Claude Code `managed_tools` opt-in.** When enabled, Claude Code's managed policy controls tools, permissions, and hooks. An empty alt-ai `allowed_tools` set in this mode places no additional limit on Claude's tools. The effective Claude policy may permit reads and writes outside the workspace, network access, and commands or hooks running with the launching account's access. Tool or hook activity can disclose data or change files before an operation completes. Cancellation cannot undo those effects. Enable this mode only with trusted Claude settings and hooks. Keep the default tools-off profile for untrusted inputs, or use an isolated, low-privilege account if the workload requires tools. `prompt_commands` additionally lets prompt text pull in files through `@` mentions and run slash commands. [P1-M14](phase-1/milestone-14-claude-managed-tools-overview.md).

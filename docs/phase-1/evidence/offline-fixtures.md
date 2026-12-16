@@ -20,7 +20,7 @@ These probes cover prior integrations, selected framing, and the scheduling beha
 | Fixture | Acceptance test | Expected outcome |
 |---|---|---|
 | `scripted-one-shot` | [`completes_one_shot_through_public_api`](../../../src/runtime/tests.rs) | `run` accepts a valid request, delivers ordered text, and returns a completed outcome with operation and profile provenance. The final result is also available when the caller never takes the stream. |
-| `invalid-request`, `adapter-unavailable` | [`rejects_before_returning_operation`](../../../src/runtime/tests.rs) | Invalid input or an unavailable built-in connector returns a typed submission error without dispatch. Failures after the caller receives a handle are reported through its final outcome. |
+| `invalid-request`, `connector-unavailable` | [`rejects_before_returning_operation`](../../../src/runtime/tests.rs) | Invalid input or an unavailable built-in connector returns a typed submission error without dispatch. Failures after the caller receives a handle are reported through its final outcome. |
 | `split-utf8-record` | [`decodes_records_across_reads`](../../../src/transport/tests.rs) | Splitting within a multibyte character, record, or delimiter still yields ordered events. Exercise each selected wire framing. |
 | `additive-event` | [`tolerates_additive_fields_and_events`](../../../src/runtime/tests.rs) | Unknown fields and notifications leave correlation and the known terminal outcome intact. |
 | `handshake-only`, `model-override-outside-scope` | [`keeps_readiness_and_capability_evidence_scoped`](../../../src/runtime/tests.rs) | A handshake can verify compatibility while inference is unknown. A model override outside verified optional-capability scope fails before turn dispatch. |
@@ -124,12 +124,21 @@ The Claude terminal table combines sanitized observed frames and synthetic test 
 
 The local Ollama fixtures verify literal loopback address validation, separate warm-up and caption requests, exact JPEG bytes and generation settings, pre-dispatch checks for version and model digest changes, typed HTTP and terminal failures, and cumulative non-streaming reply limits. [Ollama tests](../../../src/connector/ollama/tests.rs)
 
+## Model discovery cases
+
+| Connector | Offline evidence |
+|---|---|
+| Claude Code | `claude_lists_models_from_initialize_without_a_prompt` in [Claude tests](../../../src/connector/claude/tests.rs). |
+| Codex | `codex_lists_models_without_the_catalog_or_a_turn` in [Codex tests](../../../src/connector/codex/tests.rs). |
+| Qwen Code | `lists_available_models_from_a_new_session_without_a_prompt` and `headless_qwen_cannot_list_models` in [Qwen tests](../../../src/connector/qwen/tests.rs). |
+| Ollama | `lists_tagged_models_without_reasoning_levels` and `model_list_fails_on_an_error_status` in [Ollama tests](../../../src/connector/ollama/tests.rs). |
+
 ## P2-M2 model selection cases
 
 | Coverage | Evidence |
 |---|---|
 | Qualified override under an unqualified default, and the reverse rejected without a turn | `codex_png_uses_selected_model_and_never_borrows_schema_evidence` and `codex_schema_validates_the_completed_item_independently_of_streamed_text` in [Codex tests](../../../src/connector/codex/tests.rs), `schema_admission_is_scoped_and_final_output_is_validated` in [Claude tests](../../../src/connector/claude/tests.rs), `schema_requires_the_correlated_result_and_local_validation` in [Qwen headless tests](../../../src/connector/qwen/headless/tests.rs) and `qualifies_selected_png_model_and_rechecks_the_endpoint` in [Ollama loopback tests](../../../src/connector/ollama/tests.rs). |
-| Shared admission, ordered parts, ambiguous or expired rows, changed queued observation, model and provider validation | `optional_preflight_respects_admission_capacity`, `optional_evidence_requires_an_exact_unambiguous_mode_and_feature_set`, `rechecks_optional_evidence_after_waiting_in_queue` and `rejects_invalid_model_choices_and_wrong_provider_settings_before_preflight` in [runtime tests](../../../src/runtime/tests.rs). The combined PNG-and-schema row exists only inside the matcher fixture. |
+| Shared admission, ordered parts, ambiguous or expired rows, changed queued observation, model and provider validation | `optional_preflight_respects_admission_capacity`, `optional_evidence_requires_an_exact_unambiguous_mode_and_feature_set`, `rechecks_optional_evidence_after_waiting_in_queue` and `rejects_invalid_model_choices_and_wrong_provider_settings_before_preflight` in [runtime tests](../../../src/runtime/tests.rs). This matcher test uses synthetic evidence. |
 | Post-dispatch model mismatch | `codex_optional_mode_remembers_a_scoped_model_reroute` in [Codex tests](../../../src/connector/codex/tests.rs) retains the actual model and provider terminal and rejects a successful qualified result. The interrupted case retains the last reroute and stays uncertain. The Claude and Qwen schema fixtures above check assistant model changes and missing terminals. `ollama_image_output_requires_a_consistent_reported_model` checks conflicting stream and terminal identities. |
 | Image probe integrity | `qualifies_selected_png_model_and_rechecks_the_endpoint` and `local_jpeg_rejects_contradictory_model_probes` in [Ollama tests](../../../src/connector/ollama/tests.rs) withhold chat after incomplete, changed or contradictory metadata. |
 | Wire boundaries and typed options | `codex_preserves_inline_image_order_and_enforces_the_encoded_limit` and the four Codex effort values in [Codex tests](../../../src/connector/codex/tests.rs), `projects_each_claude_effort_and_keeps_omission` in [Claude tests](../../../src/connector/claude/tests.rs), `acp_bounds_the_encoded_prompt_before_dispatch` in [Qwen ACP tests](../../../src/connector/qwen/tests.rs), and `sends_history_options_and_streams_with_or_without_a_reader`, `validates_ollama_image_layout_and_encoded_body` and `local_warmup_and_jpeg_are_non_streaming_and_preserve_settings` in [Ollama tests](../../../src/connector/ollama/tests.rs). |

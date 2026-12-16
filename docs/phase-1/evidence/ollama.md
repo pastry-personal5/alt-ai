@@ -16,7 +16,7 @@ Direct native `/api/chat` probes used the reference loopback endpoint, `http://1
 | Metadata and missing model (P1-M4 planning) | `/api/show` returned HTTP 200 with a 24,351-byte body for the reference model. For a synthetic missing model, `/api/show` and `/api/chat` each returned HTTP 404 with a JSON object containing a string `error`. An unknown path returned a plain-text 404. Three malformed model names sent to `/api/chat` each returned HTTP 400 with a JSON `error`. These were direct HTTP probes that ran no inference, not library tests. | Observed in one run |
 | Cancellation | The client ended the in-flight response after receiving multiple NDJSON text deltas. The captured prefix contained no terminal frame. | Local delivery stopped. Provider state uncertain. |
 | Structured output | Passing the schema object in `format` returned HTTP `501`, identifying structured output as unavailable. | Disabled for this profile |
-| Image input | `/api/show` advertised vision. A chat request with a generated 32×32 PNG returned a model error that input was unsupported. | Disabled for this profile |
+| Image input | `/api/show` advertised vision. A chat request with a generated 32×32 PNG returned a model error that input was unsupported. | Rejected in this probe. Later qualified in [P1-M7](optional-capabilities.md#qualified-scope). |
 | Native resume, compaction | The route sends caller-owned messages per request. | Unsupported on native chat |
 
 ## P1-M4 connector verification
@@ -24,7 +24,7 @@ Direct native `/api/chat` probes used the reference loopback endpoint, `http://1
 The [opt-in test](../../../tests/ollama_live.rs) passed on 2026-12-01 against Ollama `0.40.3` at `http://127.0.0.1:8186`. It used the `ollama-loopback-r1` profile, reference model `qwen3.6:35b-a3b`, synthetic text, a 15-second startup deadline, a 90-second no-progress deadline, and a 120-second wall deadline.
 
 ```sh
-cargo test --test ollama_live -- --ignored --test-threads=1 --show-output
+cargo test --test ollama_live reference_ollama_connector -- --ignored --test-threads=1 --show-output
 ```
 
 | Check | Observed result |

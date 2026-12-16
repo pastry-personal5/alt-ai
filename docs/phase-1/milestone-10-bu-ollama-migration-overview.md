@@ -40,9 +40,9 @@ The BU baseline through the production adapter on cloud-disabled Ollama 0.40.3 a
 | Item | Identifier |
 |---|---|
 | Clean source revision | `4ef16c2db4acf29c63e0f5ca3469d7ed3791d9e0` |
-| Private archive | [alt-ai-1.2.0.crate](../../target/release-qualification/4ef16c2db4acf29c63e0f5ca3469d7ed3791d9e0/alt-ai-1.2.0.crate) |
+| Private archive | `target/release-qualification/4ef16c2db4acf29c63e0f5ca3469d7ed3791d9e0/alt-ai-1.2.0.crate` (local artifact) |
 | SHA-256 | `0393518c8f7eb07429c82c391e23f189781fb5be5908f1b0cde1bb7a71490a3a` |
-| Source snapshot | [Git bundle](../../target/release-qualification/4ef16c2db4acf29c63e0f5ca3469d7ed3791d9e0/source.bundle) |
+| Source snapshot | `target/release-qualification/4ef16c2db4acf29c63e0f5ca3469d7ed3791d9e0/source.bundle` (local artifact) |
 
 The source passed formatting, offline Clippy, 205 offline tests with 15 ignored, and rustdoc with warnings denied. Cargo verified the 125-file private archive, and the extracted archive passed the same test suite. The independent 1.1.0 consumer compiled against 1.2.0 with its existing public struct literals and enum matches. It passed synthetic loopback readiness, ordered streaming, final and repeated outcome retrieval, and one-shot completion. The archive VCS record matches the candidate revision without a dirty marker.
 

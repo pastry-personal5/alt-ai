@@ -2,7 +2,7 @@
 
 Status: Active
 
-This document specifies the `alt-ai` 1.0.0 library contract and the boundaries between callers, the runtime, and built-in connectors. See the [connector support matrix](phase-1/evidence/README.md) for current availability and the [Phase 1 plan](phase-1/phase-1.md) for remaining work.
+Describes the public library contract and the boundaries between callers, the runtime, and built-in connectors. See the [connector support matrix](phase-1/evidence/README.md) for tested versions and capability scopes.
 
 ## Architectural goals
 
@@ -125,7 +125,7 @@ An operation's final status describes the caller-visible result. Record the prov
 
 A malformed or missing terminal always prevents success. For example, EOF after Codex accepts a turn leaves its outcome uncertain, with the transport failure and turn ID recorded. An Ollama error wire record after HTTP success and partial text establishes a provider failure. A cleanup error is reported alongside the primary result and prevents success if it compromises isolation or output integrity. Cancellation and failure can leave provider state or external effects in place. See the [failure research](research/connector-error-handling-research.md#terminal-handling-and-cancellation).
 
-Every outcome carries an operation ID, provider, connector identity, profile revision, requested model, final status, and sanitized diagnostics. Record model observations as they arrive so an interrupted turn retains the last reported identity. A model mismatch on a qualified turn prevents completion even if a later frame reports the requested model again. Connectors use native IDs for correlation. Preserve partial usage and provider status where available, including on failures.
+An outcome identifies the operation, provider, connector, profile revision, and requested model. It also records final status and sanitized diagnostics. Record model observations as they arrive so an interrupted turn retains the last reported identity. A model mismatch on a qualified turn prevents completion even if a later frame reports the requested model again. Connectors use native IDs for correlation. Preserve partial usage and provider status where available, including on failures.
 
 ## Request lifecycle
 
@@ -163,22 +163,24 @@ Session options can pin a model at creation. The handle binds the original profi
 
 ### Execution and data boundaries
 
-- **CLI launch.** Launch the resolved binary with explicit arguments, working directory, and a child environment built from the profile allowlist and typed settings. Treat prompts and attachments as data. Enforce the profile's effective tool and approval policy, including on resume. Deny approval requests outside policy or whose method is unknown.
+- **CLI launch.** Launch the resolved binary with explicit arguments, working directory, and a cleared child environment populated from the profile's explicit additions and connector settings. Treat prompts and attachments as data. Enforce the profile's effective tool and approval policy, including on resume. Deny approval requests outside policy or whose method is unknown.
 - **CLI tools.** Qwen ACP uses the stock CLI’s built-in tool policy in default approval mode. The [P1-M11 plan](phase-1/milestone-11-qwen-acp-text-architecture.md#launch-and-tool-policy) defines its startup checks and client permission handling. Claude Code runs text with tools off by default. The `managed_tools` opt-in lets Claude's managed policy choose tools and hooks. [P1-M12 disposition](phase-1/milestone-12-cli-tool-qualification-overview.md) · [P1-M14 opt-in](phase-1/milestone-14-claude-managed-tools-overview.md). Runtime tool events expose names and stages. Denials allow the turn to continue with a `ToolDenied` diagnostic. Evidence of execution disallowed by an alt-ai-managed tool policy stops the turn with `ToolViolation`.
 - **Codex processes and MCP.** The connector uses a small warm pool keyed by resolved profile scope and model, with one new ephemeral thread per one-shot turn. It checks policy before dispatch, including configured MCP servers, apps, plugins, hooks, and remote control. A thread can trigger Codex's warm-up before the first poll without sending user input. See the [Codex policy](phase-1/milestone-06-codex-app-server-architecture.md#policy-preparation) for cached web search and the scope of opt-in filesystem access.
-- **HTTP destination.** Version 1.0.0 limits Ollama to HTTP and sends credentials only to literal loopback IPs (see the [endpoint policy](phase-1/milestone-04-ollama-architecture.md#endpoint-and-http-policy)). Normalize the destination before admission and use it for all requests. The Ollama client disables redirects and environment proxies. Resolve a bearer credential once per admitted credentialed operation and once per credentialed readiness check or inspection. Backend routing and retention require separate evidence from the deployment.
+- **HTTP destination.** Ollama uses plain HTTP and sends credentials only to literal loopback IPs. The local-only profile requires a literal loopback origin and has no credential field. See the [endpoint policy](phase-1/milestone-04-ollama-architecture.md#endpoint-and-http-policy). Normalize the destination before admission and use it for all requests. The Ollama client disables redirects and environment proxies. Resolve a bearer credential once per admitted credentialed operation and once per credentialed readiness check, capability inspection, or model listing. Backend routing and retention require separate evidence from the deployment.
 - **Provider data.** Treat frames, model output, and error text as untrusted. Validate correlation and size before routing records. Default diagnostics and metrics omit prompt text, model output, credentials, raw error bodies, account identifiers, and private paths. Use synthetic fixture content and replace sensitive IDs and paths with stable placeholders.
 
 See the [connector security research](research/connector-security-research.md).
 
 ## Connectors and transports
 
-| Provider | Connector protocol | Connector obligations |
+| Connector | Protocol | Terminal and policy checks |
 |---|---|---|
-| Qwen Code | ACP over stdio | Correlate session updates and the original `session/prompt` response. Cancellation is confirmed by that response's stop reason. |
+| Qwen Code ACP | ACP over stdio | Correlate session updates and the original `session/prompt` response. Cancellation is confirmed by that response's stop reason. |
 | Claude Code | Print-mode `stream-json` | Reconcile the matching terminal result with process exit. The built-in connector confirmed a live text interrupt through `aborted_streaming`. A matching local unavailable-command record and zero-turn result can establish rejection for a slash prompt with `prompt_commands`. |
 | Codex | App Server over stdio | Record acceptance from `turn/start` and reconcile using `turn/completed` for the same thread and turn. |
-| Ollama | Native `/api/chat` over HTTP | Use NDJSON for every request, whether or not the caller takes the event stream. Check for a qualifying `done: true` record and errors after HTTP success. A local abort leaves provider state uncertain without server evidence. |
+| Qwen Code headless | Patched headless CLI over stdio | Require the pinned literal build and reconcile its one-shot structured or text output. |
+| Ollama chat | Native `/api/chat` over HTTP | Read NDJSON even when the caller skips the event stream. Check for a qualifying `done: true` record and errors after HTTP success. A local abort leaves provider state uncertain without server evidence. |
+| Ollama local-only | Native `/api/chat` over HTTP | Use non-streaming JSON for warm-up and generation. Validate the terminal, selected model, and local execution fields before completing. |
 
 The [product scope](product-scope.md) defines CLI version eligibility and the same-major exception for proven tool limits. Connector and capability qualification use versioned evidence. See the [connector-specific acceptance and terminal rules](phase-1/milestone-02-architecture-architecture.md#selected-transports).
 
@@ -204,7 +206,7 @@ Live smoke tests on the reference Mac establish provider behavior for the record
 
 ## Dependencies and release scope
 
-Follow the [dependency approval and license rules](../AGENTS.md#dependencies). See the [Ollama dependency record](phase-1/evidence/ollama-dependencies.md) for the approved feature selection. The [product scope](product-scope.md) defines release requirements and downstream migration order. Broader discovery, provider-hosted batching, embeddings, and response reuse remain research topics.
+Follow the [dependency approval and license rules](../AGENTS.md#dependencies). See the [Ollama dependency record](phase-1/evidence/ollama-dependencies.md) for the approved feature selection. The [product scope](product-scope.md) defines release requirements and downstream migration order. Built-in model discovery is connector-specific. Provider-hosted batching, embeddings, and response reuse remain research topics.
 
 ## Source documents
 

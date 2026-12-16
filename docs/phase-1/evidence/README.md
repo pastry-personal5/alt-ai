@@ -2,18 +2,20 @@
 
 Status: Active
 
-This index records the current support of built-in connectors and links to the versioned, sanitized evidence from the reference host. The [product scope](../../product-scope.md) defines the 1.0.0 target.
+Find tested connector versions, profile settings, and feature combinations for this checkout. For a packaged release, use the [release notes and corresponding source tag](../../../README.md#releases).
 
 See [P1-M8 release qualification](../milestone-08-release-qualification-overview.md) for the 1.0.0 candidate and GU handoff.
 
 ## Built-in connector support
 
-| Provider | Connector protocol | Public client qualification | Cancellation |
+| Provider | Connector protocol | Baseline qualification | Cancellation |
 |---|---|---|---|
 | [Ollama](ollama.md#p1-m4-connector-verification) | Native HTTP chat | Ollama `0.40.3`, reference loopback endpoint, `qwen3.6:35b-a3b`. Readiness, one-shot text, and streaming. | Local abort. Provider outcome remains uncertain without a terminal. |
 | [Codex](codex.md#p1-m6-connector-qualification) | App Server over stdio | Codex `0.172.0` with `gpt-5.6-luna`. Readiness, one-shot text, streaming, cached web search, and opt-in read-only filesystem MCP. | Provider-confirmed in the live checks. |
 | [Claude Code](claude-code.md#p1-m14-managed-tools-qualification) | Print-mode stream JSON | Claude Code `2.1.334` with `claude-sonnet-4-6`. Readiness, one-shot text, and streaming with tools off. | Provider-confirmed in the live text check. |
 | [Qwen Code](qwen-code.md#qwen-code-0284-requalification) | Stock ACP over stdio | Qwen Code `0.28.4` with `qwen3.6:35b-a3b`. Readiness, one-shot text, and streaming under Qwen’s default tool policy. | Provider-confirmed through the built-in connector. |
+
+The table records representative baseline runs. See the [optional capability evidence](#optional-capability-evidence) for later versions qualified for specific workloads.
 
 Qwen Code owns permissions for its built-in tools. Qwen profiles with any alt-ai allowed tool fail configuration validation. A successful `Client::check` verifies ACP initialization and leaves authentication, model, inference and tools unknown. The scoped native-session row requires an advertised resume path. See the [user guide warning](../../user-guide.md#security-warnings).
 
@@ -25,6 +27,10 @@ Its live evidence is Claude Code `2.1.334` with `claude-sonnet-4-6`, under the r
 That covers workspace `Read`, text delivery, and cancellation with no tool running. Subagent delegation ends with `ToolViolation`.
 The [release qualification](../milestone-08-release-qualification-overview.md) records the tested `prompt_commands` cases. Claude decides which slash commands are available in print mode.
 [P1-M14 evidence](claude-code.md#p1-m14-managed-tools-qualification).
+
+## Model discovery
+
+The [user guide](../../user-guide.md#list-and-choose-models) maps each connector to its discovery source, reported reasoning choices, and tested version. See the [Phase 2 discovery record](../../archive/phases/phase-2/milestone-01-model-discovery-overview.md#completion-checklist) and the later [Codex](../../archive/phases/phase-4/milestone-01-app-connector-qualification-overview.md#live-evidence) and [Claude Code](claude-code.md#model-listing) checks.
 
 ## Optional capability evidence
 

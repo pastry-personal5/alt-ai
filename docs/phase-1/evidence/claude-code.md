@@ -18,6 +18,17 @@ Initial direct print-mode stream JSON probes used Claude Code `2.1.332` and the 
 | Image input | The earlier `--file` path expected a remote file identifier and session credentials. | Unknown, disabled |
 | Compaction | No qualifying print-mode completion trace was captured. | Unknown, disabled |
 
+## Model listing
+
+On 2026-12-16, `claude_model_list_live` passed on Claude Code `2.1.348` with the tools-off profile configured for `claude-sonnet-4-6`. `Client::list_models` returned selectable entries with effort metadata, skipped the `default` picker entry, and cleaned up the CLI process group. The offline test `claude_lists_models_from_initialize_without_a_prompt` confirms the client sends only the stream-JSON `initialize` control request.
+
+```sh
+ALT_AI_LIVE_CLAUDE="$(command -v claude)" ALT_AI_LIVE_CLAUDE_MODEL=claude-sonnet-4-6 \
+  cargo test --lib claude_model_list_live -- --ignored
+```
+
+Earlier listing evidence for `2.1.340` is in the [model discovery milestone](../../archive/phases/phase-2/milestone-01-model-discovery-overview.md#completion-checklist).
+
 ## P1-M5 launch and readiness
 
 On 2026-12-02, Claude Code `2.1.333` reported its version in a cleared child environment with `PATH`, `HOME`, and `DISABLE_AUTOUPDATER=1`. In that environment, `claude auth status` exited `1` with `loggedIn: false`. Adding `USER` did not change the boolean. The same auth check returned false outside the restricted shell.
@@ -210,9 +221,9 @@ On this host, run these through the `test-runner` subagent: the managed hook blo
 
 ## P1-M9 schema and effort preflight
 
-Claude Code `2.1.334` initialized `claude-sonnet-4-6` on a synthetic print-mode request with `--effort low` and an empty tool inventory. With `--json-schema` added, init listed only `StructuredOutput`. Both variants stopped at authentication with `api_error` and no successful model result. Live qualification remains open.
+Claude Code `2.1.334` initialized `claude-sonnet-4-6` on a synthetic print-mode request with `--effort low` and an empty tool inventory. With `--json-schema` added, init listed only `StructuredOutput`. Both initial variants stopped at authentication with `api_error`.
 
-A separate loopback probe used the same isolated print flags and a synthetic credential. The installed CLI advertised only `StructuredOutput` to the endpoint, sent `output_config.effort: low`, and preserved a synthetic email address and `@missing-fixture.txt` in the request. A follow-up captured the tool proposal and a user tool result with its matching ID. The mock responses yielded either exhausted schema retries or a completed terminal with a null structured value. These runs establish request forwarding and call correlation. The structured result still needs authenticated qualification.
+A separate loopback probe used the same isolated print flags and a synthetic credential. The installed CLI advertised only `StructuredOutput` to the endpoint, sent `output_config.effort: low`, and preserved a synthetic email address and `@missing-fixture.txt` in the request. A follow-up captured the tool proposal and a user tool result with its matching ID. The mock responses yielded either exhausted schema retries or a completed terminal with a null structured value.
 
 A synthetic text request referenced an existing file in the disposable workspace. The outbound request contained both the original `@` reference and the file's sentinel content, despite `--disable-slash-commands` and an empty tool inventory. Typed user messages under `--input-format stream-json` behaved the same. The follow-up on 2.1.334 set `CLAUDE_CODE_DISABLE_FILE_MENTIONS=1` and preserved the email address and both file-reference forms literally, with no sentinel in the outgoing request. The synthetic loopback turn completed. The connector sets this control for isolated prompts containing `@`, withholds those prompts on other CLI versions, and preserves the separate managed opt-in for prompt commands.
 

@@ -8,6 +8,7 @@ How to set up `alt-ai`, validate a change, choose live-test models, and write co
 
 - A stable Rust toolchain with Cargo.
 - The `rustfmt` and `clippy` components (`rustup component add rustfmt clippy` when using rustup).
+- Permission to bind loopback TCP sockets for the local HTTP fixtures.
 
 ```sh
 cargo build                                # build the library
@@ -29,7 +30,7 @@ cargo test
 
 ## Live tests
 
-`cargo test` runs only offline tests. Live suites are opt-in; see the [connector qualification records](phase-1/evidence/README.md) for each suite's setup.
+The default suite uses offline fixtures, including loopback HTTP servers. Live tests are ignored by default. See the [connector evidence](phase-1/evidence/README.md) for opt-in commands and required profiles.
 
 Where possible, run live tests with GPT-5.6-Luna or Sonnet 4.6. Use the one the connector can serve, such as GPT-5.6-Luna for Codex and Sonnet 4.6 for Claude Code. If a connector can serve neither, record the model you used in the test's evidence.
 

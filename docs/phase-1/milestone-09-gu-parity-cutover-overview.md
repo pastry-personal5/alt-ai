@@ -75,9 +75,9 @@ The draft Claude and Qwen work passed formatting, Clippy with warnings denied, a
 | Item | Identifier |
 |---|---|
 | Clean source revision | `c09b956bccfa1e0897d4aa685cc447f13c1449f7` |
-| Private archive | [alt-ai-1.1.0.crate](../../target/release-qualification/c09b956bccfa1e0897d4aa685cc447f13c1449f7/alt-ai-1.1.0.crate) |
+| Private archive | `target/release-qualification/c09b956bccfa1e0897d4aa685cc447f13c1449f7/alt-ai-1.1.0.crate` (local artifact) |
 | SHA-256 | `287afbe1182658a64c02c6a9a2ed54f15cfc5806db19226496d7519dd67a4553` |
-| Source snapshot | [Git bundle](../../target/release-qualification/c09b956bccfa1e0897d4aa685cc447f13c1449f7/source.bundle) |
+| Source snapshot | `target/release-qualification/c09b956bccfa1e0897d4aa685cc447f13c1449f7/source.bundle` (local artifact) |
 
 Formatting, offline Clippy, offline tests, rustdoc with warnings denied, and Cargo package verification passed from the clean candidate. The archive contains 121 files and the extracted archive passed the same offline suite with 199 tests and 15 ignored. An independent consumer compiled all four documented profile constructors and passed synthetic loopback readiness, ordered streaming, one-shot completion, and repeated outcome retrieval against the extracted archive. The [GU cutover record](#gu-cutover-record) uses the digest-checked archive.
 

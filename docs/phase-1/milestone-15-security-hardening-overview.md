@@ -49,9 +49,9 @@ Recorded 2026-12-04 in the [Phase 1 changelog](changelog.md).
 | Item | Identifier |
 |---|---|
 | Clean source revision | `62b9a4863ae9ac9dde0750f8df22a07a45e66b21` |
-| Archive | [alt-ai-1.2.1.crate](../../target/release-qualification/62b9a4863ae9ac9dde0750f8df22a07a45e66b21/alt-ai-1.2.1.crate) |
+| Archive | `target/release-qualification/62b9a4863ae9ac9dde0750f8df22a07a45e66b21/alt-ai-1.2.1.crate` (local artifact) |
 | SHA-256 | `85916ad2b36f7ff87c008dba96f68fd2b09504ea7d65c3cdb6c11a7cf679c3a6` |
-| Source snapshot | [Git bundle](../../target/release-qualification/62b9a4863ae9ac9dde0750f8df22a07a45e66b21/source.bundle) |
+| Source snapshot | `target/release-qualification/62b9a4863ae9ac9dde0750f8df22a07a45e66b21/source.bundle` (local artifact) |
 | Release notes | [v1.2.1](../releases/v1.2.1.md) |
 
 At the release revision, the source passed formatting, Clippy, 206 offline tests with 15 ignored, and rustdoc with warnings denied. Cargo verified the 131-file archive. The extracted archive passed the same offline suite, and its VCS record matches the revision without a dirty marker. No public type changed, so the independent consumer check wasn't repeated.

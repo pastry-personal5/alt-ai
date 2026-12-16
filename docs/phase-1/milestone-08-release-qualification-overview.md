@@ -42,9 +42,9 @@ Requalified on 2026-12-03 on macOS 27.2.1 (26B131), Mac17,7, Apple M5 Max, arm64
 | Item | Identifier |
 |---|---|
 | Clean source revision | `04db35d85b046c7a291967cd723f012f574a16e5` |
-| Private archive | [alt-ai-1.0.0.crate](../../target/release-qualification/04db35d85b046c7a291967cd723f012f574a16e5/alt-ai-1.0.0.crate) |
+| Private archive | `target/release-qualification/04db35d85b046c7a291967cd723f012f574a16e5/alt-ai-1.0.0.crate` (local artifact) |
 | SHA-256 | `f576ca8d99ab86f1fbf7380102686f89e76df4ee217710afc4a6f3c015caf37c` |
-| Source snapshot | [Git bundle](../../target/release-qualification/04db35d85b046c7a291967cd723f012f574a16e5/source.bundle) with complete history and the candidate at `HEAD` |
+| Source snapshot | `target/release-qualification/04db35d85b046c7a291967cd723f012f574a16e5/source.bundle` (local artifact) with complete history and the candidate at `HEAD` |
 
 This candidate supersedes `7eb5c0456fb74502976908d27db5029cc6cff42c`, which was qualified on 2026-12-02 with archive SHA-256 `c3f4696cdb7b694a7fe47187830783606cc47a63ce1cac5aa96bf842ed004bc4`. The new revision adds review fixes only. It removes lint allowances and two unused login-path helpers with their test assertions, rewords one module comment, and corrects documentation links and wording. The release build compiles the same behavior.
 

@@ -10,9 +10,9 @@ Find current support, architecture, and implementation plans here. See [AGENTS.m
 |---|---|
 | [User guide](user-guide.md) | Connector setup, text and streaming examples, caveats, and security warnings. |
 | [Troubleshooting guide](troubleshooting-guide.md) | Readiness, configuration errors, request failures, and streaming diagnostics. |
-| [v1.0.0 release notes](releases/v1.0.0.md) | GitHub release body for v1.0.0: highlights, tested configurations, install, limitations, and verification. |
-| [v1.2.0 release notes](releases/v1.2.0.md) | GitHub release body for v1.2.0: breaking change, new profiles, tested configurations, install, and verification. |
-| [v1.2.1 release notes](releases/v1.2.1.md) | GitHub release body for v1.2.1: CLI profile behavior changes, dependency update, install, and verification. |
+| [v1.0.0 release notes](releases/v1.0.0.md) | v1.0.0 release notes covering highlights, tested configurations, install, limitations, and verification. |
+| [v1.2.0 release notes](releases/v1.2.0.md) | v1.2.0 release notes covering breaking change, new profiles, tested configurations, install, and verification. |
+| [v1.2.1 release notes](releases/v1.2.1.md) | v1.2.1 release notes covering CLI profile behavior changes, dependency update, install, and verification. |
 | [v2.0.0 release notes](releases/v2.0.0.md) | Model selection migration, capability inspection, qualified connector features, and installation. |
 
 ## Project and contributing
@@ -20,9 +20,9 @@ Find current support, architecture, and implementation plans here. See [AGENTS.m
 | Doc | What it covers |
 |---|---|
 | [Glossary](glossary.md) | Terminology for alt-ai code and documentation. |
-| [Product scope](product-scope.md) | Owner decisions on the target platform, 1.0.0 scope, and tool policy. |
-| [architecture.md](architecture.md) | Consolidated 1.0.0 software architecture, public contract, connector boundaries, lifecycle, security, and evidence strategy. |
-| [roadmap.md](roadmap.md) | Phase order and status. |
+| [Product scope](product-scope.md) | Product decisions, reference platform, release scope, and tool policy. |
+| [Architecture](architecture.md) | Public API, module boundaries, request lifecycle, and trust boundaries. |
+| [Roadmap](roadmap.md) | Phase order and status. |
 | [Phase 1 plan](phase-1/phase-1.md) | Milestone order, status, prerequisites, and exit gates. |
 | [Phase 2 plan](archive/phases/phase-2/phase-2.md) | Model discovery, backend capabilities, exit criteria, and milestones. |
 | [Phase 3 plan](archive/phases/phase-3/phase-3.md) | Qualification and publication of v2.0.0. |
@@ -40,7 +40,7 @@ Find current support, architecture, and implementation plans here. See [AGENTS.m
 
 | Doc | What it covers |
 |---|---|
-| [Connector support matrix](phase-1/evidence/README.md) | Built-in support, public connector qualification, and earlier provider probes. |
+| [Connector support matrix](phase-1/evidence/README.md) | Baseline text, model discovery, and optional capability qualification. |
 | [Ollama evidence](phase-1/evidence/ollama.md) | Native chat probes and relevant patterns from the existing local Ollama adapter. |
 | [Ollama dependency evidence](phase-1/evidence/ollama-dependencies.md) | Exact lockfile versions, target features, and license expressions verified for P1-M4. |
 | [Qwen Code evidence](phase-1/evidence/qwen-code.md) | Qwen Code transport probes and capability scope. |
@@ -49,7 +49,7 @@ Find current support, architecture, and implementation plans here. See [AGENTS.m
 | [P1-M7 optional capability evidence](phase-1/evidence/optional-capabilities.md) | Qualified schema, PNG, and retained-session scopes and disabled candidates. |
 | [Offline fixture inventory](phase-1/evidence/offline-fixtures.md) | Deterministic tests and sanitized fixtures for the runtime and connectors. |
 
-## Archived Phase 2 plans and findings
+## Phase 2 plans, findings, and proposals
 
 | Doc | What it covers |
 |---|---|
@@ -67,7 +67,7 @@ Find current support, architecture, and implementation plans here. See [AGENTS.m
 | [P2-M3 prompt injection defenses](research/prompt-injection-defenses.md) | Separate private and public work, constrain actions and test both protection and task completion. |
 | [P2-M4 sessions and inference performance](research/session-retention-and-inference-performance.md) | Retention experiments and paired benchmarks for latency, throughput and recall. |
 
-## Phase 1 milestone plans
+## Phase 1 milestone records
 
 | Doc | What it covers |
 |---|---|
