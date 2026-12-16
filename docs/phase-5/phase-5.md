@@ -2,7 +2,7 @@
 
 Status: Active
 
-Determine native HEIF and HEIC input support, verify the existing JPEG path, and add a qualified local oMLX connector.
+Determine native HEIF and HEIC input support, verify the existing JPEG path, add a qualified local oMLX connector, and release `v5.0.0`.
 
 ## Exit criteria
 
@@ -30,3 +30,9 @@ Add a local oMLX connector with model discovery and text generation. Use port 81
 - [x] Verify all six production `ConnectorId` values and seven `ConnectorConfig` mappings against the Rust definitions. [Connector names](../connector-names.md)
 - [x] Verify the documentation index entry and reference links.
 - [x] Pass the standard Cargo gate. Formatting and Clippy passed, and all 255 default tests passed with loopback access.
+
+### P5-M3 — v5.0.0 release
+
+Status: Planned
+
+Qualify and publish the Phase 4 and Phase 5 work as `v5.0.0`. [Overview](milestone-03-v5-release-overview.md) · [Architecture](milestone-03-v5-release-architecture.md)
