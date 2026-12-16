@@ -81,6 +81,17 @@ impl Part {
             })
             .ok_or(super::Error::InvalidRequest)
     }
+
+    /// Creates an image part after checking the framing of a simple opaque WebP still.
+    pub fn webp(bytes: impl Into<Vec<u8>>) -> Result<Self, super::Error> {
+        let bytes = bytes.into();
+        crate::media::is_webp("image/webp", &bytes)
+            .then_some(Self::Image {
+                media_type: "image/webp".into(),
+                bytes,
+            })
+            .ok_or(super::Error::InvalidRequest)
+    }
 }
 
 /// A caller-owned message.

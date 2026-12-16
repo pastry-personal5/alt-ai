@@ -383,6 +383,71 @@ async fn ollama_local_jpeg_live() {
 }
 
 #[tokio::test]
+#[ignore = "requires a cloud-disabled Ollama server and the installed qualified Qwen manifest"]
+async fn ollama_local_png_and_webp_live() {
+    let endpoint = env::var("ALT_AI_LOCAL_OLLAMA_ENDPOINT").expect("ALT_AI_LOCAL_OLLAMA_ENDPOINT");
+    let profile = Profile {
+        id: "ollama-local-png-and-webp-live".into(),
+        revision: 1,
+        model: "qwen3.6:35b-a3b".into(),
+        config: ConnectorConfig::OllamaLocal { endpoint },
+        limits: Limits {
+            no_progress: Duration::from_secs(90),
+            ..Limits::default()
+        },
+    };
+    let red_png = include_bytes!("../../../tests/fixtures/codex/shape-a.png");
+    let blue_png = include_bytes!("../../../tests/fixtures/codex/shape-b.png");
+    let lossy_webp = include_bytes!("../../../tests/fixtures/ollama/red-circle.webp");
+    let lossless_webp = include_bytes!("../../../tests/fixtures/ollama/blue-squares.webp");
+    let client = Client::new();
+    let report = client.capabilities(&profile, None).await.unwrap();
+    for (image, expected) in [
+        (Part::png(red_png.as_slice()), "red circle 1"),
+        (Part::png(blue_png.as_slice()), "blue square 2"),
+        (Part::webp(lossy_webp.as_slice()), "red circle 1"),
+        (Part::webp(lossless_webp.as_slice()), "blue square 2"),
+    ] {
+        let image = image.unwrap();
+        let Part::Image { media_type, .. } = &image else {
+            unreachable!("image constructors create image parts")
+        };
+        let options =
+            ProviderOptions::OllamaLocal(crate::OllamaLocalOptions::new(8192, 300, false, 40, 0.0));
+        let mut shape = RequestShape::new(
+            OperationShape::OneShot,
+            vec![MessageShape::new(
+                Role::User,
+                vec![
+                    PartShape::Text,
+                    PartShape::Image {
+                        media_type: media_type.clone(),
+                    },
+                ],
+            )],
+        );
+        shape.options = options.clone();
+        assert_eq!(report.support(&shape), Ok(Support::Verified));
+        let mut request = Request::text(
+            "Report the fill color, shape name, and number of shapes. Use lowercase singular words and a number.",
+        );
+        request.options = options;
+        request.messages[0].parts.push(image);
+        let outcome = client
+            .run(profile.clone(), request)
+            .await
+            .unwrap()
+            .result()
+            .await;
+        assert_eq!(outcome.status, FinalStatus::Completed, "{outcome:?}");
+        assert_eq!(outcome.provider_status, Some(FinalStatus::Completed));
+        let model = outcome.effective_model.as_deref().unwrap();
+        assert_eq!(model.strip_suffix(":local").unwrap_or(model), profile.model);
+        assert_eq!(outcome.text.trim().trim_end_matches('.'), expected);
+    }
+}
+
+#[tokio::test]
 #[ignore = "requires Codex App Server login and uses one low-effort live turn"]
 async fn codex_model_list_and_selection_live() {
     let dirs = FixtureDirs::new();

@@ -9,7 +9,7 @@ Configure alt-ai in a Rust application, submit a text request, and handle stream
 | Connector | Available in this checkout |
 |---|---|
 | Ollama chat | One-shot text and streaming over HTTP. Pass conversation history as ordered system, user, and assistant messages. |
-| Ollama local-only | Non-streaming generation and model warm-up on a cloud-disabled loopback server. See [local Ollama setup](#local-ollama-warm-up-and-jpeg). |
+| Ollama local-only | Non-streaming generation and model warm-up on a cloud-disabled loopback server. See [local Ollama setup](#local-ollama-warm-up-and-image-input). |
 | Codex | App Server with one-shot text and streaming. Use user-role text messages. Cached web search and read-only filesystem access are opt-in. |
 | Claude Code | Print mode with one-shot text, streaming, and cancellation that Claude confirms through its interrupt result. Use user-role text messages and keep `allowed_tools` empty. |
 | Qwen Code ACP | One-shot text, streaming, and cancellation. Use user-role text messages and an empty alt-ai `allowed_tools` set. Qwen Code applies its own tool permissions. |
@@ -68,7 +68,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 For a credentialed Ollama endpoint, set `credential` to a non-secret `CredentialRef` and create the client with `Client::with_credentials` and your application's `CredentialResolver`. The client resolves the reference once per credentialed readiness check, capability inspection, model listing, or admitted operation. Use a literal loopback IP in the endpoint, such as `127.0.0.1` or `[::1]`.
 
-### Local Ollama warm-up and JPEG
+### Local Ollama warm-up and image input
 
 Select `ConnectorConfig::OllamaLocal { endpoint }` for a server you control and run with cloud disabled. Use a plain HTTP literal loopback origin such as `http://127.0.0.1:8186` or `http://[::1]:11434`. The local profile has no credential field. The connector disables proxies, redirects, and retries, applies a two-second connect timeout, and appends `:local` to the wire model. It rejects replies with a different model or remote execution fields.
 
@@ -76,7 +76,7 @@ Call `client.run` with an empty message list and `ProviderOptions::OllamaWarmup(
 
 For generation, use `ProviderOptions::OllamaLocal(OllamaLocalOptions::new(num_ctx, keep_alive, think, prediction_limit, temperature))` and text output. Set `keep_alive` in signed seconds. Zero requests immediate unload and negative values request indefinite residency. The operation publishes final text only after validating the full JSON reply. Use the profile’s record and wire limits to bound the reply and the request limit to bound the serialized JSON.
 
-JPEG accepts one user message with a text part followed by one `Part::Image` with media type `image/jpeg`. Before dispatch, the connector checks JPEG container framing and the encoded body bound. It then verifies Ollama 0.40.3 and one of the live-qualified `qwen3.6:35b-a3b` model digests on the selected loopback origin. Other models and versions can use the local text operation, but they lack JPEG admission. [Original JPEG qualification](phase-1/milestone-10-bu-ollama-migration-overview.md#owner-decisions) · [Installed digest qualification](archive/phases/phase-4/milestone-01-app-connector-qualification-overview.md#live-evidence)
+For image input, send one user message with one text part followed by one image from `Part::jpeg`, `Part::png`, or `Part::webp`. JPEG is qualified on both recorded model digests. PNG and simple opaque WebP stills (lossy VP8 and lossless VP8L) are qualified on the installed `ea74e05c…` digest. The connector validates the container and encoded body size, then verifies Ollama 0.40.3, the selected `qwen3.6:35b-a3b` model, and the digest for the requested format before dispatch. [JPEG qualification](phase-1/milestone-10-bu-ollama-migration-overview.md#owner-decisions) · [PNG and WebP qualification](phase-5/milestone-01-heif-image-input-findings.md#public-local-ollama-image-input)
 
 ## Configure Codex
 

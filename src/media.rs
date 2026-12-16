@@ -33,6 +33,49 @@ pub(crate) fn is_png(media_type: &str, bytes: &[u8]) -> bool {
     false
 }
 
+/// A minimal VP8L container for shape inspection. Its pixels are not decoded.
+pub(crate) const PLACEHOLDER_WEBP: &[u8] = b"RIFF\x12\0\0\0WEBPVP8L\x06\0\0\0\x2f\0\0\0\0\0";
+
+/// Checks simple opaque WebP framing without decoding compressed pixels.
+pub(crate) fn is_webp(media_type: &str, bytes: &[u8]) -> bool {
+    let Some((header, payload)) = bytes.split_first_chunk::<20>() else {
+        return false;
+    };
+    let riff_size = u32::from_le_bytes(header[4..8].try_into().unwrap()) as usize;
+    if media_type != "image/webp"
+        || &header[..4] != b"RIFF"
+        || &header[8..12] != b"WEBP"
+        || riff_size != bytes.len() - 8
+    {
+        return false;
+    }
+    let length = u32::from_le_bytes(header[16..20].try_into().unwrap()) as usize;
+    let Some((data, padding)) = payload.split_at_checked(length) else {
+        return false;
+    };
+    if padding
+        != if length.is_multiple_of(2) {
+            &[][..]
+        } else {
+            &[0]
+        }
+    {
+        return false;
+    }
+    match &header[12..16] {
+        b"VP8 " => {
+            data.len() > 10
+                && data[0] & 1 == 0
+                && data[3..6] == [0x9d, 0x01, 0x2a]
+                && u16::from_le_bytes([data[6], data[7]]) & 0x3fff != 0
+                && u16::from_le_bytes([data[8], data[9]]) & 0x3fff != 0
+        }
+        // The high nibble carries the alpha hint and bitstream version.
+        b"VP8L" => data.len() > 5 && data[0] == 0x2f && data[4] & 0xf0 == 0,
+        _ => false,
+    }
+}
+
 pub(crate) fn base64(bytes: &[u8]) -> String {
     const BASE64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut encoded = String::with_capacity(bytes.len().div_ceil(3) * 4);
@@ -161,5 +204,25 @@ mod tests {
         let mut malformed = RED_PNG.to_vec();
         malformed[16..20].fill(0);
         assert!(!is_png("image/png", &malformed));
+    }
+
+    #[test]
+    fn accepts_simple_opaque_webp_stills() {
+        for bytes in [
+            include_bytes!("../tests/fixtures/ollama/red-circle.webp").as_slice(),
+            include_bytes!("../tests/fixtures/ollama/blue-squares.webp").as_slice(),
+        ] {
+            assert!(is_webp("image/webp", bytes));
+            assert!(!is_webp("image/png", bytes));
+            for end in 0..bytes.len() {
+                assert!(!is_webp("image/webp", &bytes[..end]));
+            }
+            let mut extended = bytes.to_vec();
+            extended[12..16].copy_from_slice(b"VP8X");
+            assert!(!is_webp("image/webp", &extended));
+        }
+        let mut alpha = PLACEHOLDER_WEBP.to_vec();
+        alpha[24] = 0x10;
+        assert!(!is_webp("image/webp", &alpha));
     }
 }

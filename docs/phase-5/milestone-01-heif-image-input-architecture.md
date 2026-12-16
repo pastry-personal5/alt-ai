@@ -14,6 +14,8 @@ The first test round covered the existing local Ollama profile. The second uses 
 
 ## Integrate a native path if qualified and approved
 
+Extend only local Ollama admission. Match capability evidence to the complete request shape and allow PNG and WebP only on the installed model digest. Limit WebP admission to simple opaque VP8 and VP8L stills with valid RIFF framing. Preserve the exact wire bytes and the existing JPEG qualification on both digests.
+
 1. Keep caller-owned bytes in [`Part::Image`](../../src/api/request.rs). Check MIME type, container, codec, profile, and request shape in [media validation](../../src/media.rs) and [request admission](../../src/runtime/request.rs). Preserve the encoded image bytes and enforce the input and full serialized request limits.
 2. Align [capability inspection](../../src/runtime/inspect.rs) with request admission for the caller MIME type. Use the existing connector’s profile, version, model, and request-shape gates. Exercise inspection and execution on the same supported and excluded combinations.
 3. Run offline admission and wire checks, then verify the route through the public API with the synthetic fixtures. Check live recognition, typed outcomes for rejected inputs, and JPEG and PNG regressions. Publish the qualified scope and link the limitations from the [support matrix](../phase-1/evidence/README.md).

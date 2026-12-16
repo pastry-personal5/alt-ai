@@ -4,8 +4,8 @@ use super::*;
 use crate::{OllamaLocalOptions, OllamaWarmupOptions, Request};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
-const JPEG_VERSION: &str = "0.40.3";
-const JPEG_MODEL: &str = "qwen3.6:35b-a3b";
+const IMAGE_VERSION: &str = "0.40.3";
+const IMAGE_MODEL: &str = "qwen3.6:35b-a3b";
 pub(super) const JPEG_MODEL_DIGEST: &str =
     "0ce5ff81f9ffdf89dd8192ca7b5d34cefd8996a875b3aaaaafaf5c4813569eba";
 pub(super) const JPEG_MODEL_REFRESHED_DIGEST: &str =
@@ -77,20 +77,26 @@ pub(in crate::connector) fn validate_local_request(request: &Request) -> Result<
         .iter()
         .flat_map(|message| &message.parts)
         .any(|part| matches!(part, Part::Image { .. }));
-    if has_images && jpeg(request).is_none() {
+    if has_images && local_image(request).is_none() {
         return Err(Error::InvalidRequest);
     }
     Ok(())
 }
 
-fn jpeg(request: &Request) -> Option<&[u8]> {
+fn local_image(request: &Request) -> Option<(&str, &[u8])> {
     let [message] = request.messages.as_slice() else {
         return None;
     };
     let [Part::Text(_), Part::Image { media_type, bytes }] = message.parts.as_slice() else {
         return None;
     };
-    (message.role == Role::User && crate::media::is_jpeg(media_type, bytes)).then_some(bytes)
+    let valid = match media_type.as_str() {
+        "image/jpeg" => crate::media::is_jpeg(media_type, bytes),
+        "image/png" => crate::media::is_png(media_type, bytes),
+        "image/webp" => crate::media::is_webp(media_type, bytes),
+        _ => false,
+    };
+    (message.role == Role::User && valid).then_some((media_type, bytes))
 }
 
 fn model_base(model: &str) -> Option<&str> {
@@ -163,33 +169,30 @@ impl<'a> LocalEndpoint<'a> {
         Ok(reply)
     }
 
-    async fn verify_jpeg(
+    async fn qualified_image_types(
         &self,
         version: &str,
         model: &str,
         show: &Value,
-    ) -> Result<(), Diagnostic> {
-        if version != JPEG_VERSION || model != JPEG_MODEL || reports_vision(show) != Some(true) {
+    ) -> Result<&'static [&'static str], Diagnostic> {
+        if version != IMAGE_VERSION || model != IMAGE_MODEL || reports_vision(show) != Some(true) {
             return Err(Diagnostic::CapabilityUnverified);
         }
         let (tags, _) = response_json(self.request("tags", None), PROBE_BYTES, None).await?;
         validate_local_fields(&tags)?;
-        let qualified = tags
+        let digest = tags
             .get("models")
             .and_then(Value::as_array)
-            .is_some_and(|models| {
+            .and_then(|models| {
                 let mut matching = models.iter().filter(|entry| entry["model"] == model);
-                matching.next().is_some_and(|entry| {
-                    matches!(
-                        entry["digest"].as_str(),
-                        Some(JPEG_MODEL_DIGEST | JPEG_MODEL_REFRESHED_DIGEST)
-                    )
-                }) && matching.next().is_none()
+                let entry = matching.next()?;
+                (matching.next().is_none()).then_some(entry["digest"].as_str()?)
             });
-        if !qualified {
-            return Err(Diagnostic::CapabilityUnverified);
+        match digest {
+            Some(JPEG_MODEL_DIGEST) => Ok(&["image/jpeg"]),
+            Some(JPEG_MODEL_REFRESHED_DIGEST) => Ok(&["image/jpeg", "image/png", "image/webp"]),
+            _ => Err(Diagnostic::CapabilityUnverified),
         }
-        Ok(())
     }
 }
 
@@ -214,13 +217,22 @@ pub(super) async fn observe(
         let show = endpoint.show(model).await?;
         report.model = StageStatus::Passed;
         probe.vision = reports_vision(&show);
-        if endpoint.verify_jpeg(&version, model, &show).await.is_ok() {
-            evidence.push(CapabilityEvidence::verified(
-                profile,
-                &version,
-                Mode::OneShot,
-                &[Capability::ImageInput],
-            ));
+        if let Ok(formats) = endpoint.qualified_image_types(&version, model, &show).await {
+            for &media_type in formats {
+                let mut row = CapabilityEvidence::verified(
+                    profile,
+                    &version,
+                    Mode::OneShot,
+                    &[Capability::ImageInput],
+                );
+                let mut request = Request::text("");
+                request.messages[0].parts.push(Part::Image {
+                    media_type: media_type.into(),
+                    bytes: Vec::new(),
+                });
+                row.shape = Some(TurnShape::new(&request, Mode::OneShot, false));
+                evidence.push(row);
+            }
         }
         Ok(())
     })
@@ -246,20 +258,25 @@ pub(super) async fn open(
     let endpoint = LocalEndpoint::new(client, &turn.profile)?;
     let model = model_base(&turn.model).ok_or(Diagnostic::ModelMismatch)?;
     let limits = &turn.profile.profile.limits;
-    let preview = jpeg(&turn.request);
+    let preview = local_image(&turn.request);
     if preview.is_none() && turn.shape.features().contains(&Capability::ImageInput) {
         return Err(Diagnostic::CapabilityUnverified);
     }
     let warming = matches!(turn.request.options, ProviderOptions::OllamaWarmup(_));
-    let body = local_body(&turn, model, preview);
+    let body = local_body(&turn, model, preview.map(|(_, bytes)| bytes));
     if body.len() > limits.request_bytes {
         return Err(Diagnostic::RequestLimit);
     }
     let version = endpoint.version().await?;
     if warming || preview.is_some() {
         let show = endpoint.show(model).await?;
-        if preview.is_some() {
-            endpoint.verify_jpeg(&version, model, &show).await?;
+        if let Some((media_type, _)) = preview
+            && !endpoint
+                .qualified_image_types(&version, model, &show)
+                .await?
+                .contains(&media_type)
+        {
+            return Err(Diagnostic::CapabilityUnverified);
         }
     }
     let qualified_image = preview.is_some();

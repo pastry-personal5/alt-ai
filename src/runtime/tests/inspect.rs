@@ -2,7 +2,7 @@
 use super::*;
 use crate::{
     ClaudeConfig, CodexFilesystem, CredentialRef, OllamaLocalOptions, ProviderOptions,
-    media::{PLACEHOLDER_JPEG, RED_PNG},
+    media::{PLACEHOLDER_JPEG, PLACEHOLDER_WEBP, RED_PNG},
     runtime::Observation,
     testing::{FixtureDirs, cli_profile as cli_fixture, executable},
 };
@@ -19,10 +19,10 @@ fn part(kind: &PartShape) -> Part {
         PartShape::Text => Part::Text(MARKER.into()),
         PartShape::Image { media_type } => Part::Image {
             media_type: media_type.clone(),
-            bytes: if media_type == "image/jpeg" {
-                PLACEHOLDER_JPEG
-            } else {
-                RED_PNG
+            bytes: match media_type.as_str() {
+                "image/jpeg" => PLACEHOLDER_JPEG,
+                "image/webp" => PLACEHOLDER_WEBP,
+                _ => RED_PNG,
             }
             .into(),
         },
@@ -261,8 +261,14 @@ async fn connector_and_policy_limits_hold_while_the_provider_is_offline() {
         (local_only.clone(), compaction(true), NO_PATH),
         (local_only.clone(), local(text_shape()), Support::Baseline),
         (
-            local_only,
+            local_only.clone(),
             local(parts(vec![PartShape::Text, image("image/jpeg")])),
+            FAILED,
+        ),
+        (local_only.clone(), local(png()), FAILED),
+        (
+            local_only,
+            local(parts(vec![PartShape::Text, image("image/webp")])),
             FAILED,
         ),
     ]);
@@ -308,7 +314,7 @@ async fn unrepresentable_shapes_return_the_submission_error() {
             parts(vec![PartShape::Text, image("image/jpeg")]),
         ),
         (
-            chat,
+            chat.clone(),
             parts(vec![
                 PartShape::Text,
                 image("image/png"),
@@ -316,11 +322,12 @@ async fn unrepresentable_shapes_return_the_submission_error() {
                 image("image/png"),
             ]),
         ),
+        (chat, parts(vec![PartShape::Text, image("image/webp")])),
         (local_only.clone(), text_shape()),
         (local_only.clone(), local(schema_shape())),
         (
             local_only.clone(),
-            local(parts(vec![PartShape::Text, image("image/png")])),
+            local(parts(vec![PartShape::Text, image("image/heic")])),
         ),
     ] {
         let (support, _) = compare(&Client::new(), &profile, &shape).await;

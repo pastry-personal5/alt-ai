@@ -38,7 +38,7 @@ These capabilities are gated by the exact model, version, policy, and feature co
 
 | Connector | Structured output | Image input | Native resume | Compaction |
 |---|---|---|---|---|
-| [Ollama](ollama.md) | Unsupported on the reference endpoint | One trailing PNG on the original reference profile. One trailing JPEG on the local non-streaming profile with Ollama `0.40.3` and a qualified model digest. [Original digest](../milestone-10-bu-ollama-migration-overview.md#baseline-verification) · [Installed digest](../../archive/phases/phase-4/milestone-01-app-connector-qualification-overview.md#live-evidence). [BU live parity](../milestone-10-bu-ollama-migration-overview.md#bu-live-parity) | Unsupported on native chat | Unsupported on native chat |
+| [Ollama](ollama.md) | Unsupported on the reference endpoint | One trailing PNG on the reference profile. The local non-streaming profile accepts JPEG on both qualified digests, and PNG or simple still WebP on the installed digest. [Local image evidence](../../phase-5/milestone-01-heif-image-input-findings.md#public-local-ollama-image-input) | Unsupported on native chat | Unsupported on native chat |
 | [Codex](codex.md) | One-shot on `0.172.0` and `0.178.0` with `gpt-5.6-luna` and tools off | One-shot inline PNG. Schema also qualifies with exactly one text part followed by one PNG and explicit low effort. | 0.172.0 with explicit persistence opt-in | 0.172.0 in retained sessions |
 | [Claude Code](claude-code.md) | One-shot on `2.1.334` and `2.1.348` with `claude-sonnet-4-6` and the isolated profile | Deferred | Disabled under the qualified tool policy | Deferred |
 | [Qwen Code](qwen-code.md) | P1-M9 headless one-shot on the `0.28.4-alt-ai-literal.1` build against a loopback endpoint, with GU's two schemas | Unqualified | Stock ACP `0.29.4`, `qwen3.6:35b-a3b(openai-responses)`, default approvals and both persistence opt-ins. Verified on local Ollama. | Unqualified |
@@ -47,10 +47,13 @@ These capabilities are gated by the exact model, version, policy, and feature co
 
 The [offline fixture inventory](offline-fixtures.md) links deterministic tests and sanitized fixtures.
 
-On local Ollama 0.40.3 with the qualified `qwen3.6:35b-a3b` digest, both JPEG controls passed. Native AV1-in-HEIF and HEVC-in-HEIC samples returned HTTP 400. [P5-M1 first-round results](../../phase-5/milestone-01-heif-image-input-findings.md#local-ollama-first-round)
-
-Direct CLI probes found a processing failure on Codex App Server, PNG conversion in Claude Code, and omission of HEIF and HEIC image blocks on Qwen Code ACP with local Ollama. These probes cover the tested AV1-in-HEIF and HEVC-in-HEIC samples. [Codex and Claude Code results](../../phase-5/milestone-01-heif-image-input-findings.md#codex-and-claude-code-second-round) · [Qwen Code results](../../phase-5/milestone-01-heif-image-input-findings.md#qwen-code-acp-second-round)
-
 The [P2-M2 model-selection record](../../archive/phases/phase-2/milestone-02-model-selection-overview.md#verification-evidence) links the scripted, loopback and live regressions for the selected-model API.
 
 The [capability experiments](../../archive/phases/phase-2/milestone-04-capability-experiments-findings.md) record combined recognition, retention dispositions and paired performance results.
+
+## Direct image format probes
+
+- **Local Ollama 0.40.3 with `qwen3.6:35b-a3b`.** JPEG and lossy and lossless WebP stills were recognized. The tested BMP, TIFF, AV1-in-HEIF, and HEVC-in-HEIC stills returned HTTP 400.
+- **Codex, Claude Code, and Qwen Code ACP.** All three recognized PNG, JPEG, and both WebP variants. For the tested HEIF and HEIC files, Codex reported a processing failure, Claude Code converted the files to PNG, and Qwen Code omitted the image before inference.
+
+The optional capability table above gives public alt-ai support. [Format results and tested configurations](../../phase-5/milestone-01-heif-image-input-findings.md#image-input-support)

@@ -118,10 +118,10 @@ fn placeholder(part: &PartShape) -> Part {
         PartShape::Text => Part::Text("x".into()),
         PartShape::Image { media_type } => Part::Image {
             media_type: media_type.clone(),
-            bytes: if media_type == "image/jpeg" {
-                crate::media::PLACEHOLDER_JPEG
-            } else {
-                crate::media::RED_PNG
+            bytes: match media_type.as_str() {
+                "image/jpeg" => crate::media::PLACEHOLDER_JPEG,
+                "image/webp" => crate::media::PLACEHOLDER_WEBP,
+                _ => crate::media::RED_PNG,
             }
             .to_vec(),
         },

@@ -159,17 +159,15 @@ impl Prepared {
         if size > limits.request_bytes {
             return Err(Error::InvalidRequest);
         }
-        if request
-            .messages
-            .iter()
-            .flat_map(|message| &message.parts)
-            .any(|part| match part {
-                Part::Text(_) => false,
-                Part::Image { media_type, bytes } => {
-                    !crate::media::is_png(media_type, bytes)
-                        && !(local && crate::media::is_jpeg(media_type, bytes))
-                }
-            })
+        if !local
+            && request
+                .messages
+                .iter()
+                .flat_map(|message| &message.parts)
+                .any(|part| match part {
+                    Part::Text(_) => false,
+                    Part::Image { media_type, bytes } => !crate::media::is_png(media_type, bytes),
+                })
         {
             return Err(Error::InvalidRequest);
         }

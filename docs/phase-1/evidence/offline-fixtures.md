@@ -122,7 +122,9 @@ The Claude terminal table combines sanitized observed frames and synthetic test 
 | Final Codex home handling overrides caller and connector overlays in both launch paths | `codex_home_overrides_launch_environment_for_pipe_and_probe` in [transport tests](../../../src/transport/tests.rs) |
 | Built-in registry extension exercised from the public client | [Echo one-shot and streaming tests](../../../src/connector/echo/mod.rs) |
 
-The local Ollama fixtures verify literal loopback address validation, separate warm-up and caption requests, exact JPEG bytes and generation settings, pre-dispatch checks for version and model digest changes, typed HTTP and terminal failures, and cumulative non-streaming reply limits. [Ollama tests](../../../src/connector/ollama/tests.rs)
+### Local Ollama images
+
+The local Ollama fixtures verify literal loopback address validation, separate warm-up and caption requests, exact JPEG, PNG, and WebP bytes, generation settings, format-specific digest checks, typed HTTP and terminal failures, and cumulative non-streaming reply limits. [Ollama tests](../../../src/connector/ollama/tests.rs) · [WebP framing tests](../../../src/media.rs)
 
 ## Model discovery cases
 
@@ -155,5 +157,5 @@ The local Ollama fixtures verify literal loopback address validation, separate w
 | Codex declarations, combinations, tool versions and a missing catalog entry | `codex_inspection_agrees_with_submission`, `codex_missing_catalog_entry_is_a_model_failure` and the existing readiness timeout and drop cases, which share the code, in [Codex tests](../../../src/connector/codex/tests.rs). |
 | Claude effort levels, schema scope and no managed metadata launch | `claude_inspection_reads_levels_and_skips_managed_launches` in [inspection tests](../../../src/runtime/tests/inspect.rs). |
 | Qwen ACP model, mode, ambiguous provider, stalled session and cleanup. Headless build | `qwen_inspection_checks_the_session_and_sends_no_prompt` and `headless_text_needs_the_literal_build` in [inspection tests](../../../src/runtime/tests/inspect.rs). |
-| Ollama digest, stalled or malformed metadata, one credential lookup and rejected login | `local_jpeg_support_follows_the_observed_digest`, `inspection_keeps_the_version_when_model_metadata_fails` and `credentialed_inspection_resolves_once_and_reports_rejection` in [Ollama tests](../../../src/connector/ollama/tests.rs). |
+| Ollama digest, stalled or malformed metadata, one credential lookup and rejected login | `local_image_support_follows_the_observed_digest`, `inspection_keeps_the_version_when_model_metadata_fails` and `credentialed_inspection_resolves_once_and_reports_rejection` in [Ollama tests](../../../src/connector/ollama/tests.rs). |
 | Private draft, public lookup and reviewed edit | [Consumer example](../../../tests/private_draft.rs), plus `codex_search_receives_only_the_public_topic` in [Codex tests](../../../src/connector/codex/tests.rs). |

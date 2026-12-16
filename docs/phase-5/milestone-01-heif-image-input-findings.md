@@ -2,20 +2,26 @@
 
 Status: Active
 
-Records the current disposition of JPEG, HEIF, and HEIC for each built-in backend. Update these notes with probe and qualification results as evidence becomes available. [Backend research](../research/jpeg-heif-heic-backend-input.md)
+Records still-image format support by backend and alt-ai profile. The results cover the versions, formats, and request paths named below. [Backend research](../research/jpeg-heif-heic-backend-input.md)
 
-## Current dispositions
+## Image input support
 
-| Profile | JPEG (`image/jpeg`) | HEIF (`image/heif`) | HEIC (`image/heic`) |
-|---|---|---|---|
-| Local Ollama | Live-qualified for one trailing JPEG in a non-streaming text request. The public JPEG test and both native controls passed in this round. | Ollama rejected both tested AV1-in-HEIF stills with HTTP 400. alt-ai rejects this MIME type before dispatch. | Ollama rejected both tested HEVC-in-HEIF stills with HTTP 400. alt-ai rejects this MIME type before dispatch. |
-| Reference Ollama chat | alt-ai image admission is scoped to PNG on this profile. | alt-ai rejects the input. Native decoding is unverified for this route. | alt-ai rejects the input. Native decoding is unverified for this route. |
-| Codex App Server | OpenAI documents JPEG for vision. alt-ai currently admits inline PNG on the qualified one-shot routes. JPEG qualification is deferred. | The direct App Server turn completed with an image processing failure. | The direct App Server turn completed with an image processing failure. |
-| Claude Code print mode | Claude’s API accepts JPEG. alt-ai generation sends text stdin. Inline JPEG qualification is deferred. | Claude Code accepted the tested file via structured stdin and converted it to PNG for the Messages API. | Claude Code accepted the tested file via structured stdin and converted it to PNG for the Messages API. |
-| Qwen Code ACP | ACP can carry typed JPEG bytes. alt-ai currently sends text blocks. JPEG qualification is deferred. | Qwen Code omitted the image from the Ollama Responses request even with vision explicitly enabled. | Qwen Code omitted the image from the Ollama Responses request even with vision explicitly enabled. Hosted Model Studio separately documents HEIC and was outside this round. |
-| Qwen Code headless | alt-ai builds a text prompt on this profile. JPEG delivery is unqualified. | alt-ai builds a text prompt on this profile. HEIF delivery is unqualified. | alt-ai builds a text prompt on this profile. HEIC delivery is unqualified. |
+| Backend or CLI route | JPEG | PNG | WebP | HEIF with AV1 | HEIC with HEVC | Qualified alt-ai image input |
+|---|---|---|---|---|---|---|
+| Ollama 0.40.3, `qwen3.6:35b-a3b`, native chat | Recognized both controls | Recognized both scenes | Recognized both scenes as lossy VP8 and lossless VP8L stills | HTTP 400 | HTTP 400 | `OllamaLocal` accepts JPEG on both qualified digests and PNG or simple still WebP on the installed digest. The reference `Ollama` profile accepts PNG. [Public Ollama results](#public-local-ollama-image-input) |
+| Codex App Server 0.178.0, `gpt-5.6-luna` | Recognized | Recognized | Recognized lossy VP8 and lossless VP8L stills | Completed with an image processing failure | Completed with an image processing failure | Inline PNG on the qualified tools-off one-shot profile. [HEIF and HEIC results](#codex-and-claude-code-second-round) · [JPEG and WebP results](#additional-still-format-probes) |
+| Claude Code 2.1.348 print mode, `claude-sonnet-4-6` | Recognized | Recognized | Recognized lossy VP8 and lossless VP8L stills | Recognized after Claude Code converted the file to PNG | Recognized after Claude Code converted the file to PNG | None. alt-ai sends a text prompt on this route. [HEIF and HEIC results](#codex-and-claude-code-second-round) · [JPEG and WebP results](#additional-still-format-probes) |
+| Qwen Code 0.30.3 ACP, local Ollama Responses endpoint | Recognized with image modality explicitly enabled | Recognized with image modality explicitly enabled | Recognized lossy VP8 and lossless VP8L stills with image modality explicitly enabled | Qwen Code omitted the image before inference | Qwen Code omitted the image before inference | None. alt-ai sends only text blocks in ACP prompts. [HEIF and HEIC results](#qwen-code-acp-second-round) · [JPEG and WebP results](#additional-still-format-probes) |
+| Qwen Code headless | Text-only profile | Text-only profile | Text-only profile | Text-only profile | Text-only profile | None. The connector excludes image request shapes, so this profile was outside the live image probes. [Headless connector](../../src/connector/qwen/headless.rs) |
 
-Sources for current admission and prior qualification are the [shared request validation](../../src/runtime/request.rs) and the [connector support matrix](../phase-1/evidence/README.md). Provider documentation and the local conversion smoke check are linked in the [research findings](../research/jpeg-heif-heic-backend-input.md).
+The tested HEIF file used the `avif` major brand and was `mif1`-compatible. The HEIC file used the `heic` major brand and was also `mif1`-compatible. alt-ai rejects `image/heif` and `image/heic` before dispatch. [Request validation](../../src/runtime/request.rs) · [Connector support matrix](../phase-1/evidence/README.md)
+
+The hosted Model Studio vision API documents BMP, JPEG, PNG, TIFF, WebP, and HEIC below 4K and JPEG and PNG from 4K to 8K. Generic HEIF is unlisted there. The tested BMP and TIFF stills each returned HTTP 400 on native local Ollama chat. The hosted endpoint was outside the live probes. [Local BMP and TIFF results](#additional-still-format-probes) · [Model Studio image limits](https://www.alibabacloud.com/help/en/model-studio/vision/#image-limits)
+
+## Owner decisions and pending review
+
+- Test the formats through the backend or CLI before changing alt-ai admission. Keep image conversion outside alt-ai. A caller can supply JPEG to the qualified local-only Ollama profile or PNG to a qualified PNG profile.
+- The owner approved PNG and WebP on local-only Ollama after the probe rounds. P5-M1 is open for review of those additions. Phase 5 closure requires explicit owner approval. [Milestone review gate](milestone-01-heif-image-input-overview.md#owner-review-gate) · [Phase 5 exit criteria](phase-5.md#exit-criteria)
 
 ## Local Ollama first round
 
@@ -35,7 +41,28 @@ All four ISO container requests returned the same server error, `qwen3.5 does no
 
 The existing public API selector `ALT_AI_LOCAL_OLLAMA_ENDPOINT=<loopback-url> cargo test --locked --offline --lib ollama_local_jpeg_live -- --ignored` also passed against the same server. It verified JPEG capability, a completed provider turn, the effective model, and the expected `red circle` reply.
 
-Callers can prepare a JPEG outside alt-ai for the qualified local-only Ollama route. The earlier [macOS smoke check](../research/jpeg-heif-heic-backend-input.md#local-conversion-feasibility) verified HEIC-to-JPEG conversion for one HEVC still. The standard `ConnectorConfig::Ollama` chat profile separately qualifies one PNG after text on the reference Ollama 0.40.3 and `qwen3.6:35b-a3b` endpoint. `ConnectorConfig::OllamaLocal` accepts JPEG only. [Ollama PNG evidence](../phase-1/evidence/optional-capabilities.md#qualified-scope) · [Local profile validation](../../src/connector/ollama/local.rs)
+Callers can prepare a JPEG outside alt-ai for the qualified local-only Ollama route. The earlier [macOS smoke check](../research/jpeg-heif-heic-backend-input.md#local-conversion-feasibility) verified HEIC-to-JPEG conversion for one HEVC still. The standard `ConnectorConfig::Ollama` chat profile separately qualifies one PNG after text on the reference endpoint. [Reference PNG evidence](../phase-1/evidence/optional-capabilities.md#qualified-scope)
+
+### Qwen model card and runtime formats
+
+- Qwen’s exact `Qwen3.6-35B-A3B` model card shows JPEG inputs in its image examples and describes several serving frameworks. It gives no exhaustive file format list. Ollama’s exact tag page advertises vision and shows MLX and llama.cpp variants. The published Qwen-family MLX preprocessing code decodes the file into pixels before constructing vision patches. [Qwen model card](https://huggingface.co/Qwen/Qwen3.6-35B-A3B) · [Ollama model tag](https://ollama.com/library/qwen3.6:35b-a3b) · [Ollama preprocessing source](https://github.com/ollama/ollama/commit/1e85fe8e9a1ee8e6bca8ec527914b547fd384e18)
+- Ollama’s current interactive CLI lists JPEG, PNG, and WebP among its accepted file types. The local 0.40.3 probes establish JPEG, PNG, and still WebP recognition on the tested routes. [Ollama CLI source](https://github.com/ollama/ollama/blob/main/cmd/interactive.go#L3286) · [Local WebP probe](#local-ollama-webp-probe)
+
+## Local Ollama WebP probe
+
+On 2026-12-17, the same cloud-disabled Ollama 0.40.3 loopback setup and qualified `qwen3.6:35b-a3b` digest recognized both synthetic scenes from original WebP bytes sent to `POST /api/chat`. The request settings and prompt matched the first round. The 128 × 128 fixtures used `cwebp` 1.6.0 with `-q 90` for lossy VP8 and `-lossless` for lossless VP8L. The probe checked the RIFF/WebP header, chunk type, and successful local decode with `dwebp`. [WebP encoder reference](https://developers.google.com/speed/webp/docs/cwebp) · [WebP decoder reference](https://developers.google.com/speed/webp/docs/dwebp)
+
+| Input | One red circle | Two blue squares |
+|---|---|---|
+| JPEG control | `red circle 1` | `blue square 2` |
+| Lossy WebP (VP8) | `red circle 1` | `blue square 2` |
+| Lossless WebP (VP8L) | `red circle 1` | `blue square 2` |
+
+All six requests returned HTTP 200 with terminal reason `stop`, and the public alt-ai JPEG test passed again. This qualifies ordinary opaque still WebP for the tested native Ollama route. Animation and alpha were outside the probe scope.
+
+## Public local Ollama image input
+
+On 2026-12-17, the public API verified PNG and WebP capability inspection and correctly identified both synthetic scenes in each format on Ollama 0.40.3 with the installed `ea74e05c…` digest. The existing JPEG live test passed on the same server. Run both selectors with `ALT_AI_LOCAL_OLLAMA_ENDPOINT=<loopback-url> cargo test --locked --offline --lib ollama_local_ -- --ignored`. The original `0ce5ff81…` digest retains its JPEG qualification. Offline tests cover this digest distinction and verify that admitted images reach Ollama byte for byte. [Live tests](../../src/runtime/tests/optional_live.rs) · [Offline wire tests](../../src/connector/ollama/tests.rs)
 
 ## Codex and Claude Code second round
 
@@ -54,6 +81,25 @@ On 2026-12-17, direct CLI probes used the [two blue squares](../../tests/fixture
 Installed Qwen Code 0.30.3 used safe mode, no supplied MCP servers, and disabled chat recording in a temporary workspace. It declared ACP image capability and selected `qwen3.6:35b-a3b(openai-responses)` against a temporary cloud-disabled Ollama 0.40.3 endpoint with the same manifest digest as the first round. A loopback proxy inspected request types and forwarded them to Ollama’s `/v1/responses` route.
 
 Initially the provider configuration inferred the model’s modalities. All three input formats produced outbound text only, including the PNG control. With the documented `generationConfig.modalities.image` option set to `true` in the disposable model configuration, the PNG control appeared as `input_image` with MIME type `image/png` and the model identified two blue squares. Both HEIF-family inputs still reached Ollama as text only, and their answers reported the image unavailable. These results locate the failure before Ollama inference on this Qwen Code route. The hosted Model Studio route was outside the test scope. [Qwen Code model provider settings](https://qwenlm.github.io/qwen-code-docs/en/users/configuration/model-providers/)
+
+## Additional still format probes
+
+On 2026-12-17, the same local Ollama 0.40.3 server configuration and qualified `qwen3.6:35b-a3b` digest received BMP and TIFF encodings of both synthetic scenes over native `POST /api/chat`. The original bytes came from macOS `sips` and decoded locally at 128 × 128. Both paired JPEG controls returned HTTP 200 and correctly described the scenes. The existing public JPEG test passed again.
+
+| Format | Native Ollama result for both scenes |
+|---|---|
+| BMP (`image/bmp`) | HTTP 400, `decode image: image: unknown format`. The server reported a decoder failure. |
+| TIFF (`image/tiff`) | HTTP 400, `qwen3.5 does not support  input`. The server rejected the input before a completed turn and did not identify a decoder. |
+
+For the CLI routes, the two-blue-squares scene was submitted as PNG, JPEG, lossy WebP (VP8), and lossless WebP (VP8L). All four encodings were recognized correctly on each tested route.
+
+| Route | Evidence |
+|---|---|
+| Codex App Server 0.178.0, `gpt-5.6-luna` | Each inline data URL produced a completed turn and the expected `blue square 2` reply in a fresh read-only thread with tools disabled. |
+| Claude Code 2.1.348 print mode, `claude-sonnet-4-6` | Each structured stdin input reached a successful terminal. Separate loopback captures showed byte-for-byte forwarding of the PNG, JPEG, and both WebP files to the Messages API with their original MIME types. |
+| Qwen Code ACP 0.30.3, `qwen3.6:35b-a3b(openai-responses)` | With `generationConfig.modalities.image` enabled, the loopback capture showed `input_image` entries with the expected MIME type for all four formats. Ollama returned HTTP 200 and Qwen returned the expected color, shape, and count for each. The offline ACP admission test `unqualified_capabilities_never_open_an_acp_session` passed, confirming alt-ai still excludes the image request before opening an ACP session. |
+
+These probes cover the named still encodings and routes. They leave other BMP and TIFF variants, WebP animation and alpha, the hosted Model Studio endpoint, and image transport changes outside the results.
 
 ## What to record for each excluded or failed case
 

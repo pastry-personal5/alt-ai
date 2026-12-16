@@ -1864,6 +1864,7 @@ fn ollama_image_output_requires_a_consistent_reported_model() {
 
 const LOCAL_MODEL: &str = "qwen3.6:35b-a3b";
 const LOCAL_JPEG: &[u8] = include_bytes!("../../../tests/fixtures/ollama/red-circle.jpg");
+const LOCAL_WEBP: &[u8] = include_bytes!("../../../tests/fixtures/ollama/red-circle.webp");
 
 async fn local_peer() -> (TcpListener, Profile) {
     let (listener, mut profile) = peer().await;
@@ -2101,6 +2102,9 @@ async fn local_jpeg_rejects_wrong_media_truncation_and_oversized_encoded_request
     for (bytes, media_type) in [
         (LOCAL_JPEG, "image/png"),
         (&LOCAL_JPEG[..LOCAL_JPEG.len() - 1], "image/jpeg"),
+        (LOCAL_WEBP, "image/png"),
+        (&LOCAL_WEBP[..LOCAL_WEBP.len() - 1], "image/webp"),
+        (LOCAL_WEBP, "image/heic"),
     ] {
         assert!(matches!(
             client
@@ -2316,51 +2320,72 @@ fn image_shape(media_type: &str) -> crate::RequestShape {
 }
 
 #[tokio::test]
-async fn local_jpeg_support_follows_the_observed_digest() {
+async fn local_image_support_follows_the_observed_digest() {
     use crate::{Support, UnknownReason};
-    for (digest, verified) in [
-        (local::JPEG_MODEL_DIGEST, true),
-        (local::JPEG_MODEL_REFRESHED_DIGEST, true),
-        ("other", false),
+    let images = [
+        ("image/jpeg", LOCAL_JPEG),
+        ("image/png", crate::media::RED_PNG),
+        ("image/webp", LOCAL_WEBP),
+    ];
+    for (digest, supported) in [
+        (local::JPEG_MODEL_DIGEST, [true, false, false]),
+        (local::JPEG_MODEL_REFRESHED_DIGEST, [true, true, true]),
+        ("other", [false, false, false]),
     ] {
         let (listener, profile) = local_peer().await;
         let client = Client::new();
-        let mut shape = image_shape("image/jpeg");
-        shape.options = local_request().options;
         let server = async {
-            // Inspection, then the submission's own startup check.
-            for submission in [false, true] {
+            let mut socket = accept(&listener).await;
+            local_version(&mut socket, "0.40.3").await;
+            local_show(&mut socket, LOCAL_MODEL).await;
+            local_tags(&mut socket, digest).await;
+            for ((_, bytes), allowed) in images.into_iter().zip(supported) {
                 let mut socket = accept(&listener).await;
                 local_version(&mut socket, "0.40.3").await;
                 local_show(&mut socket, LOCAL_MODEL).await;
                 local_tags(&mut socket, digest).await;
-                if submission {
-                    // No chat request follows the failed digest check.
+                if allowed {
+                    let call = socket.call().await.unwrap();
+                    assert_eq!(call.line, "POST /api/chat HTTP/1.1");
+                    assert_eq!(
+                        call.json()["messages"][0]["images"],
+                        json!([crate::media::base64(bytes)])
+                    );
+                    socket
+                        .reply(
+                            200,
+                            &json!({
+                                "model": LOCAL_MODEL, "message": {"content": "A shape."},
+                                "done": true, "done_reason": "stop",
+                            })
+                            .to_string(),
+                        )
+                        .await;
+                } else {
                     socket.closed().await;
-                } else if verified {
-                    break;
                 }
             }
         };
         let caller = async {
             let report = client.capabilities(&profile, None).await.unwrap();
-            let support = report.support(&shape).unwrap();
-            assert!(report.image_input.unwrap().supported);
-            if verified {
-                assert_eq!(support, Support::Verified);
-                return;
+            assert!(report.image_input.as_ref().unwrap().supported);
+            for ((media_type, bytes), allowed) in images.into_iter().zip(supported) {
+                let request = local_caption(bytes, media_type);
+                let mut shape = image_shape(media_type);
+                shape.options = request.options.clone();
+                let support = report.support(&shape).unwrap();
+                let outcome = local_outcome(profile.clone(), request).await;
+                if allowed {
+                    assert_eq!(support, Support::Verified);
+                    assert_eq!(outcome.status, FinalStatus::Completed);
+                } else {
+                    assert!(
+                        matches!(support, Support::Unknown(UnknownReason::Unqualified(_))),
+                        "{support:?}"
+                    );
+                    assert_eq!(outcome.diagnostics, [Diagnostic::CapabilityUnverified]);
+                }
             }
-            assert!(
-                matches!(support, Support::Unknown(UnknownReason::Unqualified(_))),
-                "{support:?}"
-            );
-            let outcome =
-                local_outcome(profile.clone(), local_caption(LOCAL_JPEG, "image/jpeg")).await;
-            assert!(
-                outcome
-                    .diagnostics
-                    .contains(&Diagnostic::CapabilityUnverified)
-            );
         };
         timeout(TEST_TIMEOUT, async { tokio::join!(server, caller) })
             .await
