@@ -17,7 +17,7 @@ Determine native HEIF and HEIC input support, verify the existing JPEG path, and
 
 Status: Done
 
-Test native HEIF and HEIC image input, verify JPEG compatibility, and record format limitations. [Overview](milestone-01-heif-image-input-overview.md) · [Architecture](milestone-01-heif-image-input-architecture.md) · [Findings](milestone-01-heif-image-input-findings.md)
+Test native HEIF and HEIC image input, verify JPEG compatibility, and record format limitations. [Overview](../archive/milestone-01-heif-image-input-overview.md) · [Architecture](../archive/milestone-01-heif-image-input-architecture.md) · [Findings](milestone-01-heif-image-input-findings.md)
 
 ### P5-M2 — oMLX connector
 

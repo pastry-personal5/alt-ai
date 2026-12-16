@@ -1,6 +1,6 @@
 # P5-M1 — HEIF image input architecture
 
-Status: Active
+Status: Archived
 
 Test native HEIF and HEIC delivery before changing the public request path. If a route qualifies, use the existing image bytes and connector framing. [Backend research](../research/jpeg-heif-heic-backend-input.md)
 
@@ -10,7 +10,7 @@ The first test round covered the existing local Ollama profile. The second uses 
 
 1. Use synthetic stills with different known colors, shapes, and counts, plus equivalent JPEG controls. Identify each source fixture’s declared MIME type, brands, and primary-image codec. Test `image/heif` and `image/heic` separately with conforming files. If a fixture conforms to both registrations, record the overlap and limit the coverage claim to the tested codec.
 2. Probe raw bytes through Ollama’s native chat route on the cloud-disabled loopback profile, Ollama 0.40.3, and a qualified `qwen3.6:35b-a3b` digest. Record the exact server version and digest. Ollama’s chat image field carries bytes, so record the caller MIME label and the actual container and codec. Compare HTTP and terminal outcomes and check that model answers match the fixtures. A failing JPEG control leaves the experiment inconclusive.
-3. Record the outcome for each source format and profile in the [findings](milestone-01-heif-image-input-findings.md). For unsupported formats, document the reason, evidence, and any caller-side workaround. Submit the findings to the owner and stop at the [review gate](milestone-01-heif-image-input-overview.md#owner-review-gate).
+3. Record the outcome for each source format and profile in the [findings](../phase-5/milestone-01-heif-image-input-findings.md). For unsupported formats, document the reason, evidence, and any caller-side workaround. Submit the findings to the owner and stop at the [review gate](milestone-01-heif-image-input-overview.md#owner-review-gate).
 
 ## Integrate a native path if qualified and approved
 

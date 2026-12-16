@@ -1,6 +1,6 @@
 # P5-M1 — Image format findings
 
-Status: Active
+Status: Archived
 
 Records still-image format support by backend and alt-ai profile. The results cover the versions, formats, and request paths named below. [Backend research](../research/jpeg-heif-heic-backend-input.md)
 
@@ -18,10 +18,10 @@ The tested HEIF file used the `avif` major brand and was `mif1`-compatible. The 
 
 The hosted Model Studio vision API documents BMP, JPEG, PNG, TIFF, WebP, and HEIC below 4K and JPEG and PNG from 4K to 8K. Generic HEIF is unlisted there. The tested BMP and TIFF stills each returned HTTP 400 on native local Ollama chat. The hosted endpoint was outside the live probes. [Local BMP and TIFF results](#additional-still-format-probes) · [Model Studio image limits](https://www.alibabacloud.com/help/en/model-studio/vision/#image-limits)
 
-## Owner decisions and pending review
+## Owner decisions
 
 - Test the formats through the backend or CLI before changing alt-ai admission. Keep image conversion outside alt-ai. A caller can supply JPEG to the qualified local-only Ollama profile or PNG to a qualified PNG profile.
-- The owner approved PNG and WebP on local-only Ollama after the probe rounds. P5-M1 is open for review of those additions. Phase 5 closure requires explicit owner approval. [Milestone review gate](milestone-01-heif-image-input-overview.md#owner-review-gate) · [Phase 5 exit criteria](phase-5.md#exit-criteria)
+- The owner approved PNG and WebP on local-only Ollama after the probe rounds and directed milestone closure on 2026-12-17. [Phase 5 changelog](changelog.md#entries)
 
 ## Local Ollama first round
 

@@ -1,8 +1,8 @@
 # JPEG, HEIF, and HEIC input across backends
 
-Status: Active
+Status: Archived
 
-This research supports [P5-M1](../phase-5/milestone-01-heif-image-input-overview.md). JPEG already works on the qualified local Ollama route. Native HEIC has a documented hosted Qwen route. The local conversion experiment provides evidence for a caller-side workaround.
+This research supports [P5-M1](../archive/milestone-01-heif-image-input-overview.md). JPEG already works on the qualified local Ollama route. Native HEIC has a documented hosted Qwen route. The local conversion experiment provides evidence for a caller-side workaround.
 
 ## Format scope
 
@@ -31,4 +31,4 @@ The separate Qwen Code headless profile currently builds a text prompt. ACP imag
 2. Record unsupported formats and any caller-side workaround. Use a HEIC fixture and a separately validated HEIF fixture. Document the exact MIME types, brands, and codecs covered.
 3. Treat Claude Code and Qwen ACP image support, and native JPEG on Codex, as separate connector qualifications if that scope is requested.
 
-This review ran a local format conversion check. The [P5-M1 native Ollama results](../phase-5/milestone-01-heif-image-input-findings.md#local-ollama-first-round) record the subsequent inference probes and the pending owner review.
+This review ran a local format conversion check. The [P5-M1 native Ollama results](../phase-5/milestone-01-heif-image-input-findings.md#local-ollama-first-round) record the subsequent inference probes.
