@@ -15,6 +15,7 @@ Find current support, architecture, and implementation plans here. See [AGENTS.m
 | [v1.2.0 release notes](releases/v1.2.0.md) | v1.2.0 release notes covering breaking change, new profiles, tested configurations, install, and verification. |
 | [v1.2.1 release notes](releases/v1.2.1.md) | v1.2.1 release notes covering CLI profile behavior changes, dependency update, install, and verification. |
 | [v2.0.0 release notes](releases/v2.0.0.md) | Model selection migration, capability inspection, qualified connector features, and installation. |
+| [v5.0.0 release notes](releases/v5.0.0.md) | oMLX connector, local Ollama image formats, installed connector versions, and installation. |
 
 ## Project and contributing
 

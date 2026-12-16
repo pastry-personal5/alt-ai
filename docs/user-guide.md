@@ -310,6 +310,10 @@ Use `Client::check`, [`Client::capabilities`](#inspect-before-sending) and the [
 
 ## API migration
 
+### To 5.0.0
+
+Version 5.0.0 has no source-breaking API changes from v2.0.0. The new oMLX variants are in `#[non_exhaustive]` enums, so existing code compiles unchanged.
+
 ### To 2.0.0
 
 Version 2.0.0 changes model selection for callers upgrading from v1.2.1 or the 1.3.0 development API. To keep the 1.3.0 API, pin the Git dependency to commit `343a1ebe5dedb0630d59d947d1b8abd0bbbaab37` or use a path checkout of that revision.

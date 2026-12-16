@@ -1,6 +1,6 @@
 # P5-M3 — v5.0.0 release
 
-Status: Planned
+Status: Active
 
 Qualify and publish the Phase 4 and Phase 5 work as `v5.0.0`, a GitHub release with a verified Cargo archive. See the [release architecture](milestone-03-v5-release-architecture.md).
 

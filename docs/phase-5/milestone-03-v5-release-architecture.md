@@ -1,6 +1,6 @@
 # P5-M3 — v5.0.0 release architecture
 
-Status: Planned
+Status: Active
 
 Package the completed Phase 4 and Phase 5 code from a clean Git revision and publish the verified Cargo archive with the GitHub CLI. This follows the [v2.0.0 release sequence](../archive/phases/phase-3/milestone-01-v2-release-architecture.md).
 
