@@ -69,48 +69,48 @@ impl Omlx {
         if let Ok(endpoint) = self.endpoint(profile) {
             // Leave time for the caller to receive any stages that did complete.
             let budget = profile.profile.limits.startup * 3 / 4;
-            let _ = timeout(budget, async {
-                let health = endpoint.health().await;
-                report.transport = if health.is_ok() { Passed } else { Failed };
-                let authorization = match self.authorization(endpoint.config).await {
-                    Ok(authorization) => authorization,
-                    Err(_) => {
-                        report.authentication = Failed;
-                        return;
+            let (health, catalog, version) = tokio::join!(
+                timeout(budget, endpoint.health()),
+                timeout(budget, async {
+                    let authorization = self.authorization(endpoint.config).await?;
+                    endpoint.catalog(authorization.as_ref()).await
+                }),
+                timeout(budget, endpoint.version()),
+            );
+            report.transport = match health {
+                Ok(Ok(())) => Passed,
+                Ok(Err(_)) => Failed,
+                Err(_) => Unknown,
+            };
+            match catalog {
+                Ok(Ok(catalog)) => {
+                    report.authentication = Passed;
+                    report.transport = Passed;
+                    report.model = Failed;
+                    if let Some(kind) = catalog.get(&profile.profile.model) {
+                        report.model = Passed;
+                        image_input = match kind.as_deref() {
+                            Some("vlm") => Some(true),
+                            Some("llm") => Some(false),
+                            _ => None,
+                        }
+                        .map(|supported| ImageDeclaration {
+                            supported,
+                            source: DeclarationSource::Model,
+                        });
                     }
-                };
-                match endpoint.catalog(authorization.as_ref()).await {
-                    Ok(catalog) => {
-                        report.authentication = Passed;
-                        report.transport = Passed;
-                        report.model = if catalog.contains_key(&profile.profile.model) {
-                            Passed
-                        } else {
-                            Failed
-                        };
-                        image_input = catalog
-                            .get(&profile.profile.model)
-                            .and_then(|kind| match kind.as_deref() {
-                                Some("vlm") => Some(true),
-                                Some("llm") => Some(false),
-                                _ => None,
-                            })
-                            .map(|supported| ImageDeclaration {
-                                supported,
-                                source: DeclarationSource::Model,
-                            });
-                    }
-                    Err(Diagnostic::AuthenticationFailed) => report.authentication = Failed,
-                    Err(_) => {}
                 }
-                report.provider_version = endpoint.version().await.ok();
-                report.tools = match report.provider_version.as_deref() {
-                    Some(QUALIFIED_VERSION) => Passed,
-                    Some(_) => Failed,
-                    None => Unknown,
-                };
-            })
-            .await;
+                Ok(Err(Diagnostic::AuthenticationFailed | Diagnostic::CredentialUnavailable)) => {
+                    report.authentication = Failed;
+                }
+                _ => {}
+            }
+            report.provider_version = version.ok().and_then(Result::ok);
+            report.tools = match report.provider_version.as_deref() {
+                Some(QUALIFIED_VERSION) => Passed,
+                Some(_) => Failed,
+                None => Unknown,
+            };
         }
         Inspection {
             checked: ConnectorCheck {
@@ -241,7 +241,11 @@ impl Endpoint<'_> {
         }
         info["version"]
             .as_str()
-            .filter(|version| version.len() <= 64 && version.bytes().all(|b| b.is_ascii_graphic()))
+            .filter(|version| {
+                !version.is_empty()
+                    && version.len() <= 64
+                    && version.bytes().all(|b| b.is_ascii_graphic())
+            })
             .map(str::to_owned)
             .ok_or(Diagnostic::InvalidTerminal)
     }

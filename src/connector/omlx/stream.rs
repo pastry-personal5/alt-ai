@@ -133,7 +133,7 @@ impl Chat {
             }
             return Ok(());
         }
-        self.event_size = self.event_size.saturating_add(line.len()).saturating_add(1);
+        self.event_size = self.event_size.saturating_add(self.lines.last_record_bytes);
         if self.event_size > self.record_limit {
             return Err(Diagnostic::RecordLimit);
         }
@@ -157,10 +157,8 @@ impl Chat {
             return Err(InvalidTerminal);
         }
         if data == b"[DONE]" {
-            let finish = self.finish.ok_or(InvalidTerminal)?;
+            self.finish.ok_or(InvalidTerminal)?;
             self.done = true;
-            self.records
-                .push_back(self.terminal(finish, None, Some(self.requested.clone())));
             return Ok(());
         }
         let frame: Value = serde_json::from_slice(data).map_err(|_| InvalidTerminal)?;
@@ -298,7 +296,13 @@ impl Chat {
                         if !self.done || self.has_data {
                             return Err(Diagnostic::InvalidTerminal);
                         }
-                        return Ok(None);
+                        // The HTTP body can still fail or carry extra data after [DONE].
+                        let finish = self.finish.ok_or(Diagnostic::InvalidTerminal)?;
+                        return Ok(Some(self.terminal(
+                            finish,
+                            None,
+                            Some(self.requested.clone()),
+                        )));
                     }
                 }
                 State::Closed => return Ok(None),

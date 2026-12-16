@@ -22,7 +22,7 @@ See the [support matrix](phase-1/evidence/README.md) for qualification and teste
 
 Start your oMLX server and make a chat model visible in its catalog. Use `ConnectorConfig::Omlx(OmlxConfig::default())` for `http://127.0.0.1:8196`, or set `OmlxConfig::endpoint` to another plain HTTP literal loopback origin. If authentication is enabled, supply a non-secret `CredentialRef` in the profile and create the client with `Client::with_credentials` and your application's resolver.
 
-Use `Client::list_models` to discover model IDs, then set `Profile::model` or override the selection with `Request::model`. Submit text with `Client::run` using the default provider options. Supply ordered system, user, and assistant messages for your own history. Await `result()` for final text or also consume `events()` for provisional deltas.
+Use `Client::list_models` to discover model IDs, then set `Profile::model` or override the selection with `Request::model`. Submit text with `Client::run` using the default provider options. Supply ordered system, user, and assistant messages for your own history. Await `result()` for final text or also consume `events()` for provisional deltas. The connector confirms completion or a token-limited result after the HTTP response ends cleanly.
 
 To turn thinking off for one request, use `ProviderOptions::Omlx` with `enable_thinking = Some(false)`. Set `Some(true)` to request thinking, or leave it unset to use the server's model settings. The selected model's chat template controls support.
 

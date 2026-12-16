@@ -49,3 +49,10 @@ See the [architecture plan](milestone-02-omlx-connector-architecture.md) for the
 - [x] Verify both boolean values and omission on the wire, and reject oMLX settings on other providers. [Loopback fixtures](../../src/connector/omlx/tests.rs)
 - [x] Verify thinking on and off against the reference model through the public client. [Reference evidence](../phase-1/evidence/README.md#omlx-reference-verification)
 - [x] Document the setting and pass the standard Cargo gate. The default suite passed 252 tests, and both opt-in oMLX tests passed. [Setup](../user-guide.md#configure-omlx)
+
+## Implementation review follow-up
+
+- [x] Preserve prompt-free catalog and version observations when health stalls. Verify that credential failure still permits an unauthenticated version observation and that an empty version is treated as unknown. [Loopback fixtures](../../src/connector/omlx/tests.rs)
+- [x] Confirm a successful or incomplete stream terminal only after the HTTP response ends cleanly. Verify malformed trailing data, stalled response closure, and raw SSE record and wire limits. [Fixture inventory](../phase-1/evidence/offline-fixtures.md#omlx-chat-completions)
+- [x] Pass the standard Cargo gate. Formatting and Clippy passed. All 255 default tests passed on rerun after one Qwen readiness fixture timed out.
+- [x] Rerun both opt-in oMLX tests on version 0.8.5 with `Qwen4-35B-A3B-oQ6e-mtp`. Both passed, covering authenticated discovery, final text, provisional events, and thinking on and off. [Reference commands](../phase-1/evidence/README.md#omlx-reference-verification)

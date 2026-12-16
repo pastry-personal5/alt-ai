@@ -31,7 +31,7 @@ Your app talks only to the `Client`. The runtime handles admission, limits, stre
 
 ## Get started
 
-Use this checkout as a Cargo path dependency or install the packaged release below. The reference platform is macOS on Apple silicon. Follow the [user guide](docs/user-guide.md) for your first request, streaming, cancellation, and connector setup. For local model discovery, text, and per-request thinking control, use the [oMLX profile](docs/user-guide.md#configure-omlx).
+Use this checkout as a Cargo path dependency or install the packaged release below. The reference platform is macOS on Apple silicon. Follow the [user guide](docs/user-guide.md) for your first request, streaming, cancellation, and connector setup. For local model discovery, streaming text, and per-request thinking control, use the [oMLX profile](docs/user-guide.md#configure-omlx).
 
 | Need | Read |
 |---|---|

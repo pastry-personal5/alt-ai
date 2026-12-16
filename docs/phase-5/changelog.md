@@ -6,6 +6,7 @@ Records owner decisions and plan changes for Phase 5.
 
 ## Entries
 
+- 2026-12-17 — Updated oMLX readiness to retain catalog and version observations when health stalls. Stream completion now requires a clean end to the HTTP response after `[DONE]`. [P5-M2 implementation review](../archive/milestone-02-omlx-connector-overview.md#implementation-review-follow-up)
 - 2026-12-17 — Added a per-request oMLX thinking override and verified both settings on the reference model. [P5-M2 follow-up](../archive/milestone-02-omlx-connector-overview.md#per-request-thinking-follow-up)
 - 2026-12-17 — Completed P5-M2 with qualified local oMLX text, discovery, and streaming. Recorded raw still-image results. Public image admission remains unqualified because the inference catalog does not identify the backing checkpoint. [Milestone evidence](../archive/milestone-02-omlx-connector-overview.md)
 - 2026-12-17 — The P5-M2 plan review aligned text delivery with the existing operation API and added acceptance criteria for tools-off requests, model fallback, terminal reconciliation, and image admission. [Architecture](../archive/milestone-02-omlx-connector-architecture.md)

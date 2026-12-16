@@ -23,7 +23,7 @@ Test native HEIF and HEIC image input, verify JPEG compatibility, and record for
 
 Status: Done
 
-Add a local oMLX connector with model discovery and text generation. Use port 8196 by default and record which image inputs qualify. [Overview](../archive/milestone-02-omlx-connector-overview.md) · [Architecture](../archive/milestone-02-omlx-connector-architecture.md)
+Add a local oMLX connector with model discovery and text generation. Use port 8196 by default and record which image inputs qualify. [Overview](../archive/milestone-02-omlx-connector-overview.md) · [Architecture](../archive/milestone-02-omlx-connector-architecture.md) · [Implementation review](../archive/milestone-02-omlx-connector-overview.md#implementation-review-follow-up)
 
 #### Connector names documentation follow-up
 

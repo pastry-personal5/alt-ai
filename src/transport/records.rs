@@ -80,7 +80,7 @@ pub(crate) struct WireRecordDecoder {
     record_limit: usize,
     wire_limit: usize,
     partial: Vec<u8>,
-    pub(super) last_record_bytes: usize,
+    pub(crate) last_record_bytes: usize,
 }
 
 impl WireRecordDecoder {

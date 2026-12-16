@@ -37,10 +37,20 @@ struct Connection {
 }
 
 async fn receive(listener: &TcpListener, line: &str, credentialed: bool) -> Connection {
-    let mut socket = BufReader::new(listener.accept().await.unwrap().0);
+    let (request, connection) = receive_request(listener).await;
+    assert_eq!(request, format!("{line} HTTP/1.1"));
+    connection.assert_credential(credentialed);
+    connection
+}
+
+async fn receive_request(listener: &TcpListener) -> (String, Connection) {
+    let (socket, _) = timeout(Duration::from_secs(5), listener.accept())
+        .await
+        .expect("expected a fixture request")
+        .unwrap();
+    let mut socket = BufReader::new(socket);
     let mut first = String::new();
     socket.read_line(&mut first).await.unwrap();
-    assert_eq!(first.trim_end(), format!("{line} HTTP/1.1"));
     let mut headers = String::new();
     loop {
         let mut line = String::new();
@@ -50,28 +60,39 @@ async fn receive(listener: &TcpListener, line: &str, credentialed: bool) -> Conn
         }
         headers.push_str(&line);
     }
-    let find = |name: &str| {
-        headers
+    let mut connection = Connection {
+        socket,
+        headers,
+        body: Vec::new(),
+    };
+    let length = connection
+        .header("content-length")
+        .map_or(0, |value| value.parse().unwrap());
+    connection.body.resize(length, 0);
+    connection
+        .socket
+        .read_exact(&mut connection.body)
+        .await
+        .unwrap();
+    (first.trim_end().into(), connection)
+}
+
+impl Connection {
+    fn header(&self, name: &str) -> Option<&str> {
+        self.headers
             .lines()
             .filter_map(|header| header.split_once(':'))
             .find(|(key, _)| key.eq_ignore_ascii_case(name))
             .map(|(_, value)| value.trim())
-    };
-    assert_eq!(
-        find("authorization"),
-        credentialed.then_some("Bearer fixture-private-token")
-    );
-    let length = find("content-length").map_or(0, |value| value.parse().unwrap());
-    let mut body = vec![0; length];
-    socket.read_exact(&mut body).await.unwrap();
-    Connection {
-        socket,
-        headers,
-        body,
     }
-}
 
-impl Connection {
+    fn assert_credential(&self, credentialed: bool) {
+        assert_eq!(
+            self.header("authorization"),
+            credentialed.then_some("Bearer fixture-private-token")
+        );
+    }
+
     async fn respond(mut self, status: u16, headers: &str, body: &str) {
         let response = format!(
             "HTTP/1.1 {status} fixture\r\nConnection: close\r\nContent-Length: {}\r\n{headers}\r\n{body}",
@@ -129,6 +150,49 @@ async fn version(listener: &TcpListener, body: &str) {
         .await
         .respond(200, "", body)
         .await;
+}
+
+async fn inspection(
+    listener: &TcpListener,
+    health: Option<(u16, &str)>,
+    catalog: Option<(u16, &str)>,
+    version: &str,
+    credentialed: bool,
+) {
+    let mut expected = vec!["GET /health HTTP/1.1", "GET /openapi.json HTTP/1.1"];
+    if catalog.is_some() {
+        expected.push("GET /v1/models HTTP/1.1");
+    }
+    let mut stalled_health = None;
+    while !expected.is_empty() {
+        let (request, connection) = receive_request(listener).await;
+        let index = expected.iter().position(|path| *path == request).unwrap();
+        expected.swap_remove(index);
+        connection.assert_credential(credentialed && request.starts_with("GET /v1/models "));
+        match request.as_str() {
+            "GET /health HTTP/1.1" => {
+                if let Some((status, body)) = health {
+                    connection.respond(status, "", body).await;
+                } else {
+                    stalled_health = Some(connection);
+                }
+            }
+            "GET /openapi.json HTTP/1.1" => connection.respond(200, "", version).await,
+            "GET /v1/models HTTP/1.1" => {
+                let (status, body) = catalog.unwrap();
+                let location = format!(
+                    "Location: http://{}/elsewhere\r\n",
+                    listener.local_addr().unwrap()
+                );
+                connection.respond(status, &location, body).await;
+            }
+            _ => unreachable!(),
+        }
+    }
+    if let Some(mut connection) = stalled_health {
+        let mut byte = [0];
+        assert_eq!(connection.socket.read(&mut byte).await.unwrap(), 0);
+    }
 }
 
 async fn chat(listener: &TcpListener, credentialed: bool) -> Connection {
@@ -200,12 +264,14 @@ async fn public_inspection_is_prompt_free() {
             } else {
                 r#"{"status":"healthy"}"#
             };
-            receive(&listener, "GET /health", false)
-                .await
-                .respond(status, "", health)
-                .await;
-            catalog(&listener, true, CATALOG).await;
-            version(&listener, VERSION).await;
+            inspection(
+                &listener,
+                Some((status, health)),
+                Some((200, CATALOG)),
+                VERSION,
+                true,
+            )
+            .await;
         }
     });
     let key = Arc::new(Key(AtomicUsize::new(0)));
@@ -252,19 +318,14 @@ async fn malformed_and_unauthorized_catalogs_are_distinct_and_no_redirect_is_fol
     ] {
         let (listener, profile) = fixture(true).await;
         let peer = tokio::spawn(async move {
-            receive(&listener, "GET /health", false)
-                .await
-                .respond(200, "", r#"{"status":"healthy"}"#)
-                .await;
-            let location = format!(
-                "Location: http://{}/elsewhere\r\n",
-                listener.local_addr().unwrap()
-            );
-            receive(&listener, "GET /v1/models", true)
-                .await
-                .respond(status, &location, body)
-                .await;
-            version(&listener, VERSION).await;
+            inspection(
+                &listener,
+                Some((200, r#"{"status":"healthy"}"#)),
+                Some((status, body)),
+                VERSION,
+                true,
+            )
+            .await;
         });
         let client = crate::Client::with_credentials(Arc::new(Key(AtomicUsize::new(0))));
         let report = client.check(&profile).await;
@@ -273,6 +334,55 @@ async fn malformed_and_unauthorized_catalogs_are_distinct_and_no_redirect_is_fol
         assert!(!format!("{report:?}").contains(TOKEN));
         peer.await.unwrap();
     }
+}
+
+#[tokio::test]
+async fn readiness_preserves_catalog_when_health_stalls() {
+    let (listener, profile) = fixture(true).await;
+    let peer = tokio::spawn(async move {
+        inspection(&listener, None, Some((200, CATALOG)), VERSION, true).await;
+    });
+    let client = crate::Client::with_credentials(Arc::new(Key(AtomicUsize::new(0))));
+    let report = client.capabilities(&profile, None).await.unwrap();
+    assert_eq!(report.check.transport, StageStatus::Passed);
+    assert_eq!(report.check.authentication, StageStatus::Passed);
+    assert_eq!(report.check.model, StageStatus::Passed);
+    assert_eq!(report.check.provider_version.as_deref(), Some("0.8.5"));
+    assert_eq!(report.image_input.unwrap().source, DeclarationSource::Model);
+    peer.await.unwrap();
+}
+
+#[tokio::test]
+async fn readiness_observes_version_without_an_inference_credential() {
+    let (listener, profile) = fixture(true).await;
+    let peer = tokio::spawn(async move {
+        for version in [VERSION, r#"{"info":{"title":"oMLX API","version":""}}"#] {
+            inspection(
+                &listener,
+                Some((200, r#"{"status":"healthy"}"#)),
+                None,
+                version,
+                false,
+            )
+            .await;
+        }
+    });
+    let client = crate::Client::new();
+    for version in [Some("0.8.5"), None] {
+        let report = client.check(&profile).await;
+        assert_eq!(report.authentication, StageStatus::Failed);
+        assert_eq!(report.model, StageStatus::Unknown);
+        assert_eq!(report.provider_version.as_deref(), version);
+        assert_eq!(
+            report.tools,
+            if version.is_some() {
+                StageStatus::Passed
+            } else {
+                StageStatus::Unknown
+            }
+        );
+    }
+    peer.await.unwrap();
 }
 
 #[tokio::test]
@@ -490,11 +600,23 @@ async fn streaming_errors_do_not_complete() {
     )
     .await;
     assert_eq!(outcome.status, FinalStatus::Incomplete);
+    let outcome = reply(
+        200,
+        "",
+        frame(json!({"content":"partial"}), json!("length")) + DONE + &finish(),
+        None,
+    )
+    .await;
+    assert_eq!(outcome.status, FinalStatus::Uncertain);
+    assert_eq!(outcome.provider_status, None);
+    assert!(outcome.diagnostics.contains(&Diagnostic::InvalidTerminal));
     let outcome = reply(200, "", ":0123456789\n:0123456789\n\n".into(), Some(20)).await;
     assert!(
         outcome.diagnostics.contains(&Diagnostic::RecordLimit),
         "{outcome:?}"
     );
+    let outcome = reply(200, "", ":1234\r\n:1234\r\n\r\n".into(), Some(13)).await;
+    assert!(outcome.diagnostics.contains(&Diagnostic::RecordLimit));
     let outcome = reply(429, "", String::new(), None).await;
     assert!(
         outcome.diagnostics.contains(&Diagnostic::RateLimited),
@@ -513,6 +635,37 @@ async fn streaming_errors_do_not_complete() {
 }
 
 #[tokio::test]
+async fn done_without_a_clean_http_end_does_not_confirm_completion() {
+    for (extra, diagnostic) in [
+        ("", Diagnostic::NoProgressDeadline),
+        (&": keepalive\r\n\r\n".repeat(20), Diagnostic::WireLimit),
+    ] {
+        let (listener, mut profile) = fixture(false).await;
+        profile.limits.no_progress = Duration::from_millis(300);
+        profile.limits.wire_bytes = 256;
+        let frames = finish() + DONE + extra;
+        let peer = tokio::spawn(async move {
+            let mut connection = chat(&listener, false).await;
+            connection.start_chunks().await;
+            connection.chunk(frames.as_bytes()).await;
+            // Deliberately leave the chunked response open after [DONE].
+            let mut byte = [0];
+            assert_eq!(connection.socket.read(&mut byte).await.unwrap(), 0);
+        });
+        let outcome = crate::Client::new()
+            .run(profile, Request::text("fixture"))
+            .await
+            .unwrap()
+            .result()
+            .await;
+        assert_eq!(outcome.status, FinalStatus::Uncertain, "{outcome:?}");
+        assert_eq!(outcome.provider_status, None);
+        assert!(outcome.diagnostics.contains(&diagnostic), "{outcome:?}");
+        peer.await.unwrap();
+    }
+}
+
+#[tokio::test]
 async fn generation_is_withheld_for_missing_model_wrong_version_and_unqualified_images() {
     let (listener, profile) = fixture(false).await;
     let peer = tokio::spawn(async move {
@@ -523,12 +676,14 @@ async fn generation_is_withheld_for_missing_model_wrong_version_and_unqualified_
             r#"{"info":{"title":"oMLX API","version":"0.8.6"}}"#,
         )
         .await;
-        receive(&listener, "GET /health", false)
-            .await
-            .respond(200, "", r#"{"status":"healthy"}"#)
-            .await;
-        catalog(&listener, false, CATALOG).await;
-        version(&listener, VERSION).await;
+        inspection(
+            &listener,
+            Some((200, r#"{"status":"healthy"}"#)),
+            Some((200, CATALOG)),
+            VERSION,
+            false,
+        )
+        .await;
         assert!(
             timeout(Duration::from_millis(100), listener.accept())
                 .await
