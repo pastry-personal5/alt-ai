@@ -310,6 +310,10 @@ Use `Client::check`, [`Client::capabilities`](#inspect-before-sending) and the [
 
 ## API migration
 
+### To 5.1.0
+
+Version 5.1.0 has no source-breaking API changes from v5.0.0. It adds `Part::heif`.
+
 ### To 5.0.0
 
 Version 5.0.0 has no source-breaking API changes from v2.0.0. The new oMLX variants are in `#[non_exhaustive]` enums, so existing code compiles unchanged.

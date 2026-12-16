@@ -43,7 +43,7 @@ Use this checkout as a Cargo path dependency or install the packaged release bel
 
 ## Releases
 
-Download the crate from the [v5.0.0 GitHub release](https://github.com/pastry-personal5/alt-ai/releases/tag/v5.0.0). See the [v5.0.0 release notes](docs/releases/v5.0.0.md) for the shipped scope and archive verification. Version 5.0.0 directly follows v2.0.0, with no 3.x or 4.x releases.
+Download the crate from the [v5.1.0 GitHub release](https://github.com/pastry-personal5/alt-ai/releases/tag/v5.1.0). See the [v5.1.0 release notes](docs/releases/v5.1.0.md) for the shipped scope and archive verification.
 
 ## Contributing
 
