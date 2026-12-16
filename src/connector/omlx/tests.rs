@@ -1,0 +1,633 @@
+use super::*;
+use serde_json::json;
+use std::{
+    sync::atomic::{AtomicUsize, Ordering},
+    time::Duration,
+};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+    net::{TcpListener, TcpStream},
+};
+
+const CATALOG: &str = r#"{"object":"list","data":[{"id":"vision:alias","model_type":"vlm"},{"id":"embed","model_type":"embedding"},{"id":"audio","model_type":"audio_stt"}]}"#;
+const VERSION: &str = r#"{"info":{"title":"oMLX API","version":"0.8.5"}}"#;
+const DONE: &str = "data: [DONE]\r\n\r\n";
+const MODEL: &str = "vision:alias";
+const TOKEN: &str = "fixture-private-token";
+
+struct Key(AtomicUsize);
+
+impl CredentialResolver for Key {
+    fn resolve<'a>(
+        &'a self,
+        credential: &'a CredentialRef,
+    ) -> Task<'a, Result<Secret, CredentialError>> {
+        Box::pin(async move {
+            assert_eq!(credential.0, "fixture-reference");
+            self.0.fetch_add(1, Ordering::Relaxed);
+            Ok(Secret::new(TOKEN))
+        })
+    }
+}
+
+struct Connection {
+    socket: BufReader<TcpStream>,
+    headers: String,
+    body: Vec<u8>,
+}
+
+async fn receive(listener: &TcpListener, line: &str, credentialed: bool) -> Connection {
+    let mut socket = BufReader::new(listener.accept().await.unwrap().0);
+    let mut first = String::new();
+    socket.read_line(&mut first).await.unwrap();
+    assert_eq!(first.trim_end(), format!("{line} HTTP/1.1"));
+    let mut headers = String::new();
+    loop {
+        let mut line = String::new();
+        assert_ne!(socket.read_line(&mut line).await.unwrap(), 0);
+        if line == "\r\n" {
+            break;
+        }
+        headers.push_str(&line);
+    }
+    let find = |name: &str| {
+        headers
+            .lines()
+            .filter_map(|header| header.split_once(':'))
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value.trim())
+    };
+    assert_eq!(
+        find("authorization"),
+        credentialed.then_some("Bearer fixture-private-token")
+    );
+    let length = find("content-length").map_or(0, |value| value.parse().unwrap());
+    let mut body = vec![0; length];
+    socket.read_exact(&mut body).await.unwrap();
+    Connection {
+        socket,
+        headers,
+        body,
+    }
+}
+
+impl Connection {
+    async fn respond(mut self, status: u16, headers: &str, body: &str) {
+        let response = format!(
+            "HTTP/1.1 {status} fixture\r\nConnection: close\r\nContent-Length: {}\r\n{headers}\r\n{body}",
+            body.len()
+        );
+        self.socket
+            .get_mut()
+            .write_all(response.as_bytes())
+            .await
+            .unwrap();
+    }
+
+    async fn start_chunks(&mut self) {
+        self.socket.get_mut().write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n").await.unwrap();
+    }
+
+    async fn chunk(&mut self, bytes: &[u8]) {
+        let socket = self.socket.get_mut();
+        socket
+            .write_all(format!("{:x}\r\n", bytes.len()).as_bytes())
+            .await
+            .unwrap();
+        socket.write_all(bytes).await.unwrap();
+        socket.write_all(b"\r\n").await.unwrap();
+    }
+}
+
+async fn fixture(credentialed: bool) -> (TcpListener, Profile) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let profile = Profile {
+        id: "omlx-fixture".into(),
+        model: MODEL.into(),
+        revision: 1,
+        config: ConnectorConfig::Omlx(OmlxConfig {
+            endpoint: format!("http://{}/", listener.local_addr().unwrap()),
+            credential: credentialed.then(|| CredentialRef("fixture-reference".into())),
+        }),
+        limits: Limits {
+            startup: Duration::from_secs(2),
+            ..Limits::default()
+        },
+    };
+    (listener, profile)
+}
+
+async fn catalog(listener: &TcpListener, credentialed: bool, body: &str) {
+    receive(listener, "GET /v1/models", credentialed)
+        .await
+        .respond(200, "", body)
+        .await;
+}
+
+async fn version(listener: &TcpListener, body: &str) {
+    receive(listener, "GET /openapi.json", false)
+        .await
+        .respond(200, "", body)
+        .await;
+}
+
+async fn chat(listener: &TcpListener, credentialed: bool) -> Connection {
+    catalog(listener, credentialed, CATALOG).await;
+    version(listener, VERSION).await;
+    receive(listener, "POST /v1/chat/completions", credentialed).await
+}
+
+fn frame(delta: Value, finish: Value) -> String {
+    format!(
+        "data: {}\r\n\r\n",
+        json!({
+            "id":"completion","object":"chat.completion.chunk","model":MODEL,
+            "choices":[{"index":0,"delta":delta,"finish_reason":finish}]
+        })
+    )
+}
+
+fn finish() -> String {
+    frame(json!({}), json!("stop"))
+}
+
+#[test]
+fn resolves_loopback_origins_and_rejects_other_urls() {
+    let mut config = OmlxConfig::default();
+    assert_eq!(config.endpoint, "http://127.0.0.1:8196");
+    for (input, expected) in [
+        ("HTTP://127.0.0.1:8196/", "http://127.0.0.1:8196"),
+        ("http://[0:0:0:0:0:0:0:1]:8197", "http://[::1]:8197"),
+        ("http://127.0.0.2:80", "http://127.0.0.2"),
+    ] {
+        config.endpoint = input.into();
+        resolve_endpoint(&mut config).unwrap();
+        assert_eq!(config.endpoint, expected);
+    }
+    for input in [
+        "http://localhost",
+        "http://10.0.0.1",
+        "http://[::]",
+        "http://127.1",
+        "http://2130706433",
+        "http://[::ffff:127.0.0.1]",
+        "https://127.0.0.1",
+        "http://secret@127.0.0.1",
+        "http://127.0.0.1/v1",
+        "http://127.0.0.1/.",
+        "http://127.0.0.1?",
+        "http://127.0.0.1#",
+        "http://127.0.0.1:",
+        "http://127.0.0.1:0",
+    ] {
+        config.endpoint = input.into();
+        assert_eq!(
+            resolve_endpoint(&mut config),
+            Err(Error::InvalidProfile),
+            "{input}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn public_inspection_is_prompt_free() {
+    let (listener, profile) = fixture(true).await;
+    let peer = tokio::spawn(async move {
+        catalog(&listener, true, CATALOG).await;
+        for status in [503, 200] {
+            let health = if status == 503 {
+                r#"{"status":"loading"}"#
+            } else {
+                r#"{"status":"healthy"}"#
+            };
+            receive(&listener, "GET /health", false)
+                .await
+                .respond(status, "", health)
+                .await;
+            catalog(&listener, true, CATALOG).await;
+            version(&listener, VERSION).await;
+        }
+    });
+    let key = Arc::new(Key(AtomicUsize::new(0)));
+    let client = crate::Client::with_credentials(key.clone());
+    let access = profile.access().unwrap();
+    assert_eq!(access.connector, ConnectorId::OmlxChat);
+    assert_eq!(access.inference, InferenceDestination::Endpoint);
+    assert_eq!(
+        access.history.caller_roles,
+        vec![Role::System, Role::User, Role::Assistant]
+    );
+    let models = client.list_models(&profile).await.unwrap();
+    assert_eq!(models.len(), 1);
+    assert_eq!(models[0].model, MODEL);
+    let check = client.check(&profile).await;
+    assert_eq!(check.transport, StageStatus::Passed);
+    assert_eq!(check.authentication, StageStatus::Passed);
+    assert_eq!(check.inference, StageStatus::Unknown);
+    let report = client.capabilities(&profile, Some("embed")).await.unwrap();
+    assert_eq!(report.check.model, StageStatus::Failed);
+    let shape = RequestShape::new(
+        OperationShape::OneShot,
+        vec![MessageShape::new(Role::User, vec![PartShape::Text])],
+    );
+    assert_eq!(
+        report.support(&shape),
+        Ok(Support::Unsupported(UnsupportedReason::ModelUnavailable))
+    );
+    assert_eq!(key.0.load(Ordering::Relaxed), 3);
+    assert!(!format!("{report:?}").contains(TOKEN));
+    peer.await.unwrap();
+}
+
+#[tokio::test]
+async fn malformed_and_unauthorized_catalogs_are_distinct_and_no_redirect_is_followed() {
+    for (status, body, authentication) in [
+        (401, TOKEN, StageStatus::Failed),
+        (302, "", StageStatus::Unknown),
+        (
+            200,
+            r#"{"object":"list","data":[{"id":"same"},{"id":"same"}]}"#,
+            StageStatus::Unknown,
+        ),
+    ] {
+        let (listener, profile) = fixture(true).await;
+        let peer = tokio::spawn(async move {
+            receive(&listener, "GET /health", false)
+                .await
+                .respond(200, "", r#"{"status":"healthy"}"#)
+                .await;
+            let location = format!(
+                "Location: http://{}/elsewhere\r\n",
+                listener.local_addr().unwrap()
+            );
+            receive(&listener, "GET /v1/models", true)
+                .await
+                .respond(status, &location, body)
+                .await;
+            version(&listener, VERSION).await;
+        });
+        let client = crate::Client::with_credentials(Arc::new(Key(AtomicUsize::new(0))));
+        let report = client.check(&profile).await;
+        assert_eq!(report.authentication, authentication);
+        assert_eq!(report.model, StageStatus::Unknown);
+        assert!(!format!("{report:?}").contains(TOKEN));
+        peer.await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn stream_preserves_history_text_and_usage() {
+    let (listener, mut profile) = fixture(true).await;
+    profile.model = "missing-default".into();
+    let peer = tokio::spawn(async move {
+        let mut connection = chat(&listener, true).await;
+        assert!(
+            connection
+                .headers
+                .contains("content-type: application/json")
+        );
+        let request: Value = serde_json::from_slice(&connection.body).unwrap();
+        assert_eq!(
+            request,
+            json!({
+                "model": MODEL, "stream": true, "stream_options": {"include_usage": true},
+                "tool_choice": "none",
+                "messages": [
+                    {"role":"system","content":"instructions"},
+                    {"role":"user","content":"history"},
+                    {"role":"assistant","content":"answer"},
+                    {"role":"user","content":"continue"}
+                ]
+            })
+        );
+        let usage = format!(
+            "data: {}\r\n\r\n",
+            json!({
+                "id":"completion","object":"chat.completion.chunk","model":MODEL,"choices":[],
+                "usage":{"prompt_tokens":8,"completion_tokens":3}
+            })
+        );
+        let data = format!(
+            ": keepalive\r\n\r\n{}{}{}{}{usage}{DONE}",
+            frame(json!({"role":"assistant"}), Value::Null),
+            frame(
+                json!({"reasoning_content":"private reasoning"}),
+                Value::Null
+            ),
+            frame(json!({"content":"café"}), Value::Null),
+            finish()
+        );
+        connection.start_chunks().await;
+        for bytes in data.as_bytes().chunks(1) {
+            connection.chunk(bytes).await;
+        }
+        connection
+            .socket
+            .get_mut()
+            .write_all(b"0\r\n\r\n")
+            .await
+            .unwrap();
+    });
+    let client = crate::Client::with_credentials(Arc::new(Key(AtomicUsize::new(0))));
+    let operation = client
+        .run(
+            profile,
+            Request {
+                model: Some(MODEL.into()),
+                messages: [
+                    (Role::System, "instructions"),
+                    (Role::User, "history"),
+                    (Role::Assistant, "answer"),
+                    (Role::User, "continue"),
+                ]
+                .into_iter()
+                .map(|(role, text)| Message {
+                    role,
+                    parts: vec![Part::Text(text.into())],
+                })
+                .collect(),
+                ..Request::default()
+            },
+        )
+        .await
+        .unwrap();
+    let mut events = operation.events().unwrap();
+    let mut text = String::new();
+    while let Some(event) = events.recv().await {
+        if let Event::Text(part) = event {
+            text.push_str(&part);
+        }
+    }
+    let outcome = operation.result().await;
+    assert_eq!(outcome.status, FinalStatus::Completed, "{outcome:?}");
+    assert_eq!(outcome.effective_model.as_deref(), Some(MODEL));
+    assert_eq!(text, "café");
+    assert_eq!(outcome.text, text);
+    assert_eq!(outcome.usage.input_tokens, Some(8));
+    assert_eq!(outcome.usage.output_tokens, Some(3));
+    peer.await.unwrap();
+}
+
+async fn reply(status: u16, extra: &str, body: String, record_limit: Option<usize>) -> Outcome {
+    let (listener, mut profile) = fixture(false).await;
+    if let Some(limit) = record_limit {
+        profile.limits.record_bytes = limit;
+    }
+    let headers = format!("Content-Type: text/event-stream\r\n{extra}");
+    let peer = tokio::spawn(async move {
+        chat(&listener, false)
+            .await
+            .respond(status, &headers, &body)
+            .await;
+    });
+    let outcome = crate::Client::new()
+        .run(profile, Request::text("fixture"))
+        .await
+        .unwrap()
+        .result()
+        .await;
+    peer.await.unwrap();
+    outcome
+}
+
+#[tokio::test]
+async fn thinking_option_is_forwarded_only_when_set() {
+    let (listener, profile) = fixture(false).await;
+    let settings = [
+        ProviderOptions::Default,
+        ProviderOptions::Omlx(OmlxOptions::default()),
+        ProviderOptions::Omlx(OmlxOptions {
+            enable_thinking: Some(false),
+        }),
+        ProviderOptions::Omlx(OmlxOptions {
+            enable_thinking: Some(true),
+        }),
+    ];
+    let peer = tokio::spawn(async move {
+        for expected in [None, None, Some(false), Some(true)] {
+            let connection = chat(&listener, false).await;
+            let body: Value = serde_json::from_slice(&connection.body).unwrap();
+            assert_eq!(
+                body.get("enable_thinking"),
+                expected.map(Value::Bool).as_ref()
+            );
+            connection
+                .respond(
+                    200,
+                    "Content-Type: text/event-stream\r\n",
+                    &(finish() + DONE),
+                )
+                .await;
+        }
+    });
+    let client = crate::Client::new();
+    for options in settings {
+        let outcome = client
+            .run(
+                profile.clone(),
+                Request {
+                    options,
+                    ..Request::text("fixture")
+                },
+            )
+            .await
+            .unwrap()
+            .result()
+            .await;
+        assert_eq!(outcome.status, FinalStatus::Completed, "{outcome:?}");
+    }
+    peer.await.unwrap();
+
+    let mut other = profile;
+    other.config = ConnectorConfig::Ollama(OllamaConfig {
+        endpoint: "http://127.0.0.1:11434".into(),
+        credential: None,
+    });
+    let result = client
+        .run(
+            other,
+            Request {
+                options: ProviderOptions::Omlx(OmlxOptions::default()),
+                ..Request::text("fixture")
+            },
+        )
+        .await;
+    assert!(matches!(result, Err(Error::InvalidRequest)));
+}
+
+#[tokio::test]
+async fn streaming_errors_do_not_complete() {
+    let content = || frame(json!({"content":"draft"}), Value::Null);
+    for (body, diagnostic) in [
+        (content() + &finish(), Diagnostic::InvalidTerminal),
+        (content() + DONE, Diagnostic::InvalidTerminal),
+        (finish() + &content() + DONE, Diagnostic::InvalidTerminal),
+        (finish() + DONE + &content(), Diagnostic::InvalidTerminal),
+        (content() + "data: {bad}\n\n", Diagnostic::InvalidTerminal),
+        (
+            content() + "data: {\"error\":{\"message\":\"fixture-private-token\"}}\n\n",
+            Diagnostic::ProviderReplyError,
+        ),
+        (
+            frame(json!({"tool_calls":[{"index":0}]}), Value::Null),
+            Diagnostic::ToolViolation,
+        ),
+        (
+            content() + &finish().replace("completion\",", "wrong\",") + DONE,
+            Diagnostic::InvalidTerminal,
+        ),
+    ] {
+        let outcome = reply(200, "", body, None).await;
+        assert_ne!(outcome.status, FinalStatus::Completed, "{outcome:?}");
+        assert!(outcome.diagnostics.contains(&diagnostic), "{outcome:?}");
+        assert!(!format!("{outcome:?}").contains(TOKEN));
+    }
+    let outcome = reply(
+        200,
+        "",
+        frame(json!({"content":"partial"}), json!("length")) + DONE,
+        None,
+    )
+    .await;
+    assert_eq!(outcome.status, FinalStatus::Incomplete);
+    let outcome = reply(200, "", ":0123456789\n:0123456789\n\n".into(), Some(20)).await;
+    assert!(
+        outcome.diagnostics.contains(&Diagnostic::RecordLimit),
+        "{outcome:?}"
+    );
+    let outcome = reply(429, "", String::new(), None).await;
+    assert!(
+        outcome.diagnostics.contains(&Diagnostic::RateLimited),
+        "{outcome:?}"
+    );
+    let outcome = reply(
+        200,
+        "x-omlx-serving-model: fallback\r\n",
+        String::new(),
+        None,
+    )
+    .await;
+    assert_eq!(outcome.status, FinalStatus::Failed);
+    assert_eq!(outcome.effective_model.as_deref(), Some("fallback"));
+    assert!(outcome.diagnostics.contains(&Diagnostic::ModelMismatch));
+}
+
+#[tokio::test]
+async fn generation_is_withheld_for_missing_model_wrong_version_and_unqualified_images() {
+    let (listener, profile) = fixture(false).await;
+    let peer = tokio::spawn(async move {
+        catalog(&listener, false, CATALOG).await;
+        catalog(&listener, false, CATALOG).await;
+        version(
+            &listener,
+            r#"{"info":{"title":"oMLX API","version":"0.8.6"}}"#,
+        )
+        .await;
+        receive(&listener, "GET /health", false)
+            .await
+            .respond(200, "", r#"{"status":"healthy"}"#)
+            .await;
+        catalog(&listener, false, CATALOG).await;
+        version(&listener, VERSION).await;
+        assert!(
+            timeout(Duration::from_millis(100), listener.accept())
+                .await
+                .is_err()
+        );
+    });
+    let client = crate::Client::new();
+    let outcome = client
+        .run(
+            profile.clone(),
+            Request {
+                model: Some("missing".into()),
+                ..Request::text("private")
+            },
+        )
+        .await
+        .unwrap()
+        .result()
+        .await;
+    assert!(outcome.diagnostics.contains(&Diagnostic::ModelUnavailable));
+    let outcome = client
+        .run(profile.clone(), Request::text("private"))
+        .await
+        .unwrap()
+        .result()
+        .await;
+    assert!(outcome.diagnostics.contains(&Diagnostic::ToolUnavailable));
+    let mut image = Request::text("what is this?");
+    image.messages[0]
+        .parts
+        .push(Part::png(crate::media::RED_PNG.to_vec()).unwrap());
+    assert!(matches!(
+        client.run(profile, image).await,
+        Err(Error::CapabilityUnavailable(Capability::ImageInput))
+    ));
+    peer.await.unwrap();
+}
+
+#[tokio::test]
+async fn encoded_limit_rejects_before_network_and_cancel_closes_dispatched_stream() {
+    let (listener, mut profile) = fixture(false).await;
+    profile.limits.request_bytes = 150;
+    let outcome = crate::Client::new()
+        .run(profile.clone(), Request::text("\u{0001}".repeat(50)))
+        .await
+        .unwrap()
+        .result()
+        .await;
+    assert!(outcome.diagnostics.contains(&Diagnostic::RequestLimit));
+    assert!(
+        timeout(Duration::from_millis(50), listener.accept())
+            .await
+            .is_err()
+    );
+
+    profile.limits.request_bytes = Limits::default().request_bytes;
+    let peer = tokio::spawn(async move {
+        let mut connection = chat(&listener, false).await;
+        connection.start_chunks().await;
+        connection
+            .chunk(frame(json!({"content":"partial"}), Value::Null).as_bytes())
+            .await;
+        let mut bytes = [0];
+        assert_eq!(connection.socket.read(&mut bytes).await.unwrap(), 0);
+    });
+    let operation = crate::Client::new()
+        .run(profile, Request::text("cancel"))
+        .await
+        .unwrap();
+    let mut events = operation.events().unwrap();
+    assert_eq!(events.recv().await, Some(Event::Text("partial".into())));
+    assert_eq!(operation.cancel().await.status, FinalStatus::Uncertain);
+    peer.await.unwrap();
+}
+
+#[test]
+fn ignores_environment_proxies() {
+    let trap = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let proxy = format!("http://{}", trap.local_addr().unwrap());
+    crate::testing::run_isolated_test(
+        "connector::omlx::tests::peer_with_proxy_environment",
+        &[
+            ("HTTP_PROXY", &proxy),
+            ("http_proxy", &proxy),
+            ("ALL_PROXY", &proxy),
+            ("all_proxy", &proxy),
+            ("NO_PROXY", ""),
+            ("no_proxy", ""),
+        ],
+    );
+    trap.set_nonblocking(true).unwrap();
+    assert!(matches!(trap.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock));
+}
+
+#[tokio::test]
+#[ignore = "run by ignores_environment_proxies"]
+async fn peer_with_proxy_environment() {
+    assert_eq!(
+        reply(200, "", finish() + DONE, None).await.status,
+        FinalStatus::Completed
+    );
+}

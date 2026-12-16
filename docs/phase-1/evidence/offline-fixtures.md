@@ -122,6 +122,10 @@ The Claude terminal table combines sanitized observed frames and synthetic test 
 | Final Codex home handling overrides caller and connector overlays in both launch paths | `codex_home_overrides_launch_environment_for_pipe_and_probe` in [transport tests](../../../src/transport/tests.rs) |
 | Built-in registry extension exercised from the public client | [Echo one-shot and streaming tests](../../../src/connector/echo/mod.rs) |
 
+### oMLX Chat Completions
+
+The loopback fixtures exercise the built-in connector through the public client. They cover credentialed discovery and inspection, rejected endpoints, proxy and redirect suppression, model and version checks before chat, tools-off framing, SSE fragmentation and reconciliation, request and record limits, secret redaction, and disconnect cancellation. An unqualified image request produces no chat request. [oMLX fixtures](../../../src/connector/omlx/tests.rs)
+
 ### Local Ollama images
 
 The local Ollama fixtures verify literal loopback address validation, separate warm-up and caption requests, exact JPEG, PNG, and WebP bytes, generation settings, format-specific digest checks, typed HTTP and terminal failures, and cumulative non-streaming reply limits. [Ollama tests](../../../src/connector/ollama/tests.rs) · [WebP framing tests](../../../src/media.rs)

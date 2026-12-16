@@ -12,6 +12,8 @@ pub enum Provider {
     Codex,
     /// Ollama.
     Ollama,
+    /// oMLX.
+    Omlx,
     #[cfg(test)]
     Echo,
 }
@@ -30,6 +32,8 @@ pub enum ConnectorId {
     CodexAppServer,
     /// Native HTTP chat.
     OllamaChat,
+    /// oMLX Chat Completions over loopback HTTP.
+    OmlxChat,
     #[cfg(test)]
     Echo,
 }
@@ -156,6 +160,8 @@ pub enum ProviderOptions {
     Codex(CodexOptions),
     /// Ollama chat settings.
     Ollama(OllamaOptions),
+    /// oMLX chat settings.
+    Omlx(OmlxOptions),
     /// Generation settings for a local-only Ollama profile.
     OllamaLocal(OllamaLocalOptions),
     /// Warm up a local-only Ollama model. Use an empty message list and text output.
@@ -168,6 +174,7 @@ impl ProviderOptions {
             Self::Default => None,
             Self::Claude(_) => Some(Provider::Claude),
             Self::Codex(_) => Some(Provider::Codex),
+            Self::Omlx(_) => Some(Provider::Omlx),
             Self::Ollama(_) | Self::OllamaLocal(_) | Self::OllamaWarmup(_) => {
                 Some(Provider::Ollama)
             }
@@ -199,6 +206,15 @@ pub struct OllamaOptions {
     pub think: Option<bool>,
     /// Maximum number of predicted tokens.
     pub prediction_limit: Option<u32>,
+}
+
+/// Generation settings for oMLX Chat Completions.
+#[derive(Clone, Debug, Default, PartialEq)]
+#[non_exhaustive]
+pub struct OmlxOptions {
+    /// Requests thinking on or off for this turn. `None` uses the server's
+    /// model settings. The selected model's chat template controls support.
+    pub enable_thinking: Option<bool>,
 }
 
 /// Generation settings for a local-only Ollama profile.

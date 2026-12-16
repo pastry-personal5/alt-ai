@@ -14,11 +14,13 @@ mod codex;
 #[cfg(test)]
 mod echo;
 mod ollama;
+mod omlx;
 mod qwen;
 
 pub(crate) fn built_ins(resolver: Option<Arc<dyn CredentialResolver>>) -> Vec<Arc<dyn Connector>> {
     let built_ins: Vec<Arc<dyn Connector>> = vec![
-        Arc::new(ollama::Ollama::new(resolver)),
+        Arc::new(ollama::Ollama::new(resolver.clone())),
+        Arc::new(omlx::Omlx::new(resolver)),
         Arc::new(codex::Codex::default()),
         Arc::new(claude::Claude),
         Arc::new(qwen::Qwen),
@@ -164,6 +166,7 @@ pub(crate) fn resolve_config(config: &mut ConnectorConfig) -> Result<Option<Path
         ConnectorConfig::QwenHeadless(config) => qwen::resolve_headless_config(config)?,
         ConnectorConfig::Codex(config) => return codex::resolve_config(config),
         ConnectorConfig::Ollama(config) => ollama::resolve_endpoint(config)?,
+        ConnectorConfig::Omlx(config) => omlx::resolve_endpoint(config)?,
         ConnectorConfig::OllamaLocal { endpoint } => ollama::resolve_local_endpoint(endpoint)?,
         #[cfg(test)]
         ConnectorConfig::Echo => {}
@@ -194,6 +197,7 @@ pub(crate) fn restriction(
         ConnectorConfig::Claude(config) => claude::restriction(config, shape),
         ConnectorConfig::Qwen(cli) => qwen::restriction(&cli.policy, shape),
         ConnectorConfig::Ollama(_) => ollama::restriction(shape),
+        ConnectorConfig::Omlx(_) => return omlx::restriction(shape, report),
         ConnectorConfig::OllamaLocal { .. } => ollama::local_restriction(shape),
         #[cfg(test)]
         ConnectorConfig::Echo => None,
@@ -216,6 +220,7 @@ pub(crate) fn conditions(config: &ConnectorConfig) -> Vec<SubmissionCondition> {
             NoLeadingSlash,
         ],
         ConnectorConfig::Ollama(_) | ConnectorConfig::OllamaLocal { .. } => vec![ImageContainer],
+        ConnectorConfig::Omlx(_) => Vec::new(),
         #[cfg(test)]
         ConnectorConfig::Echo => Vec::new(),
     });
@@ -227,7 +232,9 @@ pub(crate) fn policy(config: &ConnectorConfig) -> Option<&CliPolicy> {
         ConnectorConfig::Claude(claude) => Some(&claude.cli.policy),
         ConnectorConfig::Qwen(cli) | ConnectorConfig::QwenHeadless(cli) => Some(&cli.policy),
         ConnectorConfig::Codex(codex) => Some(&codex.cli.policy),
-        ConnectorConfig::Ollama(_) | ConnectorConfig::OllamaLocal { .. } => None,
+        ConnectorConfig::Ollama(_)
+        | ConnectorConfig::OllamaLocal { .. }
+        | ConnectorConfig::Omlx(_) => None,
         #[cfg(test)]
         ConnectorConfig::Echo => None,
     }
@@ -236,6 +243,7 @@ pub(crate) fn policy(config: &ConnectorConfig) -> Option<&CliPolicy> {
 pub(crate) fn endpoint_scope(config: &ConnectorConfig) -> Option<String> {
     match config {
         ConnectorConfig::Ollama(config) => ollama::endpoint_origin(&config.endpoint),
+        ConnectorConfig::Omlx(config) => Some(config.endpoint.clone()),
         ConnectorConfig::OllamaLocal { endpoint } => ollama::endpoint_origin(endpoint),
         ConnectorConfig::Claude(_)
         | ConnectorConfig::Qwen(_)
@@ -267,6 +275,7 @@ pub(crate) fn validate_message(config: &ConnectorConfig, message: &Message) -> R
         ConnectorConfig::Claude(_)
         | ConnectorConfig::Qwen(_)
         | ConnectorConfig::QwenHeadless(_)
+        | ConnectorConfig::Omlx(_)
         | ConnectorConfig::Ollama(_)
         | ConnectorConfig::OllamaLocal { .. } => Ok(()),
         #[cfg(test)]
@@ -288,6 +297,7 @@ pub(crate) fn validate_request(
             ollama::validate_local_request(request).map(|()| size)
         }
         ConnectorConfig::Ollama(_) => ollama::validate_chat_request(request).map(|()| size),
+        ConnectorConfig::Omlx(_) => Ok(size),
         ConnectorConfig::Codex(_) => Ok(size),
         #[cfg(test)]
         ConnectorConfig::Echo => Ok(size),
@@ -305,6 +315,7 @@ pub(crate) fn requires_terminal_on_stop_timeout(config: &ConnectorConfig) -> boo
         ConnectorConfig::Qwen(_)
         | ConnectorConfig::QwenHeadless(_)
         | ConnectorConfig::Codex(_)
+        | ConnectorConfig::Omlx(_)
         | ConnectorConfig::Ollama(_)
         | ConnectorConfig::OllamaLocal { .. } => false,
         #[cfg(test)]

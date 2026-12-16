@@ -6,7 +6,7 @@ Describes the public library contract and the boundaries between callers, the ru
 
 ## Architectural goals
 
-`alt-ai` provides one asynchronous contract over Qwen Code, Claude Code, Codex, and Ollama.
+`alt-ai` provides one asynchronous contract over Qwen Code, Claude Code, Codex, Ollama, and oMLX.
 
 - A small provider-neutral public API with typed options and outcomes.
 - Live evidence for each advertised capability.
@@ -146,7 +146,7 @@ A profile is a capability and security boundary. CLI profiles control executable
 
 ### Caller-supplied configuration
 
-Applications construct a `Profile` with a typed `ConnectorConfig` and can load those settings from their own configuration sources. Per-request model choices belong in `Request::model` and generation overrides in `ProviderOptions`. Credentialed Ollama profiles require an application-supplied resolver via `Client::with_credentials`. CLI profiles use the CLI's own login.
+Applications construct a `Profile` with a typed `ConnectorConfig` and can load those settings from their own configuration sources. Per-request model choices belong in `Request::model` and generation overrides in `ProviderOptions`. Credentialed Ollama and oMLX profiles require an application-supplied resolver via `Client::with_credentials`. CLI profiles use the CLI's own login.
 
 For Codex, set `CodexConfig::home` to an absolute path to an existing configuration and state directory. Without an override, Codex uses `~/.codex` under the captured login home. Set the home through the typed field. When editing configuration in place, supply a new profile revision to avoid reusing an existing worker. See the [Codex profile settings](phase-1/milestone-06-codex-app-server-architecture.md#public-api-and-profile-scope) and the [public profile types](../src/api/profile.rs).
 
@@ -166,7 +166,7 @@ Session options can pin a model at creation. The handle binds the original profi
 - **CLI launch.** Launch the resolved binary with explicit arguments, working directory, and a cleared child environment populated from the profile's explicit additions and connector settings. Treat prompts and attachments as data. Enforce the profile's effective tool and approval policy, including on resume. Deny approval requests outside policy or whose method is unknown.
 - **CLI tools.** Qwen ACP uses the stock CLI’s built-in tool policy in default approval mode. The [P1-M11 plan](phase-1/milestone-11-qwen-acp-text-architecture.md#launch-and-tool-policy) defines its startup checks and client permission handling. Claude Code runs text with tools off by default. The `managed_tools` opt-in lets Claude's managed policy choose tools and hooks. [P1-M12 disposition](phase-1/milestone-12-cli-tool-qualification-overview.md) · [P1-M14 opt-in](phase-1/milestone-14-claude-managed-tools-overview.md). Runtime tool events expose names and stages. Denials allow the turn to continue with a `ToolDenied` diagnostic. Evidence of execution disallowed by an alt-ai-managed tool policy stops the turn with `ToolViolation`.
 - **Codex processes and MCP.** The connector uses a small warm pool keyed by resolved profile scope and model, with one new ephemeral thread per one-shot turn. It checks policy before dispatch, including configured MCP servers, apps, plugins, hooks, and remote control. A thread can trigger Codex's warm-up before the first poll without sending user input. See the [Codex policy](phase-1/milestone-06-codex-app-server-architecture.md#policy-preparation) for cached web search and the scope of opt-in filesystem access.
-- **HTTP destination.** Ollama uses plain HTTP and sends credentials only to literal loopback IPs. The local-only profile requires a literal loopback origin and has no credential field. See the [endpoint policy](phase-1/milestone-04-ollama-architecture.md#endpoint-and-http-policy). Normalize the destination before admission and use it for all requests. The Ollama client disables redirects and environment proxies. Resolve a bearer credential once per admitted credentialed operation and once per credentialed readiness check, capability inspection, or model listing. Backend routing and retention require separate evidence from the deployment.
+- **HTTP destination.** Ollama uses plain HTTP and sends credentials only to literal loopback IPs. The local-only profile requires a literal loopback origin and has no credential field. See the [endpoint policy](phase-1/milestone-04-ollama-architecture.md#endpoint-and-http-policy). Normalize the destination before admission and use it for all requests. The oMLX profile requires a literal loopback origin. Both HTTP connectors disable redirects and environment proxies. Resolve a bearer credential once per admitted credentialed operation and once per credentialed readiness check, capability inspection, or model listing. Backend routing and retention require separate evidence from the deployment.
 - **Provider data.** Treat frames, model output, and error text as untrusted. Validate correlation and size before routing records. Default diagnostics and metrics omit prompt text, model output, credentials, raw error bodies, account identifiers, and private paths. Use synthetic fixture content and replace sensitive IDs and paths with stable placeholders.
 
 See the [connector security research](research/connector-security-research.md).
@@ -179,6 +179,7 @@ See the [connector security research](research/connector-security-research.md).
 | Claude Code | Print-mode `stream-json` | Reconcile the matching terminal result with process exit. The built-in connector confirmed a live text interrupt through `aborted_streaming`. A matching local unavailable-command record and zero-turn result can establish rejection for a slash prompt with `prompt_commands`. |
 | Codex | App Server over stdio | Record acceptance from `turn/start` and reconcile using `turn/completed` for the same thread and turn. |
 | Qwen Code headless | Patched headless CLI over stdio | Require the pinned literal build and reconcile its one-shot structured or text output. |
+| oMLX | Chat Completions over loopback HTTP | Check the visible model and tools-off server version before chat. Correlate SSE chunks through the finish reason, `[DONE]`, and clean response end. A local abort leaves provider state uncertain without server evidence. |
 | Ollama chat | Native `/api/chat` over HTTP | Read NDJSON even when the caller skips the event stream. Check for a qualifying `done: true` record and errors after HTTP success. A local abort leaves provider state uncertain without server evidence. |
 | Ollama local-only | Native `/api/chat` over HTTP | Use non-streaming JSON for warm-up and generation. Validate the terminal, selected model, and local execution fields before completing. |
 

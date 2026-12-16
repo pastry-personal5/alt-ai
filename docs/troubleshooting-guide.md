@@ -20,6 +20,12 @@ Start with `client.check(&profile).await`. Read the stages separately. `Unknown`
 | `Error::SessionScopeMismatch` | Resume with the original client or one of its clones and the same resolved profile and model. |
 | Qwen Code `tools: Unknown` or `Error::InvalidProfile` | Leave the Qwen profile’s `allowed_tools` empty. ACP initialization leaves tool availability unknown. Qwen Code applies its own permissions. See the [user guide warning](user-guide.md#security-warnings). |
 
+### oMLX on loopback
+
+- Check that the server is listening on the configured origin. The default is `http://127.0.0.1:8196`. A `loading` health reply establishes reachability while startup is in progress.
+- For rejected credentials, check that the configured reference resolves to an inference key accepted by `GET /v1/models`. Verify the selected ID using `Client::list_models`, especially after changing an alias.
+- For `ToolUnavailable` or `Unsupported(ProviderVersion)`, check that the server advertises the qualified oMLX 0.8.5 version in `GET /openapi.json`. If the response is large, check the profile's wire-byte limit. `ModelMismatch` means oMLX reported an unexpected serving model. [Reference verification](phase-1/evidence/README.md#omlx-reference-verification)
+
 ### Inspection answers
 
 `client.capabilities(&profile, model).await` returns a report for one model. See [how to use it](user-guide.md#inspect-before-sending).

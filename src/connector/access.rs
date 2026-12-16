@@ -159,6 +159,21 @@ pub(super) fn access(profile: &ResolvedProfile) -> AccessReport {
             inference: InferenceDestination::Endpoint,
             ..base
         },
+        ConnectorConfig::Omlx(_) => {
+            let off = limit(
+                Access::Off,
+                AccessControl::Fixed,
+                Enforcer::Provider,
+                AccessCheck::AfterDispatch,
+            );
+            AccessReport {
+                inference: InferenceDestination::Endpoint,
+                files: off,
+                commands: off,
+                web_search: off,
+                ..base
+            }
+        }
         ConnectorConfig::OllamaLocal { .. } => AccessReport {
             inference: InferenceDestination::LocalEndpoint,
             ..base
@@ -170,7 +185,9 @@ pub(super) fn access(profile: &ResolvedProfile) -> AccessReport {
 
 fn history(config: &ConnectorConfig) -> HistoryReport {
     let caller_roles = match config {
-        ConnectorConfig::Ollama(_) | ConnectorConfig::OllamaLocal { .. } => {
+        ConnectorConfig::Ollama(_)
+        | ConnectorConfig::OllamaLocal { .. }
+        | ConnectorConfig::Omlx(_) => {
             vec![Role::System, Role::User, Role::Assistant]
         }
         _ => vec![Role::User],

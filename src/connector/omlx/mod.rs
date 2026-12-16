@@ -1,0 +1,406 @@
+use super::{Connector, ConnectorCheck, Exchange, Inspection, SessionSetup, Task, Turn};
+use crate::{api::*, profile::ResolvedProfile, runtime::TurnShape, transport::http_json};
+use reqwest::{
+    Client, RequestBuilder, StatusCode,
+    header::{AUTHORIZATION, CONTENT_TYPE, HeaderValue},
+};
+use serde_json::{Value, json};
+use std::{collections::BTreeMap, net::IpAddr, sync::Arc};
+use tokio::time::timeout;
+
+mod stream;
+
+const QUALIFIED_VERSION: &str = "0.8.5";
+
+pub(super) struct Omlx {
+    client: Option<Client>,
+    resolver: Option<Arc<dyn CredentialResolver>>,
+}
+
+impl Omlx {
+    pub(super) fn new(resolver: Option<Arc<dyn CredentialResolver>>) -> Self {
+        Self {
+            client: Client::builder()
+                .no_proxy()
+                .redirect(reqwest::redirect::Policy::none())
+                .retry(reqwest::retry::never())
+                .build()
+                .ok(),
+            resolver,
+        }
+    }
+
+    fn endpoint<'a>(&'a self, profile: &'a ResolvedProfile) -> Result<Endpoint<'a>, Diagnostic> {
+        let ConnectorConfig::Omlx(config) = &profile.profile.config else {
+            unreachable!("runtime selected the oMLX connector");
+        };
+        Ok(Endpoint {
+            client: self.client.as_ref().ok_or(Diagnostic::TransportFailed)?,
+            config,
+            wire_limit: profile.profile.limits.wire_bytes,
+        })
+    }
+
+    async fn authorization(&self, config: &OmlxConfig) -> Result<Option<HeaderValue>, Diagnostic> {
+        let Some(reference) = &config.credential else {
+            return Ok(None);
+        };
+        let unavailable = Diagnostic::CredentialUnavailable;
+        let secret = self
+            .resolver
+            .as_ref()
+            .ok_or(unavailable)?
+            .resolve(reference)
+            .await
+            .map_err(|_| unavailable)?;
+        if secret.0.trim().is_empty() {
+            return Err(unavailable);
+        }
+        let mut header =
+            HeaderValue::from_str(&format!("Bearer {}", secret.0)).map_err(|_| unavailable)?;
+        header.set_sensitive(true);
+        Ok(Some(header))
+    }
+
+    async fn observe(&self, profile: &ResolvedProfile) -> Inspection {
+        use StageStatus::{Failed, Passed, Unknown};
+        let mut report = CheckReport::default();
+        let mut image_input = None;
+        if let Ok(endpoint) = self.endpoint(profile) {
+            // Leave time for the caller to receive any stages that did complete.
+            let budget = profile.profile.limits.startup * 3 / 4;
+            let _ = timeout(budget, async {
+                let health = endpoint.health().await;
+                report.transport = if health.is_ok() { Passed } else { Failed };
+                let authorization = match self.authorization(endpoint.config).await {
+                    Ok(authorization) => authorization,
+                    Err(_) => {
+                        report.authentication = Failed;
+                        return;
+                    }
+                };
+                match endpoint.catalog(authorization.as_ref()).await {
+                    Ok(catalog) => {
+                        report.authentication = Passed;
+                        report.transport = Passed;
+                        report.model = if catalog.contains_key(&profile.profile.model) {
+                            Passed
+                        } else {
+                            Failed
+                        };
+                        image_input = catalog
+                            .get(&profile.profile.model)
+                            .and_then(|kind| match kind.as_deref() {
+                                Some("vlm") => Some(true),
+                                Some("llm") => Some(false),
+                                _ => None,
+                            })
+                            .map(|supported| ImageDeclaration {
+                                supported,
+                                source: DeclarationSource::Model,
+                            });
+                    }
+                    Err(Diagnostic::AuthenticationFailed) => report.authentication = Failed,
+                    Err(_) => {}
+                }
+                report.provider_version = endpoint.version().await.ok();
+                report.tools = match report.provider_version.as_deref() {
+                    Some(QUALIFIED_VERSION) => Passed,
+                    Some(_) => Failed,
+                    None => Unknown,
+                };
+            })
+            .await;
+        }
+        Inspection {
+            checked: ConnectorCheck {
+                report,
+                evidence: Vec::new(),
+            },
+            image_input,
+            reasoning: ModelReasoning::Unreported,
+        }
+    }
+}
+
+impl Connector for Omlx {
+    fn id(&self) -> ConnectorId {
+        ConnectorId::OmlxChat
+    }
+
+    fn check<'a>(&'a self, profile: &'a ResolvedProfile) -> Task<'a, ConnectorCheck> {
+        Box::pin(async move { self.observe(profile).await.checked })
+    }
+
+    fn inspect<'a>(&'a self, profile: &'a ResolvedProfile) -> Task<'a, Inspection> {
+        Box::pin(self.observe(profile))
+    }
+
+    fn models<'a>(
+        &'a self,
+        profile: &'a ResolvedProfile,
+    ) -> Task<'a, Result<Vec<ModelInfo>, Error>> {
+        Box::pin(async move {
+            let unavailable = |_| Error::ModelListUnavailable;
+            let endpoint = self.endpoint(profile).map_err(unavailable)?;
+            let authorization = self
+                .authorization(endpoint.config)
+                .await
+                .map_err(unavailable)?;
+            let catalog = endpoint
+                .catalog(authorization.as_ref())
+                .await
+                .map_err(unavailable)?;
+            Ok(catalog
+                .into_keys()
+                .map(|model| ModelInfo {
+                    model,
+                    display_name: None,
+                    reasoning: ModelReasoning::Unreported,
+                })
+                .collect())
+        })
+    }
+
+    fn open(&self, turn: Turn) -> Task<'_, Result<Box<dyn Exchange>, Diagnostic>> {
+        Box::pin(async move {
+            let limits = &turn.profile.profile.limits;
+            let body = chat_body(&turn, limits.request_bytes)?;
+            let endpoint = self.endpoint(&turn.profile)?;
+            let authorization = self.authorization(endpoint.config).await?;
+            let catalog = endpoint.catalog(authorization.as_ref()).await?;
+            if !catalog.contains_key(&turn.model) {
+                return Err(Diagnostic::ModelUnavailable);
+            }
+            // This version's chat handler suppresses server-configured MCP tools
+            // when the request explicitly sets tool_choice to none.
+            if endpoint.version().await.as_deref() != Ok(QUALIFIED_VERSION) {
+                return Err(Diagnostic::ToolUnavailable);
+            }
+            let request = authorize(
+                endpoint.client.post(endpoint.url("/v1/chat/completions")),
+                authorization.as_ref(),
+            )
+            .header(CONTENT_TYPE, "application/json")
+            .body(body);
+            Ok(Box::new(stream::Chat::new(
+                request,
+                turn.model,
+                turn.operation_id,
+                limits,
+            )) as Box<dyn Exchange>)
+        })
+    }
+
+    fn session(&self, _: SessionSetup) -> Task<'_, Result<String, Error>> {
+        Box::pin(async { Err(Error::SessionUnavailable) })
+    }
+}
+
+struct Endpoint<'a> {
+    client: &'a Client,
+    config: &'a OmlxConfig,
+    wire_limit: usize,
+}
+
+impl Endpoint<'_> {
+    fn url(&self, path: &str) -> String {
+        format!("{}{path}", self.config.endpoint)
+    }
+
+    async fn health(&self) -> Result<(), Diagnostic> {
+        let mut reply = self
+            .client
+            .get(self.url("/health"))
+            .send()
+            .await
+            .map_err(|_| Diagnostic::TransportFailed)?;
+        let status = reply.status();
+        let body = http_json(&mut reply, self.wire_limit).await?;
+        match (status, body["status"].as_str()) {
+            (StatusCode::OK, Some("healthy"))
+            | (StatusCode::SERVICE_UNAVAILABLE, Some("loading")) => Ok(()),
+            _ => Err(Diagnostic::InvalidTerminal),
+        }
+    }
+
+    async fn version(&self) -> Result<String, Diagnostic> {
+        let mut reply = self
+            .client
+            .get(self.url("/openapi.json"))
+            .send()
+            .await
+            .map_err(|_| Diagnostic::TransportFailed)?;
+        if reply.status() != StatusCode::OK {
+            return Err(Diagnostic::InvalidTerminal);
+        }
+        let schema = http_json(&mut reply, self.wire_limit).await?;
+        let info = &schema["info"];
+        if info["title"] != "oMLX API" {
+            return Err(Diagnostic::InvalidTerminal);
+        }
+        info["version"]
+            .as_str()
+            .filter(|version| version.len() <= 64 && version.bytes().all(|b| b.is_ascii_graphic()))
+            .map(str::to_owned)
+            .ok_or(Diagnostic::InvalidTerminal)
+    }
+
+    async fn catalog(
+        &self,
+        authorization: Option<&HeaderValue>,
+    ) -> Result<BTreeMap<String, Option<String>>, Diagnostic> {
+        let mut reply = authorize(self.client.get(self.url("/v1/models")), authorization)
+            .send()
+            .await
+            .map_err(|_| Diagnostic::TransportFailed)?;
+        match reply.status() {
+            StatusCode::OK => {}
+            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
+                return Err(Diagnostic::AuthenticationFailed);
+            }
+            StatusCode::TOO_MANY_REQUESTS => return Err(Diagnostic::RateLimited),
+            status => return Err(Diagnostic::HttpStatus(status.as_u16())),
+        }
+        let body = http_json(&mut reply, self.wire_limit).await?;
+        parse_catalog(&body)
+    }
+}
+
+fn parse_catalog(body: &Value) -> Result<BTreeMap<String, Option<String>>, Diagnostic> {
+    if body["object"] != "list" {
+        return Err(Diagnostic::InvalidTerminal);
+    }
+    let entries = body["data"].as_array().ok_or(Diagnostic::InvalidTerminal)?;
+    let mut models = BTreeMap::new();
+    for entry in entries {
+        let id = entry["id"]
+            .as_str()
+            .filter(|id| valid_model_id(id))
+            .ok_or(Diagnostic::InvalidTerminal)?;
+        let kind = match &entry["model_type"] {
+            Value::Null => None,
+            Value::String(kind) => Some(kind.clone()),
+            _ => return Err(Diagnostic::InvalidTerminal),
+        };
+        if models.insert(id.to_owned(), kind).is_some() {
+            return Err(Diagnostic::InvalidTerminal);
+        }
+    }
+    models.retain(|_, kind| {
+        !matches!(
+            kind.as_deref(),
+            Some(
+                "embedding"
+                    | "reranker"
+                    | "decision"
+                    | "audio_stt"
+                    | "audio_tts"
+                    | "audio_sts"
+                    | "markitdown"
+            )
+        )
+    });
+    Ok(models)
+}
+
+fn authorize(request: RequestBuilder, authorization: Option<&HeaderValue>) -> RequestBuilder {
+    match authorization {
+        Some(value) => request.header(AUTHORIZATION, value.clone()),
+        None => request,
+    }
+}
+
+fn chat_body(turn: &Turn, limit: usize) -> Result<String, Diagnostic> {
+    if turn.request.messages.len() > limit / 20 {
+        return Err(Diagnostic::RequestLimit);
+    }
+    let messages = turn
+        .request
+        .messages
+        .iter()
+        .map(|message| {
+            let role = match message.role {
+                Role::System => "system",
+                Role::User => "user",
+                Role::Assistant => "assistant",
+            };
+            let mut content = String::new();
+            for part in &message.parts {
+                let Part::Text(text) = part else {
+                    return Err(Diagnostic::CapabilityUnverified);
+                };
+                content.push_str(text);
+            }
+            Ok(json!({"role": role, "content": content}))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut body = json!({
+        "model": turn.model,
+        "messages": messages,
+        "stream": true,
+        "stream_options": {"include_usage": true},
+        "tool_choice": "none"
+    });
+    if let ProviderOptions::Omlx(options) = &turn.request.options
+        && let Some(enable_thinking) = options.enable_thinking
+    {
+        body["enable_thinking"] = json!(enable_thinking);
+    }
+    let body = body.to_string();
+    if body.len() > limit {
+        return Err(Diagnostic::RequestLimit);
+    }
+    Ok(body)
+}
+
+pub(super) fn resolve_endpoint(config: &mut OmlxConfig) -> Result<(), Error> {
+    use Error::InvalidProfile;
+    let (scheme, rest) = config.endpoint.split_once("://").ok_or(InvalidProfile)?;
+    let authority = rest.strip_suffix('/').unwrap_or(rest);
+    if !scheme.eq_ignore_ascii_case("http")
+        || authority.contains(['@', '?', '#', '/', '\\'])
+        || authority
+            .chars()
+            .any(|ch| ch.is_control() || ch.is_whitespace())
+    {
+        return Err(InvalidProfile);
+    }
+    let (host, port) = if let Some(ipv6) = authority.strip_prefix('[') {
+        ipv6.split_once(']').ok_or(InvalidProfile)?
+    } else {
+        authority
+            .find(':')
+            .map_or((authority, ""), |index| authority.split_at(index))
+    };
+    let ip = host.parse::<IpAddr>().map_err(|_| InvalidProfile)?;
+    if !ip.is_loopback()
+        || ip.is_ipv6() != authority.starts_with('[')
+        || (!port.is_empty()
+            && !port.strip_prefix(':').is_some_and(|port| {
+                !port.is_empty()
+                    && port.bytes().all(|b| b.is_ascii_digit())
+                    && port.parse::<u16>().is_ok_and(|port| port > 0)
+            }))
+    {
+        return Err(InvalidProfile);
+    }
+    let url = reqwest::Url::parse(&config.endpoint).map_err(|_| InvalidProfile)?;
+    config.endpoint = url.origin().ascii_serialization();
+    Ok(())
+}
+
+pub(super) fn restriction(shape: &TurnShape, report: &CheckReport) -> Option<Support> {
+    if shape.in_session() || shape.schema {
+        Some(Support::Unsupported(UnsupportedReason::NoConnectorPath))
+    } else if report.model == StageStatus::Failed {
+        Some(Support::Unsupported(UnsupportedReason::ModelUnavailable))
+    } else if report.tools == StageStatus::Failed {
+        Some(Support::Unsupported(UnsupportedReason::ProviderVersion))
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -2,18 +2,25 @@
 
 Status: Active
 
-Determine native HEIF and HEIC input support and verify the existing JPEG path.
+Determine native HEIF and HEIC input support, verify the existing JPEG path, and add a qualified local oMLX connector.
 
 ## Exit criteria
 
 - Record the native HEIF and HEIC probe outcomes and evidence for each evaluated profile. Any format admitted through the public request API has a documented live qualification.
 - The existing qualified JPEG route still passes its regression checks. The support matrix identifies the verified scope of JPEG, HEIF, and HEIC and links the [notes on unsupported formats](milestone-01-heif-image-input-findings.md).
+- The oMLX connector has live evidence for authenticated model discovery and text generation on the reference system at port 8196, with both final-result and provisional-event consumption verified. The support matrix links the disposition of each oMLX image candidate and the serving version and model scope for any format admitted.
 - The project owner explicitly approves closing Phase 5 after reviewing the milestone evidence. Record that decision in the [Phase 5 changelog](changelog.md) before marking the phase `Done` in this plan or the [roadmap](../roadmap.md).
 
 ## Milestones
 
 ### P5-M1 — HEIF image input
 
-Status: Active
+Status: Done
 
 Test native HEIF and HEIC image input, verify JPEG compatibility, and record format limitations. [Overview](milestone-01-heif-image-input-overview.md) · [Architecture](milestone-01-heif-image-input-architecture.md) · [Findings](milestone-01-heif-image-input-findings.md)
+
+### P5-M2 — oMLX connector
+
+Status: Done
+
+Add a local oMLX connector with model discovery and text generation. Use port 8196 by default and record which image inputs qualify. [Overview](../archive/milestone-02-omlx-connector-overview.md) · [Architecture](../archive/milestone-02-omlx-connector-architecture.md)

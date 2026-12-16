@@ -112,17 +112,17 @@ pub enum Diagnostic {
     TransportFailed,
     /// The local Ollama connector could not open the connection.
     ConnectionFailed,
-    /// The local Ollama endpoint did not speak the expected HTTP protocol.
+    /// The endpoint did not speak the expected HTTP protocol.
     InvalidProtocol,
-    /// The local Ollama endpoint returned this HTTP error status.
+    /// The endpoint returned this HTTP error status.
     HttpStatus(u16),
     /// A local Ollama HTTP reply ended before the body was received.
     ReplyInterrupted(u16),
-    /// A local Ollama success-status envelope contained a provider error.
+    /// A success-status envelope contained a provider error.
     ProviderReplyError,
     /// The local Ollama reply identified a remote execution path.
     RemoteModel,
-    /// The local Ollama reply did not identify the requested model.
+    /// The provider reply did not identify the requested model.
     ModelMismatch,
 }
 

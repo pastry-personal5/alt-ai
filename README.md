@@ -1,6 +1,6 @@
 # alt-ai
 
-**An async Rust API for Ollama, Codex, Claude Code, and Qwen Code.**
+**An async Rust API for Ollama, oMLX, Codex, Claude Code, and Qwen Code.**
 
 ![Your Rust app talks to alt-ai's one Client, which reaches Ollama over HTTP and Codex, Claude Code, and Qwen Code through their CLIs.](docs/images/alt-ai-overview.svg)
 
@@ -18,7 +18,7 @@ if outcome.status == alt_ai::FinalStatus::Completed {
 
 - **Streaming and final results.** Stream provisional text where supported. Use the final status, observed timings, and typed diagnostics to determine how the request ended.
 - **Cancellation.** `operation.cancel()` requests a stop and waits for reconciliation. The outcome can remain `Uncertain` if the provider gives no conclusive result.
-- **Profile controls.** Requests have size and time limits. Ollama credentials go only to literal loopback IPs. Tool access depends on the connector and profile, and stock Qwen ACP applies its own tool policy. See the [security warnings](docs/user-guide.md#security-warnings).
+- **Profile controls.** Requests have size and time limits. Ollama and oMLX credentials go only to literal loopback IPs. Tool access depends on the connector and profile, and stock Qwen ACP applies its own tool policy. See the [security warnings](docs/user-guide.md#security-warnings).
 - **More than text, where proven.** Qualified profiles can use JSON Schema, image input, retained Codex and Qwen ACP sessions, Codex compaction, and Codex web search. The [support matrix](docs/phase-1/evidence/README.md#optional-capability-evidence) gives the tested scopes, including combined PNG and schema output on Codex 0.178.0 and JPEG, PNG, and still WebP with local Ollama.
 - **Pick a model at run time.** Use `Client::list_models` to build a model picker where the connector supports discovery. See the [user guide](docs/user-guide.md#list-and-choose-models).
 - **Know before you send.** `Profile::access` shows what a profile lets its backend reach without starting it, and `Client::capabilities` reports support for a request shape under the selected model and profile. Neither sends user content. See the [user guide](docs/user-guide.md#inspect-before-sending).
@@ -31,7 +31,7 @@ Your app talks only to the `Client`. The runtime handles admission, limits, stre
 
 ## Get started
 
-Use this checkout as a Cargo path dependency or install the packaged release below. The reference platform is macOS on Apple silicon. Follow the [user guide](docs/user-guide.md) for your first request, streaming, cancellation, and connector setup.
+Use this checkout as a Cargo path dependency or install the packaged release below. The reference platform is macOS on Apple silicon. Follow the [user guide](docs/user-guide.md) for your first request, streaming, cancellation, and connector setup. For local model discovery, text, and per-request thinking control, use the [oMLX profile](docs/user-guide.md#configure-omlx).
 
 | Need | Read |
 |---|---|

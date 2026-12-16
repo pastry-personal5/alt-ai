@@ -38,6 +38,9 @@ Find current support, architecture, and implementation plans here. See [AGENTS.m
 | [P5-M1 HEIF image input overview](phase-5/milestone-01-heif-image-input-overview.md) | Current JPEG support, HEIF and HEIC scope, and completion checklist. |
 | [P5-M1 HEIF image input architecture](phase-5/milestone-01-heif-image-input-architecture.md) | Delivery options, runtime admission, capability inspection, and verification. |
 | [P5-M1 image format findings](phase-5/milestone-01-heif-image-input-findings.md) | JPEG, HEIF, and HEIC disposition and qualification evidence by backend. |
+| [oMLX features and connections](research/omlx-features-and-connections.md) | Versioned P5-M2 research snapshot and connector implications. |
+| [P5-M2 oMLX connector overview](archive/milestone-02-omlx-connector-overview.md) | Local endpoint, connector scope, and completion checklist. |
+| [P5-M2 oMLX connector architecture](archive/milestone-02-omlx-connector-architecture.md) | Model discovery, chat protocol, admission, and qualification. |
 | [Development process](development-process.md) | Phase and milestone status, plan formats, and completion criteria. |
 | [Contribution guide](contribution-guide.md) | Rust setup, Cargo validation, and commit conventions. |
 

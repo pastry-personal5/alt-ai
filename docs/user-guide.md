@@ -8,6 +8,7 @@ Configure alt-ai in a Rust application, submit a text request, and handle stream
 
 | Connector | Available in this checkout |
 |---|---|
+| [oMLX](#configure-omlx) | Loopback model discovery and text, with caller-managed history and provisional events. |
 | Ollama chat | One-shot text and streaming over HTTP. Pass conversation history as ordered system, user, and assistant messages. |
 | Ollama local-only | Non-streaming generation and model warm-up on a cloud-disabled loopback server. See [local Ollama setup](#local-ollama-warm-up-and-image-input). |
 | Codex | App Server with one-shot text and streaming. Use user-role text messages. Cached web search and read-only filesystem access are opt-in. |
@@ -16,6 +17,27 @@ Configure alt-ai in a Rust application, submit a text request, and handle stream
 | Qwen Code headless | Isolated one-shot text or schema output on the pinned literal build. See [Qwen setup](#configure-qwen-code). |
 
 See the [support matrix](phase-1/evidence/README.md) for qualification and tested versions and the [product scope](product-scope.md) for the reference platform.
+
+## Configure oMLX
+
+Start your oMLX server and make a chat model visible in its catalog. Use `ConnectorConfig::Omlx(OmlxConfig::default())` for `http://127.0.0.1:8196`, or set `OmlxConfig::endpoint` to another plain HTTP literal loopback origin. If authentication is enabled, supply a non-secret `CredentialRef` in the profile and create the client with `Client::with_credentials` and your application's resolver.
+
+Use `Client::list_models` to discover model IDs, then set `Profile::model` or override the selection with `Request::model`. Submit text with `Client::run` using the default provider options. Supply ordered system, user, and assistant messages for your own history. Await `result()` for final text or also consume `events()` for provisional deltas.
+
+To turn thinking off for one request, use `ProviderOptions::Omlx` with `enable_thinking = Some(false)`. Set `Some(true)` to request thinking, or leave it unset to use the server's model settings. The selected model's chat template controls support.
+
+```rust
+use alt_ai::{OmlxOptions, ProviderOptions, Request};
+
+let mut options = OmlxOptions::default();
+options.enable_thinking = Some(false);
+let request = Request {
+    options: ProviderOptions::Omlx(options),
+    ..Request::text("What is 17 times 19?")
+};
+```
+
+The public connector qualifies text on oMLX 0.8.5. It checks the serving version and selected model and disables tool use before sending chat. The inference catalog does not provide enough identity to qualify public image input. A cancelled HTTP exchange can leave the provider outcome uncertain. [oMLX evidence and opt-in command](phase-1/evidence/README.md#omlx-reference-verification)
 
 ## Run an Ollama request
 
@@ -217,6 +239,7 @@ async fn claude_request(
 | Codex | App Server `model/list` | `ModelReasoning::Codex`. The `display_only` field contains reported levels such as `max` and `ultra` that have no selectable variant. | Codex 0.172.0 and 0.178.0 |
 | Claude Code | The CLI's `initialize` response supplies model IDs and aliases. alt-ai skips the `default` picker entry. | `ModelReasoning::Claude`. An empty `supported` list means the response supplied no effort choices that alt-ai can select. | [Claude Code 2.1.348](phase-1/evidence/claude-code.md#model-listing) |
 | Qwen Code ACP | `availableModels` from a new ACP session, as bare model IDs. IDs with a provider suffix other than `(openai-responses)` are left out, because the connector can't select them. If the list is empty, check that the Qwen configuration defines its models under `openai-responses`. | `Unreported`. The connector exposes no reasoning option. | Qwen Code 0.29.4 |
+| oMLX | `/v1/models` | `Unreported`. Use `enable_thinking` in `ProviderOptions::Omlx` for on/off control. | oMLX 0.8.5 |
 | Ollama | `/api/tags` | `Unreported`. Use `think` in `ProviderOptions::Ollama`. | Ollama 0.40.3 |
 
 Qwen headless and local-only Ollama profiles return `Error::ModelListUnavailable`. A failed discovery call or startup timeout can also return that error. See [troubleshooting](troubleshooting-guide.md#readiness-and-configuration).
@@ -280,7 +303,7 @@ Use `Client::check`, [`Client::capabilities`](#inspect-before-sending) and the [
 
 ## Caveats
 
-- For one-shot requests, include the context the turn needs. Ollama accepts ordered system, user and assistant messages. The CLI profiles take user-role input. Native session handles last for the lifetime of their client and its clones.
+- For one-shot requests, include the context the turn needs. Ollama and oMLX accept ordered system, user and assistant messages. The CLI profiles take user-role input. Native session handles last for the lifetime of their client and its clones.
 - Set the model through `Request::model` and generation settings through the matching `ProviderOptions` variant. Use the model ID expected by the connector. Options for a different provider return `InvalidRequest`. Profile `Limits` bound admission, time, and data sizes. The wall, stop, and cleanup budgets in `RequestLimits` must fit within the profile ceilings.
 - To set Claude effort explicitly, assign `Some(ClaudeReasoningEffort::Low)` to `ClaudeOptions::reasoning_effort` and wrap the settings in `ProviderOptions::Claude`. Omission uses the provider default. Ollama chat distinguishes omitted thinking from `Some(false)` and `Some(true)`.
 - The caller handles rate-limit retry scheduling. Check for provider work or side effects before retrying an `Uncertain` outcome. Inspect diagnostics even on `Completed`, since a denied tool can leave the answer missing information.

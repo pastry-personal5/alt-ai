@@ -138,6 +138,7 @@ fn observed(config: &ConnectorConfig, report: &CheckReport) -> bool {
             ConnectorConfig::Ollama(_) | ConnectorConfig::OllamaLocal { .. } => {
                 passed(report.model)
             }
+            ConnectorConfig::Omlx(_) => passed(report.authentication) && passed(report.model),
             ConnectorConfig::Qwen(_) | ConnectorConfig::QwenHeadless(_) => true,
             #[cfg(test)]
             ConnectorConfig::Echo => true,

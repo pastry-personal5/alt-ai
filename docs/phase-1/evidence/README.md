@@ -10,6 +10,7 @@ See [P1-M8 release qualification](../milestone-08-release-qualification-overview
 
 | Provider | Connector protocol | Baseline qualification | Cancellation |
 |---|---|---|---|
+| [oMLX](#omlx-reference-verification) | Chat Completions over loopback HTTP | oMLX `0.8.5` at port 8196 with `Qwen4-35B-A3B-oQ6e-mtp`. Authenticated discovery, text with caller history, and provisional streaming with tools disabled. | Local abort. Provider outcome remains uncertain without a terminal. |
 | [Ollama](ollama.md#p1-m4-connector-verification) | Native HTTP chat | Ollama `0.40.3`, reference loopback endpoint, `qwen3.6:35b-a3b`. Readiness, one-shot text, and streaming. | Local abort. Provider outcome remains uncertain without a terminal. |
 | [Codex](codex.md#p1-m6-connector-qualification) | App Server over stdio | Codex `0.172.0` with `gpt-5.6-luna`. Readiness, one-shot text, streaming, cached web search, and opt-in read-only filesystem MCP. | Provider-confirmed in the live checks. |
 | [Claude Code](claude-code.md#p1-m14-managed-tools-qualification) | Print-mode stream JSON | Claude Code `2.1.334` with `claude-sonnet-4-6`. Readiness, one-shot text, and streaming with tools off. | Provider-confirmed in the live text check. |
@@ -38,6 +39,7 @@ These capabilities are gated by the exact model, version, policy, and feature co
 
 | Connector | Structured output | Image input | Native resume | Compaction |
 |---|---|---|---|---|
+| [oMLX](#omlx-reference-verification) | Outside connector scope | Unqualified. The inference catalog lacks backing checkpoint identity. | Outside connector scope | Outside connector scope |
 | [Ollama](ollama.md) | Unsupported on the reference endpoint | One trailing PNG on the reference profile. The local non-streaming profile accepts JPEG on both qualified digests, and PNG or simple still WebP on the installed digest. [Local image evidence](../../phase-5/milestone-01-heif-image-input-findings.md#public-local-ollama-image-input) | Unsupported on native chat | Unsupported on native chat |
 | [Codex](codex.md) | One-shot on `0.172.0` and `0.178.0` with `gpt-5.6-luna` and tools off | One-shot inline PNG. Schema also qualifies with exactly one text part followed by one PNG and explicit low effort. | 0.172.0 with explicit persistence opt-in | 0.172.0 in retained sessions |
 | [Claude Code](claude-code.md) | One-shot on `2.1.334` and `2.1.348` with `claude-sonnet-4-6` and the isolated profile | Deferred | Disabled under the qualified tool policy | Deferred |
@@ -51,8 +53,21 @@ The [P2-M2 model-selection record](../../archive/phases/phase-2/milestone-02-mod
 
 The [capability experiments](../../archive/phases/phase-2/milestone-04-capability-experiments-findings.md) record combined recognition, retention dispositions and paired performance results.
 
+## oMLX reference verification
+
+On 2026-12-17, the server at `http://127.0.0.1:8196` advertised oMLX 0.8.5 through `/openapi.json`. The authenticated catalog exposed `Qwen4-35B-A3B-oQ6e-mtp` as `vlm` and returned HTTP 401 without the bearer credential. The public API test observed the selected model in both completed turns and reported 61 input tokens and 26 output tokens per turn. Both turns recognized the word from caller-supplied history. One read only the final result, and the other also matched its provisional text to the final text. The installed catalog had no configured alternative alias for live testing. [Live test](../../../tests/omlx_live.rs) · [Offline fixtures](offline-fixtures.md#omlx-chat-completions)
+
+With the inference key supplied in `OMLX_API_KEY` when required by the server, run:
+
+```sh
+ALT_AI_OMLX_MODEL=Qwen4-35B-A3B-oQ6e-mtp cargo test --locked --offline --test omlx_live -- --ignored --nocapture
+```
+
+Optional `ALT_AI_OMLX_ENDPOINT` selects another plain HTTP loopback origin. The command also tests the thinking toggle against `Qwen4-35B-A3B-oQ6e-mtp`. Both explicit values produced the correct final answer. The public event stream reported reasoning progress with thinking enabled and omitted it with thinking disabled. [Thinking test](../../../tests/omlx_live.rs) · [P5-M2 image evidence](../../archive/milestone-02-omlx-connector-overview.md#image-probe-results)
+
 ## Direct image format probes
 
+- **oMLX 0.8.5 with `Qwen4-35B-A3B-oQ6e-mtp`.** PNG, JPEG, both still WebP variants and AV1-in-HEIF were recognized. Both HEVC-in-HEIC specimens returned HTTP 400. [Format results](../../archive/milestone-02-omlx-connector-overview.md#image-probe-results)
 - **Local Ollama 0.40.3 with `qwen3.6:35b-a3b`.** JPEG and lossy and lossless WebP stills were recognized. The tested BMP, TIFF, AV1-in-HEIF, and HEVC-in-HEIC stills returned HTTP 400.
 - **Codex, Claude Code, and Qwen Code ACP.** All three recognized PNG, JPEG, and both WebP variants. For the tested HEIF and HEIC files, Codex reported a processing failure, Claude Code converted the files to PNG, and Qwen Code omitted the image before inference.
 

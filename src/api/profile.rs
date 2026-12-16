@@ -127,6 +127,25 @@ pub struct OllamaConfig {
     pub credential: Option<CredentialRef>,
 }
 
+/// Settings for a caller-managed oMLX server.
+#[derive(Clone, Eq, Hash, PartialEq)]
+pub struct OmlxConfig {
+    /// Plain HTTP origin with a literal loopback IP.
+    pub endpoint: String,
+    /// Optional caller-owned inference credential reference.
+    pub credential: Option<CredentialRef>,
+}
+
+impl Default for OmlxConfig {
+    /// Uses the oMLX reference origin on port 8196 without a credential reference.
+    fn default() -> Self {
+        Self {
+            endpoint: "http://127.0.0.1:8196".into(),
+            credential: None,
+        }
+    }
+}
+
 /// Connector-specific profile settings.
 #[derive(Clone, Eq, Hash, PartialEq)]
 #[non_exhaustive]
@@ -141,6 +160,8 @@ pub enum ConnectorConfig {
     Codex(CodexConfig),
     /// Ollama native chat profile.
     Ollama(OllamaConfig),
+    /// oMLX loopback Chat Completions profile.
+    Omlx(OmlxConfig),
     /// Bounded non-streaming native chat on an approved local-only Ollama server.
     OllamaLocal {
         /// Plain HTTP origin with a literal loopback IP and no credentials.
@@ -158,6 +179,7 @@ impl ConnectorConfig {
             Self::Claude(_) => Provider::Claude,
             Self::Codex(_) => Provider::Codex,
             Self::Ollama(_) | Self::OllamaLocal { .. } => Provider::Ollama,
+            Self::Omlx(_) => Provider::Omlx,
             #[cfg(test)]
             Self::Echo => Provider::Echo,
         }
@@ -171,6 +193,7 @@ impl ConnectorConfig {
             Self::Claude(_) => ConnectorId::ClaudePrint,
             Self::Codex(_) => ConnectorId::CodexAppServer,
             Self::Ollama(_) | Self::OllamaLocal { .. } => ConnectorId::OllamaChat,
+            Self::Omlx(_) => ConnectorId::OmlxChat,
             #[cfg(test)]
             Self::Echo => ConnectorId::Echo,
         }
