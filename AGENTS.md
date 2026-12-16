@@ -15,6 +15,7 @@ See [README.md](README.md) for the overview and [docs/product-scope.md](docs/pro
 - Keep implementation, tests, and affected docs together. Follow the [milestone definition of done](docs/development-process.md#definition-of-done). If a command cannot run, leave its item unchecked and report the blocker.
 - Ask before building on an undecided item, changing dependencies or build tools, deleting user data, or broadly restructuring the repository. Other work within the approved task and milestone may proceed.
 - Follow the active phase and milestone order in `docs/roadmap.md` unless the phase plan says otherwise. Create the roadmap when planning the first phase.
+- Obtain explicit approval from a project owner before closing a phase. See the [definition of done](docs/development-process.md#definition-of-done).
 
 ## Decided — ask before changing
 

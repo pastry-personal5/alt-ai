@@ -20,7 +20,7 @@ A milestone is done when:
 2. The [standard Cargo gate](contribution-guide.md#required-validation) passes, subject to exemptions recorded in the phase plan.
 3. Affected docs and its phase-doc status are updated in the same change.
 
-A phase is done when every milestone is `Done` or `Dropped` and its exit criteria hold.
+A phase can be marked `Done` once every milestone is `Done` or `Dropped`, its exit criteria are met, and a project owner has explicitly approved closing it.
 
 ## Plan files
 
