@@ -51,6 +51,6 @@ Publish the oMLX image input as `v5.1.0`, a GitHub release with a verified Cargo
 
 ### P5-M6 — v5.1.1 release
 
-Status: Active
+Status: Done
 
 Publish the dependency update as `v5.1.1`, a GitHub release with a verified Cargo archive. [Overview](milestone-06-v5-1-1-release-overview.md)

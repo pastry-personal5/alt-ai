@@ -6,6 +6,7 @@ Records owner decisions and plan changes for Phase 5.
 
 ## Entries
 
+- 2026-12-17 — Completed P5-M6. v5.1.1 was published from commit `93d2269` with a verified archive. Phase 5 stays open until the owner approves closing it. [Verification record](milestone-06-v5-1-1-release-overview.md#verification-record)
 - 2026-12-17 — The project owner requested P5-M6 to release `v5.1.1` with the dependency update. No public API changed since `v5.1.0`. [Milestone plan](milestone-06-v5-1-1-release-overview.md)
 - 2026-12-17 — Completed P5-M5. v5.1.0 was published from commit `251ea0d` with a verified archive. Phase 5 stays open until the owner approves closing it. [Verification record](milestone-05-v5-1-release-overview.md#verification-record)
 - 2026-12-17 — Completed P5-M4. The project owner requested P5-M5 to release `v5.1.0` with the oMLX image input. The only API change since `v5.0.0` is the additive `Part::heif`. [Milestone plan](milestone-05-v5-1-release-overview.md)
