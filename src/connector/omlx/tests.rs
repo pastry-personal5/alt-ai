@@ -673,7 +673,7 @@ async fn generation_is_withheld_for_missing_model_wrong_version_and_unqualified_
         catalog(&listener, false, CATALOG).await;
         version(
             &listener,
-            r#"{"info":{"title":"oMLX API","version":"0.8.6"}}"#,
+            r#"{"info":{"title":"oMLX API","version":"1.0.0"}}"#,
         )
         .await;
         inspection(
@@ -805,7 +805,7 @@ async fn qualified_image_formats_are_sent_as_data_urls() {
         ("image/heif", crate::media::PLACEHOLDER_HEIF),
     ] {
         let (listener, mut profile) = fixture(false).await;
-        profile.model = IMAGE_MODEL.into();
+        profile.model = QUALIFIED_MODEL.into();
         let peer = tokio::spawn(async move {
             let ok = Some((200, r#"{"status":"healthy"}"#));
             inspection(&listener, ok, Some((200, IMAGE_CATALOG)), VERSION, false).await;
@@ -822,7 +822,7 @@ async fn qualified_image_formats_are_sent_as_data_urls() {
                     }}
                 ]}])
             );
-            let body = format!("{}{DONE}", finish()).replace(MODEL, IMAGE_MODEL);
+            let body = format!("{}{DONE}", finish()).replace(MODEL, QUALIFIED_MODEL);
             connection
                 .respond(200, "Content-Type: text/event-stream\r\n", &body)
                 .await;
@@ -850,10 +850,10 @@ async fn qualified_image_formats_are_sent_as_data_urls() {
 async fn images_need_the_qualified_version_type_layout_and_container() {
     let ok = Some((200, r#"{"status":"healthy"}"#));
     let llm = IMAGE_CATALOG.replace("vlm", "llm");
-    let newer = VERSION.replace("0.8.5", "0.8.6");
-    for (catalog, version) in [(llm.as_str(), VERSION), (IMAGE_CATALOG, newer.as_str())] {
+    let older = VERSION.replace("0.8.5", "0.8.4");
+    for (catalog, version) in [(llm.as_str(), VERSION), (IMAGE_CATALOG, older.as_str())] {
         let (listener, mut profile) = fixture(false).await;
-        profile.model = IMAGE_MODEL.into();
+        profile.model = QUALIFIED_MODEL.into();
         let (catalog, version) = (catalog.to_owned(), version.to_owned());
         let peer = tokio::spawn(async move {
             inspection(&listener, ok, Some((200, &catalog)), &version, false).await;
@@ -868,7 +868,7 @@ async fn images_need_the_qualified_version_type_layout_and_container() {
 
     // An image before the text is outside the qualified layout.
     let (listener, mut profile) = fixture(false).await;
-    profile.model = IMAGE_MODEL.into();
+    profile.model = QUALIFIED_MODEL.into();
     let peer = tokio::spawn(async move {
         inspection(&listener, ok, Some((200, IMAGE_CATALOG)), VERSION, false).await;
         listener
@@ -909,7 +909,7 @@ async fn images_need_the_qualified_version_type_layout_and_container() {
 #[tokio::test]
 async fn encoded_image_counts_toward_the_request_limit() {
     let (listener, mut profile) = fixture(false).await;
-    profile.model = IMAGE_MODEL.into();
+    profile.model = QUALIFIED_MODEL.into();
     let part = Part::png(crate::media::RED_PNG.to_vec()).unwrap();
     // The raw bytes fit, but base64 and JSON framing do not.
     profile.limits.request_bytes = 300;
@@ -933,4 +933,136 @@ async fn encoded_image_counts_toward_the_request_limit() {
         "{outcome:?}"
     );
     peer.await.unwrap();
+}
+
+fn fruit_schema() -> Value {
+    json!({
+        "type": "object", "additionalProperties": false, "required": ["fruit"],
+        "properties": {"fruit": {"type": "string"}, "color": {"type": "string"}}
+    })
+}
+
+fn schema_request(prompt: &str) -> Request {
+    Request {
+        output: OutputMode::JsonSchema(fruit_schema()),
+        ..Request::text(prompt)
+    }
+}
+
+#[tokio::test]
+async fn schema_is_sent_as_response_format_and_the_reply_is_validated() {
+    // A split valid object, a non-object reply, and JSON that breaks the schema.
+    for (content, valid) in [
+        (vec![r#"{"fruit":"#, r#" "banana"}"#], true),
+        (vec!["banana"], false),
+        (vec![r#"{"fruit": 7}"#], false),
+    ] {
+        let (listener, mut profile) = fixture(false).await;
+        profile.model = QUALIFIED_MODEL.into();
+        let peer = tokio::spawn(async move {
+            let ok = Some((200, r#"{"status":"healthy"}"#));
+            inspection(&listener, ok, Some((200, IMAGE_CATALOG)), VERSION, false).await;
+            catalog(&listener, false, IMAGE_CATALOG).await;
+            version(&listener, VERSION).await;
+            let connection = receive(&listener, "POST /v1/chat/completions", false).await;
+            let request: Value = serde_json::from_slice(&connection.body).unwrap();
+            assert_eq!(request["tool_choice"], "none");
+            assert_eq!(
+                request["response_format"],
+                json!({"type": "json_schema", "json_schema": {
+                    "name": "output", "strict": true,
+                    "schema": fruit_schema()
+                }})
+            );
+            let frames: String = content
+                .iter()
+                .map(|text| frame(json!({"content": text}), Value::Null))
+                .collect();
+            let body = format!("{frames}{}{DONE}", finish()).replace(MODEL, QUALIFIED_MODEL);
+            connection
+                .respond(200, "Content-Type: text/event-stream\r\n", &body)
+                .await;
+        });
+        let outcome = crate::Client::new()
+            .run(profile, schema_request("name a fruit"))
+            .await
+            .unwrap()
+            .result()
+            .await;
+        peer.await.unwrap();
+        if valid {
+            assert_eq!(outcome.status, FinalStatus::Completed, "{outcome:?}");
+            assert_eq!(outcome.structured, Some(json!({"fruit": "banana"})));
+        } else {
+            assert_eq!(outcome.status, FinalStatus::Failed, "{outcome:?}");
+            assert!(outcome.diagnostics.contains(&Diagnostic::SchemaInvalid));
+            assert_eq!(outcome.structured, None);
+        }
+    }
+}
+
+#[tokio::test]
+async fn schema_needs_the_qualified_model_and_version_and_no_image() {
+    let ok = Some((200, r#"{"status":"healthy"}"#));
+    let older = VERSION.replace("0.8.5", "0.8.4");
+    // The fixture model is listed but unqualified; then the qualified model below the floor.
+    for (model, version) in [(MODEL, VERSION), (QUALIFIED_MODEL, older.as_str())] {
+        let (listener, mut profile) = fixture(false).await;
+        profile.model = model.into();
+        let version = version.to_owned();
+        let peer = tokio::spawn(async move {
+            let both = IMAGE_CATALOG.replace(
+                "]}",
+                &format!(r#",{{"id":"{MODEL}","model_type":"vlm"}}]}}"#),
+            );
+            inspection(&listener, ok, Some((200, &both)), &version, false).await;
+        });
+        assert!(matches!(
+            crate::Client::new().run(profile, schema_request("x")).await,
+            Err(Error::CapabilityUnavailable(Capability::StructuredOutput))
+        ));
+        peer.await.unwrap();
+    }
+
+    let (listener, mut profile) = fixture(false).await;
+    profile.model = QUALIFIED_MODEL.into();
+    let peer = tokio::spawn(async move {
+        inspection(&listener, ok, Some((200, IMAGE_CATALOG)), VERSION, false).await;
+    });
+    let mut request = schema_request("what is this?");
+    request.messages[0]
+        .parts
+        .push(Part::png(crate::media::RED_PNG.to_vec()).unwrap());
+    assert!(matches!(
+        crate::Client::new().run(profile, request).await,
+        Err(Error::CapabilityCombinationUnavailable(_))
+    ));
+    peer.await.unwrap();
+}
+
+#[tokio::test]
+async fn later_versions_within_the_major_qualify() {
+    let ok = Some((200, r#"{"status":"healthy"}"#));
+    let later = VERSION.replace("0.8.5", "0.12.1");
+    let (listener, mut profile) = fixture(false).await;
+    profile.model = QUALIFIED_MODEL.into();
+    let peer = tokio::spawn(async move {
+        inspection(&listener, ok, Some((200, IMAGE_CATALOG)), &later, false).await;
+    });
+    let report = crate::Client::new()
+        .capabilities(&profile, None)
+        .await
+        .unwrap();
+    peer.await.unwrap();
+    assert_eq!(report.check.provider_version.as_deref(), Some("0.12.1"));
+    assert_eq!(report.check.tools, StageStatus::Passed);
+    for capability in [Capability::StructuredOutput, Capability::ImageInput] {
+        assert!(
+            report
+                .check
+                .capabilities
+                .contains(&(capability, CapabilityStatus::Verified)),
+            "{capability:?}: {report:?}"
+        );
+    }
 }

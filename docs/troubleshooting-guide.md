@@ -24,7 +24,7 @@ Start with `client.check(&profile).await`. Read the stages separately. `Unknown`
 
 - Check that the server is listening on the configured origin. The default is `http://127.0.0.1:8196`. A `loading` health reply establishes reachability while startup is in progress. Readiness checks can still report the catalog and serving version if the health route stalls.
 - For rejected credentials, check that the configured reference resolves to an inference key accepted by `GET /v1/models`. Verify the selected ID using `Client::list_models`, especially after changing an alias.
-- For `ToolUnavailable` or `Unsupported(ProviderVersion)`, check that the server advertises the qualified oMLX 0.8.5 version in `GET /openapi.json`. If the response is large, check the profile's wire-byte limit. `ModelMismatch` means oMLX reported an unexpected serving model. [Reference verification](phase-1/evidence/README.md#omlx-reference-verification)
+- For `ToolUnavailable` or `Unsupported(ProviderVersion)`, check that the server advertises oMLX 0.8.5 or a later `0.x` version in `GET /openapi.json`. If the response is large, check the profile's wire-byte limit. `ModelMismatch` means oMLX reported an unexpected serving model. [Reference verification](phase-1/evidence/README.md#omlx-reference-verification)
 - If provisional text arrives and the final result is `Uncertain`, check whether the server sent a valid finish reason, `[DONE]`, and a clean end to the HTTP response.
 
 ### Inspection answers

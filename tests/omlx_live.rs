@@ -227,3 +227,61 @@ async fn reference_omlx_image_formats() {
         println!("{format}: {}", text.trim());
     }
 }
+
+#[tokio::test]
+#[ignore = "requires the reference oMLX 0.8.5 Qwen model"]
+async fn reference_omlx_structured_output() {
+    use alt_ai::{Capability, CapabilityStatus, OutputMode};
+    let model = "Qwen4-35B-A3B-oQ6e-mtp";
+    let profile = reference_profile(model.into());
+    let client = Client::with_credentials(Arc::new(InferenceKey));
+    // Optional properties and nested arrays, like a typical claim extraction schema.
+    let schema = serde_json::json!({
+        "type": "object", "additionalProperties": false, "required": ["claims"],
+        "properties": {"claims": {"type": "array", "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["predicate", "value", "evidence"],
+            "properties": {
+                "predicate": {"type": "string"}, "subject": {"type": "string"},
+                "value": {"type": "string"},
+                "evidence": {"type": "array", "items": {
+                    "type": "object", "additionalProperties": false, "required": ["input", "quote"],
+                    "properties": {"input": {"type": "integer"}, "quote": {"type": "string"},
+                        "start": {"type": "integer"}}
+                }}
+            }
+        }}}
+    });
+    let report = client.capabilities(&profile, Some(model)).await.unwrap();
+    assert!(
+        report
+            .check
+            .capabilities
+            .iter()
+            .any(|entry| entry == &(Capability::StructuredOutput, CapabilityStatus::Verified))
+    );
+    for enable_thinking in [false, true] {
+        let mut options = OmlxOptions::default();
+        options.enable_thinking = Some(enable_thinking);
+        let outcome = client
+            .run(
+                profile.clone(),
+                Request {
+                    output: OutputMode::JsonSchema(schema.clone()),
+                    options: ProviderOptions::Omlx(options),
+                    // The prompt asks for prose, so only the server's schema enforcement yields JSON.
+                    ..Request::text(
+                        "Input 0: 'Alice works at Acme in Berlin.' Describe it in one plain sentence.",
+                    )
+                },
+            )
+            .await
+            .unwrap()
+            .result()
+            .await;
+        assert_eq!(outcome.status, FinalStatus::Completed, "{outcome:?}");
+        let structured = outcome.structured.expect("validated structured value");
+        assert!(structured["claims"].is_array());
+        println!("oMLX schema thinking {enable_thinking}: {structured}");
+    }
+}

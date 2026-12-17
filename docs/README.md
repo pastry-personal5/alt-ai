@@ -48,6 +48,7 @@ Find current support, architecture, and implementation plans here. See [AGENTS.m
 | [P5-M2 oMLX connector overview](archive/milestone-02-omlx-connector-overview.md) | Local endpoint, connector scope, and completion checklist. |
 | [P5-M2 oMLX connector architecture](archive/milestone-02-omlx-connector-architecture.md) | Model discovery, chat protocol, admission, and qualification. |
 | [P5-M4 oMLX image input overview](phase-5/milestone-04-omlx-image-input-overview.md) | Qualified oMLX image formats, layout, and completion checklist. |
+| [P5-M12 structured output overview](phase-5/milestone-12-structured-output-overview.md) | Structured output disposition by connector, oMLX admission, and completion checklist. |
 | [P5-M11 v5.3.0 release overview](phase-5/milestone-11-v5-3-release-overview.md) | Release scope, completion checklist, and verification record. |
 | [P5-M10 WebP input overview](phase-5/milestone-10-webp-input-overview.md) | WebP disposition by backend, admitted scopes, and completion checklist. |
 | [P5-M9 Ollama PNG digest overview](phase-5/milestone-09-ollama-png-digest-overview.md) | PNG on the earlier Qwen digest, live checks, and completion checklist. |

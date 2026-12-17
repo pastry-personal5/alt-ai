@@ -6,6 +6,9 @@ Records owner decisions and plan changes for Phase 5.
 
 ## Entries
 
+- 2026-12-18 — The project owner asked to relax the oMLX and Ollama version qualification to the major version only. Later releases with the same major version as oMLX `0.8.5` or Ollama `0.40.3` now qualify. [P5-M12 follow-up](milestone-12-structured-output-overview.md#version-rule-follow-up)
+- 2026-12-18 — Completed P5-M12. oMLX `0.8.5` with `Qwen4-35B-A3B-oQ6e-mtp` qualifies one-shot structured output. Ollama `0.40.3` and stock Qwen ACP still have no schema path. Phase 5 stays open until the owner approves closing it. [Verification record](milestone-12-structured-output-overview.md#verification-record)
+- 2026-12-18 — The project owner requested P5-M12 to find out structured output support on every connector and update the capabilities. [Milestone plan](milestone-12-structured-output-overview.md)
 - 2026-12-17 — Completed P5-M11. v5.3.0 was published from commit `f4b4b9d` with a verified archive. Phase 5 stays open until the owner approves closing it. [Verification record](milestone-11-v5-3-release-overview.md#verification-record)
 - 2026-12-17 — The project owner requested P5-M11 to release `v5.3.0` with the P5-M10 WebP input. The public API is unchanged since `v5.2.0`. [Milestone plan](milestone-11-v5-3-release-overview.md)
 - 2026-12-17 — Completed P5-M10. Still WebP is qualified on both local Ollama digests, the reference Ollama profile, and Codex one-shot image input. Claude Code and Qwen Code stay without image transport. [Verification record](milestone-10-webp-input-overview.md#verification-record)

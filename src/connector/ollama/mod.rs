@@ -21,6 +21,9 @@ use tokio::time::timeout;
 
 mod local;
 
+/// The first qualified version; later versions with the same major version also qualify.
+const QUALIFIED_VERSION: &str = "0.40.3";
+
 pub(super) use local::{resolve_local_endpoint, validate_local_request};
 
 pub(crate) struct Ollama {
@@ -51,7 +54,7 @@ impl Ollama {
         let endpoint = "http://127.0.0.1:8186";
         #[cfg(test)]
         let endpoint = self.reference_endpoint.as_deref().unwrap_or(endpoint);
-        version == "0.40.3"
+        crate::connector::cli::qualifies(version, QUALIFIED_VERSION)
             && model == "qwen3.6:35b-a3b"
             && matches!(&profile.profile.config, ConnectorConfig::Ollama(config)
                 if config.endpoint == endpoint && config.credential.is_none())

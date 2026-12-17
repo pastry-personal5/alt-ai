@@ -4,6 +4,7 @@ use super::*;
 use crate::{OllamaLocalOptions, OllamaWarmupOptions, Request};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
+/// The first qualified version; later versions with the same major version also qualify.
 const IMAGE_VERSION: &str = "0.40.3";
 const IMAGE_MODEL: &str = "qwen3.6:35b-a3b";
 pub(super) const JPEG_MODEL_DIGEST: &str =
@@ -175,7 +176,10 @@ impl<'a> LocalEndpoint<'a> {
         model: &str,
         show: &Value,
     ) -> Result<&'static [&'static str], Diagnostic> {
-        if version != IMAGE_VERSION || model != IMAGE_MODEL || reports_vision(show) != Some(true) {
+        if !crate::connector::cli::qualifies(version, IMAGE_VERSION)
+            || model != IMAGE_MODEL
+            || reports_vision(show) != Some(true)
+        {
             return Err(Diagnostic::CapabilityUnverified);
         }
         let (tags, _) = response_json(self.request("tags", None), PROBE_BYTES, None).await?;

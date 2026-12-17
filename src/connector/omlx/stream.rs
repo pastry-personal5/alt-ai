@@ -30,6 +30,8 @@ pub(super) struct Chat {
     finish: Option<FinalStatus>,
     usage_seen: bool,
     done: bool,
+    /// Reply text kept for parsing, only when the request carries a schema.
+    schema_text: Option<String>,
 }
 
 impl Chat {
@@ -38,6 +40,7 @@ impl Chat {
         requested: String,
         operation: u64,
         limits: &Limits,
+        schema: bool,
     ) -> Self {
         Self {
             state: State::Ready(request),
@@ -55,6 +58,7 @@ impl Chat {
             finish: None,
             usage_seen: false,
             done: false,
+            schema_text: schema.then(String::new),
         }
     }
 
@@ -243,6 +247,9 @@ impl Chat {
             self.records.push_back(Kind::Progress);
         }
         if let Some(text) = optional_text(&delta["content"])? {
+            if let Some(buffer) = &mut self.schema_text {
+                buffer.push_str(text);
+            }
             self.records.push_back(Kind::Text(text.to_owned()));
         }
         Ok(())
@@ -298,11 +305,18 @@ impl Chat {
                         }
                         // The HTTP body can still fail or carry extra data after [DONE].
                         let finish = self.finish.ok_or(Diagnostic::InvalidTerminal)?;
-                        return Ok(Some(self.terminal(
-                            finish,
-                            None,
-                            Some(self.requested.clone()),
-                        )));
+                        let terminal = self.terminal(finish, None, Some(self.requested.clone()));
+                        // An unparsable reply sends no value, so the runtime reports SchemaInvalid.
+                        if finish == FinalStatus::Completed
+                            && let Some(value) = self
+                                .schema_text
+                                .take()
+                                .and_then(|text| serde_json::from_str(&text).ok())
+                        {
+                            self.records.push_back(terminal);
+                            return Ok(Some(Kind::Structured(value)));
+                        }
+                        return Ok(Some(terminal));
                     }
                 }
                 State::Closed => return Ok(None),

@@ -1,6 +1,7 @@
 use super::{Connector, ConnectorCheck, Exchange, Inspection, SessionSetup, Task, Turn};
 use crate::{
     api::*,
+    connector::cli::qualifies,
     profile::ResolvedProfile,
     runtime::{CapabilityEvidence, Mode, TurnShape},
     transport::http_json,
@@ -15,9 +16,10 @@ use tokio::time::timeout;
 
 mod stream;
 
+/// The first qualified version; later versions with the same major version also qualify.
 const QUALIFIED_VERSION: &str = "0.8.5";
-/// The model whose image input was probed on the qualified version.
-const IMAGE_MODEL: &str = "Qwen4-35B-A3B-oQ6e-mtp";
+/// The model whose image input and schema output were probed on the qualified version.
+const QUALIFIED_MODEL: &str = "Qwen4-35B-A3B-oQ6e-mtp";
 const IMAGE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/webp", "image/heif"];
 
 pub(super) struct Omlx {
@@ -116,15 +118,25 @@ impl Omlx {
             }
             report.provider_version = version.ok().and_then(Result::ok);
             report.tools = match report.provider_version.as_deref() {
-                Some(QUALIFIED_VERSION) => Passed,
+                Some(version) if qualifies(version, QUALIFIED_VERSION) => Passed,
                 Some(_) => Failed,
                 None => Unknown,
             };
-            if report.tools == Passed
-                && profile.profile.model == IMAGE_MODEL
-                && image_input.as_ref().is_some_and(|image| image.supported)
+            if let Some(version) = report.provider_version.as_deref()
+                && report.tools == Passed
+                && report.model == Passed
+                && profile.profile.model == QUALIFIED_MODEL
             {
-                evidence = image_evidence(profile);
+                // The server enforces the schema; the runtime still validates the reply.
+                evidence.push(CapabilityEvidence::verified(
+                    profile,
+                    version,
+                    Mode::OneShot,
+                    &[Capability::StructuredOutput],
+                ));
+                if image_input.as_ref().is_some_and(|image| image.supported) {
+                    evidence.extend(image_evidence(profile, version));
+                }
             }
         }
         Inspection {
@@ -184,15 +196,20 @@ impl Connector for Omlx {
             let Some(kind) = catalog.get(&turn.model) else {
                 return Err(Diagnostic::ModelUnavailable);
             };
-            // Recheck the qualified image model just before dispatch.
-            if turn.shape.has_images()
-                && (turn.model != IMAGE_MODEL || kind.as_deref() != Some("vlm"))
+            // Recheck the qualified model just before dispatch.
+            if (turn.shape.has_images()
+                && (turn.model != QUALIFIED_MODEL || kind.as_deref() != Some("vlm")))
+                || (turn.shape.schema && turn.model != QUALIFIED_MODEL)
             {
                 return Err(Diagnostic::CapabilityUnverified);
             }
             // This version's chat handler suppresses server-configured MCP tools
             // when the request explicitly sets tool_choice to none.
-            if endpoint.version().await.as_deref() != Ok(QUALIFIED_VERSION) {
+            if !endpoint
+                .version()
+                .await
+                .is_ok_and(|version| qualifies(&version, QUALIFIED_VERSION))
+            {
                 return Err(Diagnostic::ToolUnavailable);
             }
             let request = authorize(
@@ -206,6 +223,7 @@ impl Connector for Omlx {
                 turn.model,
                 turn.operation_id,
                 limits,
+                turn.shape.schema,
             )) as Box<dyn Exchange>)
         })
     }
@@ -384,6 +402,12 @@ fn chat_body(turn: &Turn, limit: usize) -> Result<String, Diagnostic> {
     {
         body["enable_thinking"] = json!(enable_thinking);
     }
+    if let OutputMode::JsonSchema(schema) = &turn.request.output {
+        body["response_format"] = json!({
+            "type": "json_schema",
+            "json_schema": {"name": "output", "strict": true, "schema": schema}
+        });
+    }
     let body = body.to_string();
     if body.len() > limit {
         return Err(Diagnostic::RequestLimit);
@@ -428,7 +452,7 @@ pub(super) fn resolve_endpoint(config: &mut OmlxConfig) -> Result<(), Error> {
 }
 
 /// One row per probed format, for one user message with text then an image.
-fn image_evidence(profile: &ResolvedProfile) -> Vec<CapabilityEvidence> {
+fn image_evidence(profile: &ResolvedProfile, version: &str) -> Vec<CapabilityEvidence> {
     IMAGE_TYPES
         .into_iter()
         .map(|media_type| {
@@ -441,7 +465,7 @@ fn image_evidence(profile: &ResolvedProfile) -> Vec<CapabilityEvidence> {
                 shape: Some(TurnShape::new(&request, Mode::OneShot, false)),
                 ..CapabilityEvidence::verified(
                     profile,
-                    QUALIFIED_VERSION,
+                    version,
                     Mode::OneShot,
                     &[Capability::ImageInput],
                 )
@@ -475,7 +499,7 @@ pub(super) fn validate_request(request: &Request) -> Result<(), Error> {
 }
 
 pub(super) fn restriction(shape: &TurnShape, report: &CheckReport) -> Option<Support> {
-    if shape.in_session() || shape.schema {
+    if shape.in_session() {
         Some(Support::Unsupported(UnsupportedReason::NoConnectorPath))
     } else if report.model == StageStatus::Failed {
         Some(Support::Unsupported(UnsupportedReason::ModelUnavailable))

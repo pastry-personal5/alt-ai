@@ -1962,7 +1962,8 @@ async fn local_warmup_and_jpeg_are_non_streaming_and_preserve_settings() {
     let (listener, profile) = local_peer().await;
     let server = async {
         let mut socket = accept(&listener).await;
-        local_version(&mut socket, "0.40.3").await;
+        // A later release within the qualified major version.
+        local_version(&mut socket, "0.41.0").await;
         local_show(&mut socket, LOCAL_MODEL).await;
         let call = socket.call().await.unwrap();
         assert_eq!(call.line, "POST /api/chat HTTP/1.1");
@@ -1974,7 +1975,7 @@ async fn local_warmup_and_jpeg_are_non_streaming_and_preserve_settings() {
             })
         );
         socket.reply(200, &json!({"model": format!("{LOCAL_MODEL}:local"), "done": true, "done_reason": "load"}).to_string()).await;
-        local_version(&mut socket, "0.40.3").await;
+        local_version(&mut socket, "0.41.0").await;
         local_show(&mut socket, LOCAL_MODEL).await;
         local_tags(&mut socket, local::JPEG_MODEL_DIGEST).await;
         let call = socket.call().await.unwrap();
@@ -2034,7 +2035,8 @@ async fn local_warmup_and_jpeg_are_non_streaming_and_preserve_settings() {
 #[tokio::test]
 async fn local_jpeg_rechecks_version_model_and_digest_before_dispatch() {
     for (version, model, digest) in [
-        ("0.40.4", LOCAL_MODEL, None),
+        ("0.40.2", LOCAL_MODEL, None),
+        ("1.0.0", LOCAL_MODEL, None),
         ("0.40.3", "other:1b", None),
         ("0.40.3", LOCAL_MODEL, Some("different")),
     ] {
