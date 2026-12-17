@@ -310,6 +310,10 @@ Use `Client::check`, [`Client::capabilities`](#inspect-before-sending) and the [
 
 ## API migration
 
+### To 5.1.1
+
+Version 5.1.1 has no API changes from v5.1.0. It updates dependencies.
+
 ### To 5.1.0
 
 Version 5.1.0 has no source-breaking API changes from v5.0.0. It adds `Part::heif`.

@@ -2,7 +2,7 @@
 
 Status: Active
 
-Determine native HEIF and HEIC input support, verify the existing JPEG path, add a qualified local oMLX connector, and release `v5.0.0` and `v5.1.0`.
+Determine native HEIF and HEIC input support, verify the existing JPEG path, add a qualified local oMLX connector, and release `v5.0.0`, `v5.1.0`, and `v5.1.1`.
 
 ## Exit criteria
 
@@ -48,3 +48,9 @@ Send PNG, JPEG, WebP, and AV1 HEIF images to the qualified oMLX model through th
 Status: Done
 
 Publish the oMLX image input as `v5.1.0`, a GitHub release with a verified Cargo archive. [Overview](milestone-05-v5-1-release-overview.md)
+
+### P5-M6 — v5.1.1 release
+
+Status: Active
+
+Publish the dependency update as `v5.1.1`, a GitHub release with a verified Cargo archive. [Overview](milestone-06-v5-1-1-release-overview.md)
