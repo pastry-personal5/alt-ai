@@ -152,3 +152,7 @@ The independent consumer verified the patched text route through the public clie
 With the patched build, a proposed ordinary `read_file` call made one provider request, yielded no file contents or follow-up call, and ended with `ToolViolation` and `InvalidTerminal`. Cancellation of a delayed text request cleaned up the CLI and returned `Uncertain` with no provider status. The stock mixed-batch test and all patched tests used synthetic inputs and a loopback endpoint under the GU GPU exemption.
 
 The candidate metadata is in `target/qwen-literal-candidate/alt-ai-build.json`. The patched headless bundle SHA-256 is `c6b0be6599eba9d4dd6839b6948ff70f1ed4835cde7c842ea4550df85072a911`. An independent rebuild produced identical metadata. Modifying the rebuilt bundle caused both the version probe and the literal launch to exit before dispatch. The stock launcher still reported 0.28.4.
+
+## P5-M7 requalification
+
+On 2026-12-17, stock Qwen Code `0.30.3` passed `qwen_retained_live` with `qwen3.6:35b-a3b` on the reference Ollama `0.40.3` endpoint. The run covered fresh-process recall, isolation, clear, cancellation, and stale-recording rejection. Native resume now applies from `0.29.4` through later `0.x` versions. The patched headless build stays pinned to `0.28.4-alt-ai-literal.1`. [P5-M7](../../phase-5/milestone-07-connector-requalification-overview.md)

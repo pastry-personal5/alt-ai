@@ -5,7 +5,7 @@ use crate::{
     Capability, CheckReport, CliConfig, CliPolicy, ConnectorConfig, ConnectorId, DeclarationSource,
     Diagnostic, Error, FinalStatus, ImageDeclaration, ModelInfo, ModelReasoning, StageStatus,
     UnsupportedReason,
-    connector::cli::Version,
+    connector::cli::{Version, qualifies},
     connector::cli::{account_prompt, joined_prompt},
     connector::{
         Connector, ConnectorCheck, ConnectorEvent, ConnectorEventKind, Exchange, Inspection,
@@ -760,8 +760,8 @@ pub(super) fn restriction(policy: &CliPolicy, shape: &TurnShape) -> Option<Unsup
         .then_some(UnsupportedReason::ProfilePolicy)
 }
 
-// Recall, isolation and cleanup qualified on stock Qwen Code with this model.
-const RETAINED_VERSION: &str = "0.29.4";
+// Recall, isolation and cleanup qualified on stock Qwen Code from this version with this model.
+const RETAINED_FLOOR: &str = "0.29.4";
 const RETAINED_MODEL: &str = "qwen3.6:35b-a3b";
 
 fn retained_scope(
@@ -770,7 +770,7 @@ fn retained_scope(
     resume_supported: bool,
 ) -> bool {
     resume_supported
-        && version == Some(RETAINED_VERSION)
+        && version.is_some_and(|version| qualifies(version, RETAINED_FLOOR))
         && profile.profile.model == RETAINED_MODEL
         && profile
             .policy()
@@ -786,12 +786,13 @@ fn evidence(
     version: Option<&str>,
     resume_supported: bool,
 ) -> Vec<CapabilityEvidence> {
-    if !retained_scope(profile, version, resume_supported) {
+    let Some(version) = version.filter(|_| retained_scope(profile, version, resume_supported))
+    else {
         return Vec::new();
-    }
+    };
     vec![CapabilityEvidence::verified(
         profile,
-        RETAINED_VERSION,
+        version,
         Mode::Retained,
         &[Capability::NativeSession],
     )]

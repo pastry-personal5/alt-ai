@@ -2,6 +2,7 @@ use super::{Worker, policy};
 use crate::{
     Capability, DeclarationSource, ImageDeclaration, MessageShape, ModelInfo, ModelReasoning,
     PartShape, ReasoningEffort, Role, StageStatus,
+    connector::cli::qualifies,
     profile::ResolvedProfile,
     runtime::{CapabilityEvidence, Mode, OperationKind, TurnShape},
 };
@@ -23,7 +24,7 @@ pub(super) fn optional_evidence(
     version: Option<&str>,
 ) -> Vec<CapabilityEvidence> {
     let config = policy::config(profile);
-    let Some(version @ ("0.172.0" | "0.178.0")) = version else {
+    let Some(version) = version.filter(|version| qualifies(version, "0.172.0")) else {
         return Vec::new();
     };
     if profile.profile.model != "gpt-5.6-luna"
@@ -34,9 +35,7 @@ pub(super) fn optional_evidence(
     }
     let mut rows: Vec<_> = OPTION_MODES
         .iter()
-        .filter(|(mode, _)| {
-            *mode != Mode::Retained || (version == "0.172.0" && config.cli.policy.allow_persistence)
-        })
+        .filter(|(mode, _)| *mode != Mode::Retained || config.cli.policy.allow_persistence)
         .map(|&(mode, features)| CapabilityEvidence::verified(profile, version, mode, features))
         .collect();
     rows.push(CapabilityEvidence {

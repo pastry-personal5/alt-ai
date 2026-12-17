@@ -5,7 +5,7 @@ use crate::{
     Capability, CheckReport, ClaudeConfig, ClaudeOptions, ClaudeReasoningEffort, ConnectorId,
     Diagnostic, Error, FinalStatus, ModelInfo, ModelReasoning, OutputMode, ProviderOptions,
     Request, StageStatus, SubmissionCondition, ToolStatus, UnsupportedReason,
-    connector::cli::{ProvenTools, Version, check_tools, tool_stage},
+    connector::cli::{ProvenTools, Version, check_tools, qualifies, tool_stage},
     connector::cli::{account_prompt, joined_prompt, prompt_start},
     connector::{
         Connector, ConnectorCheck, ConnectorEvent, ConnectorEventKind, Exchange, Inspection,
@@ -28,9 +28,9 @@ pub(crate) struct Claude;
 const PROVEN_TOOLS: &ProvenTools = &[];
 const ENV: &[(&str, &str)] = &[("DISABLE_AUTOUPDATER", "1")];
 const STRUCTURED_TOOL: &str = "StructuredOutput";
-const SCHEMA_VERSIONS: &[&str] = &["2.1.334", "2.1.348"];
+const SCHEMA_FLOOR: &str = "2.1.334";
 const SCHEMA_MODEL: &str = "claude-sonnet-4-6";
-const LITERAL_MENTION_VERSIONS: &[&str] = &["2.1.334", "2.1.348"];
+const LITERAL_MENTION_FLOOR: &str = "2.1.334";
 const DISABLE_FILE_MENTIONS: &str = "CLAUDE_CODE_DISABLE_FILE_MENTIONS";
 
 fn environment() -> Vec<(OsString, OsString)> {
@@ -137,7 +137,7 @@ pub(super) fn conditions(config: &ClaudeConfig) -> Vec<SubmissionCondition> {
         rules.push(if config.managed_tools {
             NoMentions
         } else {
-            MentionNeedsOneOfVersions(LITERAL_MENTION_VERSIONS)
+            MentionNeedsVersionFrom(LITERAL_MENTION_FLOOR)
         });
     }
     rules
@@ -393,7 +393,7 @@ async fn check_profile(profile: &ResolvedProfile, proven: &ProvenTools) -> Conne
     let evidence = if let Some(version) = report
         .provider_version
         .as_deref()
-        .filter(|version| SCHEMA_VERSIONS.contains(version))
+        .filter(|version| qualifies(version, SCHEMA_FLOOR))
         && report.authentication == StageStatus::Passed
         && profile.profile.model == SCHEMA_MODEL
         && schema_profile(config(profile))
@@ -439,12 +439,12 @@ async fn open_print(turn: Turn, settings: &Value) -> Result<Box<dyn Exchange>, D
         let observed = version(&turn.profile).await.map(|(raw, _)| raw);
         let observed = observed.as_deref();
         if literal_mentions {
-            if !observed.is_some_and(|raw| LITERAL_MENTION_VERSIONS.contains(&raw)) {
+            if !observed.is_some_and(|raw| qualifies(raw, LITERAL_MENTION_FLOOR)) {
                 return Err(Diagnostic::ToolUnavailable);
             }
             environment.push((DISABLE_FILE_MENTIONS.into(), "1".into()));
         }
-        if schema && !observed.is_some_and(|raw| SCHEMA_VERSIONS.contains(&raw)) {
+        if schema && !observed.is_some_and(|raw| qualifies(raw, SCHEMA_FLOOR)) {
             return Err(Diagnostic::CapabilityUnverified);
         }
     }

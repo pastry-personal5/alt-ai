@@ -949,7 +949,7 @@ async fn claude_schema_live() {
         checked
             .provider_version
             .as_deref()
-            .is_some_and(|version| SCHEMA_VERSIONS.contains(&version)),
+            .is_some_and(|version| qualifies(version, SCHEMA_FLOOR)),
         "{checked:?}"
     );
     assert!(

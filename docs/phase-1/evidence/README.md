@@ -35,15 +35,15 @@ The [user guide](../../user-guide.md#list-and-choose-models) maps each connector
 
 ## Optional capability evidence
 
-These capabilities are gated by the exact model, version, policy, and feature combination. See the [P1-M7 live scope and dispositions](optional-capabilities.md) and the [P4-M1 live evidence](../../archive/phases/phase-4/milestone-01-app-connector-qualification-overview.md#live-evidence).
+These capabilities are gated by the model, version, policy, and feature combination. Claude Code, Codex, and Qwen Code rows apply from the listed version through later versions with the same major version. oMLX, Ollama, and the patched Qwen headless build need the exact listed version. See the [P1-M7 live scope and dispositions](optional-capabilities.md) and the [P4-M1 live evidence](../../archive/phases/phase-4/milestone-01-app-connector-qualification-overview.md#live-evidence).
 
 | Connector | Structured output | Image input | Native resume | Compaction |
 |---|---|---|---|---|
 | [oMLX](#omlx-reference-verification) | Outside connector scope | One user message with text then one PNG, JPEG, still WebP, or AV1 HEIF on oMLX `0.8.5` with `Qwen4-35B-A3B-oQ6e-mtp` listed as `vlm`. The model ID and version pin the scope because the catalog lacks checkpoint identity. [P5-M4](../../phase-5/milestone-04-omlx-image-input-overview.md) | Outside connector scope | Outside connector scope |
 | [Ollama](ollama.md) | Unsupported on the reference endpoint | One trailing PNG on the reference profile. The local non-streaming profile accepts JPEG on both qualified digests, and PNG or simple still WebP on the installed digest. [Local image evidence](../../phase-5/milestone-01-heif-image-input-findings.md#public-local-ollama-image-input) | Unsupported on native chat | Unsupported on native chat |
-| [Codex](codex.md) | One-shot on `0.172.0` and `0.178.0` with `gpt-5.6-luna` and tools off | One-shot inline PNG. Schema also qualifies with exactly one text part followed by one PNG and explicit low effort. | 0.172.0 with explicit persistence opt-in | 0.172.0 in retained sessions |
-| [Claude Code](claude-code.md) | One-shot on `2.1.334` and `2.1.348` with `claude-sonnet-4-6` and the isolated profile | Deferred | Disabled under the qualified tool policy | Deferred |
-| [Qwen Code](qwen-code.md) | P1-M9 headless one-shot on the `0.28.4-alt-ai-literal.1` build against a loopback endpoint, with GU's two schemas | Unqualified | Stock ACP `0.29.4`, `qwen3.6:35b-a3b(openai-responses)`, default approvals and both persistence opt-ins. Verified on local Ollama. | Unqualified |
+| [Codex](codex.md) | One-shot from `0.172.0` with `gpt-5.6-luna` and tools off. Live on `0.172.0` and `0.178.0`. | One-shot inline PNG. Schema also qualifies with exactly one text part followed by one PNG and explicit low effort. | From 0.172.0 with explicit persistence opt-in. Live on 0.172.0 and 0.178.0. | From 0.172.0 in retained sessions. Live on 0.172.0 and 0.178.0. |
+| [Claude Code](claude-code.md) | One-shot from `2.1.334` with `claude-sonnet-4-6` and the isolated profile. Live on `2.1.334`, `2.1.348`, and `2.1.351`. | Deferred | Disabled under the qualified tool policy | Deferred |
+| [Qwen Code](qwen-code.md) | P1-M9 headless one-shot on the `0.28.4-alt-ai-literal.1` build against a loopback endpoint, with GU's two schemas | Unqualified | Stock ACP from `0.29.4`, live on `0.29.4` and `0.30.3`, `qwen3.6:35b-a3b(openai-responses)`, default approvals and both persistence opt-ins. Verified on local Ollama. | Unqualified |
 
 `Client::capabilities` reports the same rows for a whole request shape, together with the connector restrictions that rows do not record. [Inspection evidence](../../archive/phases/phase-2/milestone-03-backend-capabilities-overview.md#verification-evidence).
 

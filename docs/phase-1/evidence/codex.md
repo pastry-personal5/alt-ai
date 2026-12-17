@@ -133,3 +133,7 @@ Each pair used a fresh connector for the new-process turn and a priming turn on 
 The median saving was **1,004 ms** with filesystem access off, with a range of −697 to 2,275 ms. It was **747.5 ms** with filesystem access on, with a range of 144 to 1,424 ms. The off condition passed the 250 ms gate. The earlier catalog's medians were 1,015 ms off and 722 ms on. That campaign used 60 reservations and is retained for comparison.
 
 The revised timing run used 40 measured turns and 20 priming turns. The 30 turns with filesystem access off reported 413,010 input and 360 output tokens. The 30 turns with filesystem access on reported 270,780 input and 360 output tokens. Provider usage for automatic connection warm-ups was unavailable separately.
+
+## P5-M7 requalification
+
+On 2026-12-17, Codex App Server `0.178.0` passed `codex_retained_live` with `gpt-5.6-luna`. The run covered marker recall across processes, recall after compaction, isolation after clear, and cancellation with cleanup. Retention and compaction now apply from `0.172.0` through later `0.x` versions, like one-shot schema and image input. [P5-M7](../../phase-5/milestone-07-connector-requalification-overview.md)

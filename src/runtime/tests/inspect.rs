@@ -640,23 +640,34 @@ async fn claude_inspection_reads_levels_and_skips_managed_launches() {
         Ok(Support::Unknown(UnknownReason::Unqualified(_)))
     ));
 
-    version("2.1.400");
+    // A later version within the qualified major version keeps the qualification.
+    version("2.4.0");
     let report = client
         .capabilities(&profile, Some("claude-sonnet-4-6"))
         .await
         .unwrap();
-    assert_eq!(report.support(&text_shape()), Ok(Support::Baseline));
-    assert!(matches!(
-        report.support(&schema_shape()),
-        Ok(Support::Unknown(UnknownReason::Unqualified(_)))
-    ));
+    assert_eq!(report.support(&schema_shape()), Ok(Support::Verified));
     assert!(
         report
             .conditions
-            .contains(&SubmissionCondition::MentionNeedsOneOfVersions(&[
-                "2.1.334", "2.1.348"
-            ]))
+            .contains(&SubmissionCondition::MentionNeedsVersionFrom("2.1.334"))
     );
+
+    for unqualified in ["2.1.333", "3.0.0"] {
+        version(unqualified);
+        let report = client
+            .capabilities(&profile, Some("claude-sonnet-4-6"))
+            .await
+            .unwrap();
+        assert_eq!(report.support(&text_shape()), Ok(Support::Baseline));
+        assert!(
+            matches!(
+                report.support(&schema_shape()),
+                Ok(Support::Unknown(UnknownReason::Unqualified(_)))
+            ),
+            "{unqualified}"
+        );
+    }
 
     fs::remove_file(dirs.second.join("launches")).unwrap();
     let report = client

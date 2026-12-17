@@ -2579,7 +2579,7 @@ async fn inspected(launches: &mut mpsc::UnboundedReceiver<Peer>, agent: &str, en
 }
 
 #[tokio::test]
-async fn codex_0_178_qualifies_only_the_verified_one_shot_scope() {
+async fn codex_0_178_qualifies_one_shot_and_retained_scope() {
     use crate::{Capability, CapabilityStatus, PartShape, Support};
 
     let dirs = FixtureDirs::new();
@@ -2603,8 +2603,8 @@ async fn codex_0_178_qualifies_only_the_verified_one_shot_scope() {
     for (capability, verified) in [
         (Capability::StructuredOutput, true),
         (Capability::ImageInput, true),
-        (Capability::NativeSession, false),
-        (Capability::Compaction, false),
+        (Capability::NativeSession, true),
+        (Capability::Compaction, true),
     ] {
         assert_eq!(
             report

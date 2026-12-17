@@ -230,3 +230,7 @@ A synthetic text request referenced an existing file in the disposable workspace
 The ignored `connector::claude::tests::claude_schema_live` selector checks the final schema value, requested and effective model, provider status, and process cleanup using the reference login. Set `ALT_AI_LIVE_CLAUDE` and `ALT_AI_LIVE_CLAUDE_MODEL=claude-sonnet-4-6` as in the commands above.
 
 After the reference user signed in, the cleared-environment auth check passed on the host. The authenticated selector passed twice on Claude Code 2.1.334 with requested and effective `claude-sonnet-4-6` at explicit low effort. Both runs returned provider and library status `Completed`, validated `{"answer":"orchid"}`, reported no diagnostics, and passed process-group cleanup. The two synthetic requests used Claude's existing `claude.ai` login.
+
+## P5-M7 requalification
+
+On 2026-12-17, Claude Code `2.1.351` passed `claude_schema_live` and `claude_literal_mentions_live` with `claude-sonnet-4-6`. The schema turn returned the validated object with the requested model as the effective model. The literal-mention turn returned `@fixture.txt` without the fixture contents. Both runs confirmed process-group cleanup. Schema output and literal mentions now apply from `2.1.334` through later `2.x` versions. [P5-M7](../../phase-5/milestone-07-connector-requalification-overview.md)

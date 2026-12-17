@@ -6,6 +6,8 @@ Records owner decisions and plan changes for Phase 5.
 
 ## Entries
 
+- 2026-12-17 — Completed P5-M7. Claude Code `2.1.351`, Codex `0.178.0` sessions, and Qwen Code `0.30.3` passed their live requalification. Version gates for these connectors now match from the qualified version within the same major version. Phase 5 stays open until the owner approves closing it. [Verification record](milestone-07-connector-requalification-overview.md#verification-record)
+- 2026-12-17 — The project owner requested P5-M7 to requalify the installed Claude Code `2.1.351`, Qwen Code `0.30.3`, and Codex `0.178.0` session capabilities. A qualification now covers later versions with the same major version, with the first qualified version as the floor. [Milestone plan](milestone-07-connector-requalification-overview.md)
 - 2026-12-17 — Completed P5-M6. v5.1.1 was published from commit `93d2269` with a verified archive. Phase 5 stays open until the owner approves closing it. [Verification record](milestone-06-v5-1-1-release-overview.md#verification-record)
 - 2026-12-17 — The project owner requested P5-M6 to release `v5.1.1` with the dependency update. No public API changed since `v5.1.0`. [Milestone plan](milestone-06-v5-1-1-release-overview.md)
 - 2026-12-17 — Completed P5-M5. v5.1.0 was published from commit `251ea0d` with a verified archive. Phase 5 stays open until the owner approves closing it. [Verification record](milestone-05-v5-1-release-overview.md#verification-record)

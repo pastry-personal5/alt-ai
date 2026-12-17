@@ -61,6 +61,19 @@ impl Version {
         let version = Self(groups.next()??, groups.next()??, groups.next()??);
         groups.next().is_none().then_some(version)
     }
+
+    /// Whether this is `floor` or a later version with the same major version.
+    pub(crate) fn within_major_from(self, floor: Self) -> bool {
+        self.0 == floor.0 && self >= floor
+    }
+}
+
+/// Whether `observed` parses and is `floor` or later within its major version.
+pub(crate) fn qualifies(observed: &str, floor: &str) -> bool {
+    match (Version::parse(observed), Version::parse(floor)) {
+        (Some(observed), Some(floor)) => observed.within_major_from(floor),
+        _ => false,
+    }
 }
 
 /// Exact tool names, each with the first version that passed its proof.
@@ -89,7 +102,7 @@ pub(crate) fn tool_stage(
     }
     let qualifies = |name: &String| {
         proven.iter().any(|(tool, first)| {
-            tool == name && version.is_none_or(|version| version.0 == first.0 && version >= *first)
+            tool == name && version.is_none_or(|version| version.within_major_from(*first))
         })
     };
     if !policy.allowed_tools.iter().all(qualifies) {
@@ -273,4 +286,27 @@ pub(super) fn account_prompt(request: &Request, size: usize, limit: usize) -> Re
         return Err(Error::InvalidRequest);
     }
     Ok(size)
+}
+
+#[cfg(test)]
+mod version_tests {
+    use super::qualifies;
+
+    #[test]
+    fn qualifies_from_floor_within_major() {
+        for (observed, floor, ok) in [
+            ("2.1.334", "2.1.334", true),
+            ("2.1.351", "2.1.334", true),
+            ("2.4.0", "2.1.334", true),
+            ("2.1.333", "2.1.334", false),
+            ("3.0.0", "2.1.334", false),
+            ("0.30.3", "0.29.4", true),
+            ("0.29.3", "0.29.4", false),
+            ("1.0.0", "0.29.4", false),
+            ("2.1.351-beta", "2.1.334", false),
+            ("2.1.351", "bad", false),
+        ] {
+            assert_eq!(qualifies(observed, floor), ok, "{observed} from {floor}");
+        }
+    }
 }

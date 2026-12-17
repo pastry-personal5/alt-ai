@@ -54,3 +54,9 @@ Publish the oMLX image input as `v5.1.0`, a GitHub release with a verified Cargo
 Status: Done
 
 Publish the dependency update as `v5.1.1`, a GitHub release with a verified Cargo archive. [Overview](milestone-06-v5-1-1-release-overview.md)
+
+### P5-M7 — Connector requalification
+
+Status: Done
+
+Requalify the installed Claude Code, Qwen Code, and Codex builds, and accept later builds within the qualified major version. [Overview](milestone-07-connector-requalification-overview.md)

@@ -320,6 +320,9 @@ pub enum SubmissionCondition {
     MentionNeedsVersion(&'static str),
     /// A prompt containing `@` needs one of these exact provider versions.
     MentionNeedsOneOfVersions(&'static [&'static str]),
+    /// A prompt containing `@` needs this provider version or a later one with
+    /// the same major version.
+    MentionNeedsVersionFrom(&'static str),
     /// A prompt containing `@` is rejected.
     NoMentions,
     /// Compaction needs a session that already received a turn.
