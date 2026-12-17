@@ -61,6 +61,7 @@ Once `run()` returns an operation, await `result()`. Start with `Outcome::status
 | `QueueDeadline` | Check queue timing and active work. Reduce concurrent submissions or review `Limits::queue_wait`. This request expired before dispatch. |
 | `StartupDeadline` | Check endpoint reachability or CLI and helper startup. Review `Limits::startup` if an otherwise healthy connector needs longer to initialize. |
 | `WallDeadline` or `NoProgressDeadline` | Inspect the first protocol and first text timings and the stage recorded in `longest_wait`. Compare the observed wait with the relevant budget. |
+| `RequestLimit` | The encoded request exceeded `Limits::request_bytes`. Base64 images grow by a third, so a default 4 MiB limit fits an image just under 3 MiB. Resize the image or raise the limit. See [image size](user-guide.md#optional-capabilities). |
 | `WireLimit`, `RecordLimit`, or `ResultLimit` | Check whether the provider reply can fit the configured byte limits. Try a smaller output request or adjust the affected limit from observed response sizes. |
 | `TransportFailed` or `InvalidTerminal` | Check for a disconnected HTTP stream, a CLI exit, or incompatible protocol output. Try a short synthetic prompt and compare the provider and CLI versions with known-good evidence. |
 | `PromptCommandUnavailable` | Claude received a slash command that its print mode cannot run. Send ordinary prompt text or choose a command available in the installed CLI's print mode. |

@@ -67,6 +67,8 @@ Optional `ALT_AI_OMLX_ENDPOINT` selects another plain HTTP loopback origin. The 
 
 On 2026-12-17 the same command also ran `reference_omlx_image_formats` through the public client with thinking off. A text-only control replied `unavailable`. PNG, JPEG, lossy and lossless WebP, and AV1 HEIF were each recognized for the expected color, shape, and count, covering both scenes for PNG, JPEG, and HEIF and one scene for each WebP variant. [Image test](../../../tests/omlx_live.rs) · [P5-M4](../../phase-5/milestone-04-omlx-image-input-overview.md)
 
+On 2026-12-17 the reference oMLX server had these custom size settings: `max_image_upload_size` 50MB, `max_image_side_length` 4096, `max_request_body_size` 512MB, and `max_audio_upload_size` 100MB. These are server settings and alt-ai did not test them at their limits. At the default 4 MiB `Limits::request_bytes`, alt-ai rejects any image above about 3 MiB before oMLX can apply its own limits. Images larger than 4096 pixels on a side are not covered by tests. [Image size](../../user-guide.md#optional-capabilities)
+
 ## Direct image format probes
 
 - **oMLX 0.8.5 with `Qwen4-35B-A3B-oQ6e-mtp`.** PNG, JPEG, both still WebP variants and AV1-in-HEIF were recognized. Both HEVC-in-HEIC specimens returned HTTP 400. [Format results](../../archive/milestone-02-omlx-connector-overview.md#image-probe-results)
