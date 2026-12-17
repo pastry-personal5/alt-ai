@@ -72,3 +72,9 @@ Publish the connector requalification as `v5.2.0`, a GitHub release with a verif
 Status: Done
 
 Qualify PNG on the local Ollama profile for the `0ce5ff81…` digest served on port 8186. [Overview](milestone-09-ollama-png-digest-overview.md)
+
+### P5-M10 — WebP input across backends
+
+Status: Done
+
+Record WebP input support on every backend and admit still WebP where the public client can deliver it. [Overview](milestone-10-webp-input-overview.md)
