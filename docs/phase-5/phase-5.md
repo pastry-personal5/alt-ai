@@ -81,6 +81,6 @@ Record WebP input support on every backend and admit still WebP where the public
 
 ### P5-M11 — v5.3.0 release
 
-Status: Active
+Status: Done
 
 Publish the P5-M10 WebP input as `v5.3.0`, a GitHub release with a verified Cargo archive. [Overview](milestone-11-v5-3-release-overview.md)
