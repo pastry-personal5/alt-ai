@@ -169,7 +169,10 @@ impl Prepared {
                 .flat_map(|message| &message.parts)
                 .any(|part| match part {
                     Part::Text(_) => false,
-                    Part::Image { media_type, bytes } => !crate::media::is_png(media_type, bytes),
+                    Part::Image { media_type, bytes } => {
+                        !crate::media::is_png(media_type, bytes)
+                            && !crate::media::is_webp(media_type, bytes)
+                    }
                 })
         {
             return Err(Error::InvalidRequest);

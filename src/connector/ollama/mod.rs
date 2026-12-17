@@ -286,7 +286,7 @@ fn image_input(request: &crate::Request) -> Result<Option<&[u8]>, Diagnostic> {
         && message.role == Role::User
         && !prefix.is_empty()
         && prefix.iter().all(|part| matches!(part, Part::Text(_)))
-        && crate::media::is_png(media_type, bytes)
+        && (crate::media::is_png(media_type, bytes) || crate::media::is_webp(media_type, bytes))
     {
         Ok(Some(bytes))
     } else {

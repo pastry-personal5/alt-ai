@@ -807,3 +807,120 @@ async fn qwen_retained_live() {
     );
     crate::testing::assert_live_process_groups_cleaned(&dirs);
 }
+
+const SHAPE_PROMPT: &str = "Report the fill color, shape name, and number of shapes. Use lowercase singular words and a number.";
+
+fn webp_cases() -> [(Part, &'static str); 2] {
+    let lossy = include_bytes!("../../../tests/fixtures/ollama/red-circle.webp");
+    let lossless = include_bytes!("../../../tests/fixtures/ollama/blue-squares.webp");
+    [
+        (Part::webp(lossy.as_slice()).unwrap(), "red circle 1"),
+        (Part::webp(lossless.as_slice()).unwrap(), "blue square 2"),
+    ]
+}
+
+fn webp_shape(options: ProviderOptions) -> RequestShape {
+    let mut shape = RequestShape::new(
+        OperationShape::OneShot,
+        vec![MessageShape::new(
+            Role::User,
+            vec![
+                PartShape::Text,
+                PartShape::Image {
+                    media_type: "image/webp".into(),
+                },
+            ],
+        )],
+    );
+    shape.options = options;
+    shape
+}
+
+#[tokio::test]
+#[ignore = "live reference Ollama endpoint"]
+async fn ollama_webp_live() {
+    let profile = Profile {
+        id: "ollama-webp-live".into(),
+        revision: 1,
+        model: "qwen3.6:35b-a3b".into(),
+        config: ConnectorConfig::Ollama(OllamaConfig {
+            endpoint: "http://127.0.0.1:8186".into(),
+            credential: None,
+        }),
+        limits: Limits {
+            no_progress: Duration::from_secs(90),
+            ..Limits::default()
+        },
+    };
+    let options = ProviderOptions::Ollama(OllamaOptions {
+        think: Some(false),
+        prediction_limit: Some(24),
+    });
+    let client = Client::new();
+    let report = client.capabilities(&profile, None).await.unwrap();
+    assert_eq!(
+        report.support(&webp_shape(options.clone())),
+        Ok(Support::Verified)
+    );
+    for (image, expected) in webp_cases() {
+        let mut request = Request {
+            options: options.clone(),
+            ..Request::text(SHAPE_PROMPT)
+        };
+        request.messages[0].parts.push(image);
+        let outcome = client
+            .run(profile.clone(), request)
+            .await
+            .unwrap()
+            .result()
+            .await;
+        assert_eq!(outcome.status, FinalStatus::Completed, "{outcome:?}");
+        // The streaming profile sets no temperature, so spacing varies between runs.
+        let compact = |text: &str| text.split_whitespace().collect::<String>();
+        assert_eq!(
+            compact(outcome.text.trim_end().trim_end_matches('.')),
+            compact(expected),
+            "{outcome:?}"
+        );
+    }
+}
+
+#[tokio::test]
+#[ignore = "live Codex inference"]
+async fn codex_webp_live() {
+    let dirs = FixtureDirs::new();
+    let profile = codex_profile(&dirs, false);
+    let client = Client::new();
+    let report = client.capabilities(&profile, None).await.unwrap();
+    let options = text_request("").options;
+    assert_eq!(
+        report.support(&webp_shape(options.clone())),
+        Ok(Support::Verified)
+    );
+    let mut schema = webp_shape(options);
+    schema.json_schema = true;
+    assert_ne!(report.support(&schema), Ok(Support::Verified));
+    for (image, expected) in webp_cases() {
+        let mut request = text_request(SHAPE_PROMPT);
+        request.messages[0].parts.push(image);
+        let outcome = client
+            .run(profile.clone(), request)
+            .await
+            .unwrap()
+            .result()
+            .await;
+        assert_eq!(outcome.status, FinalStatus::Completed, "{outcome:?}");
+        assert_eq!(
+            outcome.effective_model.as_deref(),
+            Some(profile.model.as_str())
+        );
+        assert_eq!(
+            outcome
+                .text
+                .trim()
+                .trim_end_matches('.')
+                .to_ascii_lowercase(),
+            expected
+        );
+    }
+}

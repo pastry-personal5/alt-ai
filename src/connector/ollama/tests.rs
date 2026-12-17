@@ -1825,6 +1825,8 @@ fn validates_ollama_image_layout_and_encoded_body() {
         image_input(&work.request),
         Err(Diagnostic::CapabilityUnverified)
     );
+    work.request.messages[0].parts[1] = Part::webp(LOCAL_WEBP).unwrap();
+    assert_eq!(image_input(&work.request), Ok(Some(LOCAL_WEBP)));
 }
 
 #[test]
@@ -2328,7 +2330,7 @@ async fn local_image_support_follows_the_observed_digest() {
         ("image/webp", LOCAL_WEBP),
     ];
     for (digest, supported) in [
-        (local::JPEG_MODEL_DIGEST, [true, true, false]),
+        (local::JPEG_MODEL_DIGEST, [true, true, true]),
         (local::JPEG_MODEL_REFRESHED_DIGEST, [true, true, true]),
         ("other", [false, false, false]),
     ] {

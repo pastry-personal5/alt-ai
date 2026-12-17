@@ -108,7 +108,7 @@ The Claude terminal table combines sanitized observed frames and synthetic test 
 ## P1-M7 cases
 
 - [Runtime fixtures](../../../src/runtime/tests.rs) verify client-bound handles, serialized aliases, authoritative structured output, rejection of external schema retrieval, optional readiness checks subject to admission capacity, ambiguous evidence, and evidence changes while a request is queued.
-- [Codex scripted peers](../../../src/connector/codex/tests.rs) verify structured results when provisional text differs, ordered image encoding and exact frame bounds, retained first-send cancellation and rejection, native ID preservation after ambiguous dispatch, compaction marker and turn correlation, and model reroutes during optional work.
+- [Codex scripted peers](../../../src/connector/codex/tests.rs) verify structured results when provisional text differs, ordered image encoding, WebP data URLs, and exact frame bounds, retained first-send cancellation and rejection, native ID preservation after ambiguous dispatch, compaction marker and turn correlation, and model reroutes during optional work.
 - [Ollama fixtures](../../../src/connector/ollama/tests.rs) verify the trailing-PNG input shape, the encoded request body limit, and rejection of a model mismatch during an image response. [Media fixtures](../../../src/media.rs) check PNG container boundaries.
 - The standard offline gate exercises the existing one-shot, stream, cancellation, process cleanup, and tool policy regressions. The separate [live evidence](optional-capabilities.md) records the enabled scopes.
 
@@ -130,7 +130,7 @@ Readiness fixtures exercise a stalled health route, an unavailable inference cre
 
 ### Local Ollama images
 
-The local Ollama fixtures verify literal loopback address validation, separate warm-up and caption requests, exact JPEG, PNG, and WebP bytes, generation settings, format-specific digest checks, typed HTTP and terminal failures, and cumulative non-streaming reply limits. [Ollama tests](../../../src/connector/ollama/tests.rs) · [WebP framing tests](../../../src/media.rs)
+The local Ollama fixtures verify literal loopback address validation, separate warm-up and caption requests, exact JPEG, PNG, and WebP bytes on both digests and the reference profile, generation settings, format-specific digest checks, typed HTTP and terminal failures, and cumulative non-streaming reply limits. [Ollama tests](../../../src/connector/ollama/tests.rs) · [WebP framing tests](../../../src/media.rs)
 
 ## Model discovery cases
 

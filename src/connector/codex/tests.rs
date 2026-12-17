@@ -2161,6 +2161,9 @@ async fn codex_preserves_inline_image_order_and_enforces_the_encoded_limit() {
         },
         Part::Text("after".into()),
     ]);
+    let mut webp = request.clone();
+    webp.messages[0].parts[1] = Part::webp(crate::media::PLACEHOLDER_WEBP).unwrap();
+    let webp = work(&profile, webp);
     let work = work(&profile, request);
     let thread = Thread {
         id: "fixture".into(),
@@ -2174,6 +2177,10 @@ async fn codex_preserves_inline_image_order_and_enforces_the_encoded_limit() {
             {"type":"image","url":format!("data:image/png;base64,{}", crate::media::base64(crate::media::RED_PNG))},
             {"type":"text","text":"after"},
         ])
+    );
+    assert_eq!(
+        turn_params(&webp, &thread).unwrap()["input"][1],
+        json!({"type":"image","url":format!("data:image/webp;base64,{}", crate::media::base64(crate::media::PLACEHOLDER_WEBP))})
     );
     let (connector, _launches) = fixture();
     let worker = (connector.launch)(&work.profile, Some(&work.model))

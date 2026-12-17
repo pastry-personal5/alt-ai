@@ -322,7 +322,6 @@ async fn unrepresentable_shapes_return_the_submission_error() {
                 image("image/png"),
             ]),
         ),
-        (chat, parts(vec![PartShape::Text, image("image/webp")])),
         (local_only.clone(), text_shape()),
         (local_only.clone(), local(schema_shape())),
         (
@@ -397,8 +396,15 @@ async fn lookup_uses_exact_current_evidence_and_keeps_summaries() {
     let combination =
         CapabilityCombination::new(&[Capability::ImageInput, Capability::StructuredOutput]);
 
+    let webp = parts(vec![PartShape::Text, image("image/webp")]);
     let report = observed(&profile, rows());
-    for shape in [&png, &schema_shape(), &turn_shape(true), &compaction(true)] {
+    for shape in [
+        &png,
+        &webp,
+        &schema_shape(),
+        &turn_shape(true),
+        &compaction(true),
+    ] {
         assert_eq!(report.support(shape), Ok(Support::Verified), "{shape:?}");
     }
     assert_eq!(

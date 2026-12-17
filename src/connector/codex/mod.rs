@@ -402,9 +402,10 @@ fn turn_params(turn: &Turn, thread: &Thread) -> Result<Value, Diagnostic> {
             input.push(match part {
                 Part::Text(text) => json!({"type":"text","text":text}),
                 Part::Image { media_type, bytes }
-                    if crate::media::is_png(media_type, bytes) =>
+                    if crate::media::is_png(media_type, bytes)
+                        || crate::media::is_webp(media_type, bytes) =>
                 {
-                    json!({"type":"image","url":format!("data:image/png;base64,{}", crate::media::base64(bytes))})
+                    json!({"type":"image","url":format!("data:{media_type};base64,{}", crate::media::base64(bytes))})
                 }
                 Part::Image { .. } => return Err(Diagnostic::CapabilityUnverified),
             });
