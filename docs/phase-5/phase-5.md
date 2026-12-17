@@ -66,3 +66,9 @@ Requalify the installed Claude Code, Qwen Code, and Codex builds, and accept lat
 Status: Active
 
 Publish the connector requalification as `v5.2.0`, a GitHub release with a verified Cargo archive. [Overview](milestone-08-v5-2-release-overview.md)
+
+### P5-M9 — Ollama PNG on the earlier Qwen digest
+
+Status: Done
+
+Qualify PNG on the local Ollama profile for the `0ce5ff81…` digest served on port 8186. [Overview](milestone-09-ollama-png-digest-overview.md)

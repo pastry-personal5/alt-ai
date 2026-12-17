@@ -385,9 +385,33 @@ async fn ollama_local_jpeg_live() {
 #[tokio::test]
 #[ignore = "requires a cloud-disabled Ollama server and the installed qualified Qwen manifest"]
 async fn ollama_local_png_and_webp_live() {
+    let lossy_webp = include_bytes!("../../../tests/fixtures/ollama/red-circle.webp");
+    let lossless_webp = include_bytes!("../../../tests/fixtures/ollama/blue-squares.webp");
+    let mut cases = local_png_cases();
+    cases.push((Part::webp(lossy_webp.as_slice()), "red circle 1"));
+    cases.push((Part::webp(lossless_webp.as_slice()), "blue square 2"));
+    ollama_local_images(cases).await;
+}
+
+#[tokio::test]
+#[ignore = "requires a cloud-disabled Ollama server with either qualified Qwen manifest"]
+async fn ollama_local_png_live() {
+    ollama_local_images(local_png_cases()).await;
+}
+
+fn local_png_cases() -> Vec<(Result<Part, crate::Error>, &'static str)> {
+    let red_png = include_bytes!("../../../tests/fixtures/codex/shape-a.png");
+    let blue_png = include_bytes!("../../../tests/fixtures/codex/shape-b.png");
+    vec![
+        (Part::png(red_png.as_slice()), "red circle 1"),
+        (Part::png(blue_png.as_slice()), "blue square 2"),
+    ]
+}
+
+async fn ollama_local_images(cases: Vec<(Result<Part, crate::Error>, &'static str)>) {
     let endpoint = env::var("ALT_AI_LOCAL_OLLAMA_ENDPOINT").expect("ALT_AI_LOCAL_OLLAMA_ENDPOINT");
     let profile = Profile {
-        id: "ollama-local-png-and-webp-live".into(),
+        id: "ollama-local-images-live".into(),
         revision: 1,
         model: "qwen3.6:35b-a3b".into(),
         config: ConnectorConfig::OllamaLocal { endpoint },
@@ -396,18 +420,9 @@ async fn ollama_local_png_and_webp_live() {
             ..Limits::default()
         },
     };
-    let red_png = include_bytes!("../../../tests/fixtures/codex/shape-a.png");
-    let blue_png = include_bytes!("../../../tests/fixtures/codex/shape-b.png");
-    let lossy_webp = include_bytes!("../../../tests/fixtures/ollama/red-circle.webp");
-    let lossless_webp = include_bytes!("../../../tests/fixtures/ollama/blue-squares.webp");
     let client = Client::new();
     let report = client.capabilities(&profile, None).await.unwrap();
-    for (image, expected) in [
-        (Part::png(red_png.as_slice()), "red circle 1"),
-        (Part::png(blue_png.as_slice()), "blue square 2"),
-        (Part::webp(lossy_webp.as_slice()), "red circle 1"),
-        (Part::webp(lossless_webp.as_slice()), "blue square 2"),
-    ] {
+    for (image, expected) in cases {
         let image = image.unwrap();
         let Part::Image { media_type, .. } = &image else {
             unreachable!("image constructors create image parts")

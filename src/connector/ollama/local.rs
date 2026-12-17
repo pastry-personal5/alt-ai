@@ -189,7 +189,7 @@ impl<'a> LocalEndpoint<'a> {
                 (matching.next().is_none()).then_some(entry["digest"].as_str()?)
             });
         match digest {
-            Some(JPEG_MODEL_DIGEST) => Ok(&["image/jpeg"]),
+            Some(JPEG_MODEL_DIGEST) => Ok(&["image/jpeg", "image/png"]),
             Some(JPEG_MODEL_REFRESHED_DIGEST) => Ok(&["image/jpeg", "image/png", "image/webp"]),
             _ => Err(Diagnostic::CapabilityUnverified),
         }

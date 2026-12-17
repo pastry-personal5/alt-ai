@@ -2328,7 +2328,7 @@ async fn local_image_support_follows_the_observed_digest() {
         ("image/webp", LOCAL_WEBP),
     ];
     for (digest, supported) in [
-        (local::JPEG_MODEL_DIGEST, [true, false, false]),
+        (local::JPEG_MODEL_DIGEST, [true, true, false]),
         (local::JPEG_MODEL_REFRESHED_DIGEST, [true, true, true]),
         ("other", [false, false, false]),
     ] {
