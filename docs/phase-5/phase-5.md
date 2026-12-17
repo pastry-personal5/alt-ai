@@ -2,7 +2,7 @@
 
 Status: Active
 
-Determine native HEIF and HEIC input support, verify the existing JPEG path, add a qualified local oMLX connector, and release `v5.0.0`, `v5.1.0`, `v5.1.1`, `v5.2.0`, and `v5.3.0`.
+Determine native HEIF and HEIC input support, verify the existing JPEG path, add a qualified local oMLX connector, and release `v5.0.0`, `v5.1.0`, `v5.1.1`, `v5.2.0`, `v5.3.0`, and `v5.4.0`.
 
 ## Exit criteria
 
@@ -90,3 +90,9 @@ Publish the P5-M10 WebP input as `v5.3.0`, a GitHub release with a verified Carg
 Status: Done
 
 Record JSON Schema output support on every connector and admit it on oMLX. [Overview](milestone-12-structured-output-overview.md)
+
+### P5-M13 — v5.4.0 release
+
+Status: Active
+
+Publish the P5-M12 structured output and version rule as `v5.4.0`, a GitHub release with a verified Cargo archive. [Overview](milestone-13-v5-4-release-overview.md)

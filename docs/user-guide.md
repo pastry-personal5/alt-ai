@@ -311,6 +311,10 @@ Use `Client::check`, [`Client::capabilities`](#inspect-before-sending) and the [
 
 ## API migration
 
+### To 5.4.0
+
+Version 5.4.0 has no API changes from v5.3.0. `OutputMode::JsonSchema` is now admitted on oMLX for one-shot text requests with `Qwen4-35B-A3B-oQ6e-mtp`. oMLX and Ollama capabilities now also apply to later releases with the same major version, so a server that reported `ProviderVersion` or `ToolUnavailable` may now be accepted.
+
 ### To 5.3.0
 
 Version 5.3.0 has no API changes from v5.2.0. Still WebP that `Part::webp` accepts is now admitted on Codex one-shot requests, the reference Ollama profile, and both local Ollama Qwen digests.
