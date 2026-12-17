@@ -137,3 +137,15 @@ The revised timing run used 40 measured turns and 20 priming turns. The 30 turns
 ## P5-M7 requalification
 
 On 2026-12-17, Codex App Server `0.178.0` passed `codex_retained_live` with `gpt-5.6-luna`. The run covered marker recall across processes, recall after compaction, isolation after clear, and cancellation with cleanup. Retention and compaction now apply from `0.172.0` through later `0.x` versions, like one-shot schema and image input. [P5-M7](../../phase-5/milestone-07-connector-requalification-overview.md)
+
+## Image size limits
+
+Recorded on 2026-12-17 from the Codex `rust-v0.178.0` source and the OpenAI vision guide. No oversized image was sent through Codex to observe the resize.
+
+| Layer | Bytes | Dimensions | Over the limit |
+|---|---|---|---|
+| alt-ai | `Limits::request_bytes` bounds the `turn/start` frame. The 4 MiB default leaves just under 3 MiB per image after base64. | None | Rejected before dispatch |
+| Codex `0.178.0` | 1 GiB decoded, described in the source as a sanity guard | Longest side 6000 px and 10,000 patches of 32×32 px | Resized, keeping the aspect ratio |
+| OpenAI API, `gpt-5.6-luna` | 512 MB per request and up to 1,500 images. No per-image limit is stated. | Original dimensions up to 65,535 px per side, and at most 30,000 patches | Rejected over 30,000 patches |
+
+alt-ai sends the image as a data URL with no `detail` value. Without a detail value Codex would use high detail, which allows 2048 px and 2,500 patches. In `0.178.0` the stable `unified_image_budget` feature is on by default. It switches to original detail for models that report `supports_image_detail_original`, and the Codex model cache reports this for `gpt-5.6-luna`. The Codex limit therefore keeps the API's 30,000-patch rejection out of reach on this route. For example, a 5712×3213 photo has about 18,000 patches, so Codex resizes it to roughly 4250×2390 before upload. Turning off `unified_image_budget`, or using a model without original detail, restores the 2048 px high-detail limits. [Codex image limits](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/utils/image/src/lib.rs) · [Detail selection](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/core/src/image_preparation.rs) · [OpenAI image input requirements](https://developers.openai.com/api/docs/guides/images-vision)
