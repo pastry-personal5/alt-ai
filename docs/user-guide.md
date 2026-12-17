@@ -311,6 +311,10 @@ Use `Client::check`, [`Client::capabilities`](#inspect-before-sending) and the [
 
 ## API migration
 
+### To 5.3.0
+
+Version 5.3.0 has no API changes from v5.2.0. Still WebP that `Part::webp` accepts is now admitted on Codex one-shot requests, the reference Ollama profile, and both local Ollama Qwen digests.
+
 ### To 5.2.0
 
 Version 5.2.0 has no source-breaking API changes from v5.1.1. It adds `SubmissionCondition::MentionNeedsVersionFrom`, which Claude profiles report in place of `MentionNeedsOneOfVersions`. Match on the new variant if you inspect submission conditions.

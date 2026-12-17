@@ -6,6 +6,7 @@ Records owner decisions and plan changes for Phase 5.
 
 ## Entries
 
+- 2026-12-17 — The project owner requested P5-M11 to release `v5.3.0` with the P5-M10 WebP input. The public API is unchanged since `v5.2.0`. [Milestone plan](milestone-11-v5-3-release-overview.md)
 - 2026-12-17 — Completed P5-M10. Still WebP is qualified on both local Ollama digests, the reference Ollama profile, and Codex one-shot image input. Claude Code and Qwen Code stay without image transport. [Verification record](milestone-10-webp-input-overview.md#verification-record)
 - 2026-12-17 — The project owner requested P5-M10 to find out WebP input support on every backend and update the capabilities. [Milestone plan](milestone-10-webp-input-overview.md)
 - 2026-12-17 — Completed P5-M8. v5.2.0 was published from commit `dbc192d` with a verified archive. Phase 5 stays open until the owner approves closing it. [Verification record](milestone-08-v5-2-release-overview.md#verification-record)

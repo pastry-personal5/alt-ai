@@ -2,7 +2,7 @@
 
 Status: Active
 
-Determine native HEIF and HEIC input support, verify the existing JPEG path, add a qualified local oMLX connector, and release `v5.0.0`, `v5.1.0`, `v5.1.1`, and `v5.2.0`.
+Determine native HEIF and HEIC input support, verify the existing JPEG path, add a qualified local oMLX connector, and release `v5.0.0`, `v5.1.0`, `v5.1.1`, `v5.2.0`, and `v5.3.0`.
 
 ## Exit criteria
 
@@ -78,3 +78,9 @@ Qualify PNG on the local Ollama profile for the `0ce5ff81…` digest served on p
 Status: Done
 
 Record WebP input support on every backend and admit still WebP where the public client can deliver it. [Overview](milestone-10-webp-input-overview.md)
+
+### P5-M11 — v5.3.0 release
+
+Status: Active
+
+Publish the P5-M10 WebP input as `v5.3.0`, a GitHub release with a verified Cargo archive. [Overview](milestone-11-v5-3-release-overview.md)
