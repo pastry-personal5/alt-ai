@@ -63,7 +63,7 @@ Requalify the installed Claude Code, Qwen Code, and Codex builds, and accept lat
 
 ### P5-M8 — v5.2.0 release
 
-Status: Active
+Status: Done
 
 Publish the connector requalification as `v5.2.0`, a GitHub release with a verified Cargo archive. [Overview](milestone-08-v5-2-release-overview.md)
 
