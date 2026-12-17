@@ -18,6 +18,7 @@ Find current support, architecture, and implementation plans here. See [AGENTS.m
 | [v5.0.0 release notes](releases/v5.0.0.md) | oMLX connector, local Ollama image formats, installed connector versions, and installation. |
 | [v5.1.0 release notes](releases/v5.1.0.md) | oMLX image input, `Part::heif`, and installation. |
 | [v5.1.1 release notes](releases/v5.1.1.md) | Dependency update and installation. |
+| [v5.2.0 release notes](releases/v5.2.0.md) | Same-major version qualification, requalified connectors, and installation. |
 
 ## Project and contributing
 
@@ -46,6 +47,7 @@ Find current support, architecture, and implementation plans here. See [AGENTS.m
 | [P5-M2 oMLX connector overview](archive/milestone-02-omlx-connector-overview.md) | Local endpoint, connector scope, and completion checklist. |
 | [P5-M2 oMLX connector architecture](archive/milestone-02-omlx-connector-architecture.md) | Model discovery, chat protocol, admission, and qualification. |
 | [P5-M4 oMLX image input overview](phase-5/milestone-04-omlx-image-input-overview.md) | Qualified oMLX image formats, layout, and completion checklist. |
+| [P5-M8 v5.2.0 release overview](phase-5/milestone-08-v5-2-release-overview.md) | Release scope, completion checklist, and verification record. |
 | [P5-M7 connector requalification overview](phase-5/milestone-07-connector-requalification-overview.md) | Same-major version qualification, live requalification, and completion checklist. |
 | [P5-M6 v5.1.1 release overview](phase-5/milestone-06-v5-1-1-release-overview.md) | Release scope, completion checklist, and verification record. |
 | [P5-M5 v5.1.0 release overview](phase-5/milestone-05-v5-1-release-overview.md) | Release scope, completion checklist, and verification record. |

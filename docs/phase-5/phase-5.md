@@ -2,7 +2,7 @@
 
 Status: Active
 
-Determine native HEIF and HEIC input support, verify the existing JPEG path, add a qualified local oMLX connector, and release `v5.0.0`, `v5.1.0`, and `v5.1.1`.
+Determine native HEIF and HEIC input support, verify the existing JPEG path, add a qualified local oMLX connector, and release `v5.0.0`, `v5.1.0`, `v5.1.1`, and `v5.2.0`.
 
 ## Exit criteria
 
@@ -60,3 +60,9 @@ Publish the dependency update as `v5.1.1`, a GitHub release with a verified Carg
 Status: Done
 
 Requalify the installed Claude Code, Qwen Code, and Codex builds, and accept later builds within the qualified major version. [Overview](milestone-07-connector-requalification-overview.md)
+
+### P5-M8 — v5.2.0 release
+
+Status: Active
+
+Publish the connector requalification as `v5.2.0`, a GitHub release with a verified Cargo archive. [Overview](milestone-08-v5-2-release-overview.md)

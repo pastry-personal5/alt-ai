@@ -10,4 +10,4 @@ Tracks project phases in order.
 | P2 | [Model discovery and backend capabilities](archive/phases/phase-2/phase-2.md) | `1.3.0` for P2-M1, with the completed phase shipping in `2.0.0` | Done |
 | P3 | [Phase 2 release](archive/phases/phase-3/phase-3.md) | `2.0.0` | Done |
 | P4 | [Connector compatibility](archive/phases/phase-4/phase-4.md) | No release target recorded | Done |
-| P5 | [Image file input](phase-5/phase-5.md) | `5.0.0` for P5-M3, which also ships the Phase 4 work, then `5.1.0` for P5-M5 and `5.1.1` for P5-M6 | Active |
+| P5 | [Image file input](phase-5/phase-5.md) | `5.0.0` for P5-M3, which also ships the Phase 4 work, then `5.1.0` for P5-M5, `5.1.1` for P5-M6, and `5.2.0` for P5-M8 | Active |

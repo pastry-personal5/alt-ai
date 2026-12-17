@@ -310,6 +310,10 @@ Use `Client::check`, [`Client::capabilities`](#inspect-before-sending) and the [
 
 ## API migration
 
+### To 5.2.0
+
+Version 5.2.0 has no source-breaking API changes from v5.1.1. It adds `SubmissionCondition::MentionNeedsVersionFrom`, which Claude profiles report in place of `MentionNeedsOneOfVersions`. Match on the new variant if you inspect submission conditions.
+
 ### To 5.1.1
 
 Version 5.1.1 has no API changes from v5.1.0. It updates dependencies.
