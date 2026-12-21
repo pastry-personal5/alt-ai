@@ -1,4 +1,4 @@
-# P5-M14 — Relaxed one-shot qualification
+# P5-M16 — Relaxed one-shot qualification
 
 Status: Done
 
@@ -19,3 +19,4 @@ On 2026-12-21 the owner requested relaxed qualification across the Agentic Graph
 
 - Offline fixtures completed image and schema requests on an oMLX alias, a local Ollama model with a changed digest, Codex image plus schema on a different model at high effort, and Claude Code schema on a different model. Strict-client fixtures still cover rejection of unqualified models and unsupported paths.
 - `cargo test --offline` passed 266 tests (263 library and 3 documentation), with 46 ignored live or platform-specific tests. Formatting, Clippy with warnings denied, and rustdoc with warnings denied passed.
+- Merged the v6.0.0 release into the relaxed qualification branch. The merged source passed 266 offline tests with 46 ignored, formatting, Clippy with warnings denied, and rustdoc with warnings denied.

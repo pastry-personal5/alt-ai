@@ -393,18 +393,18 @@ fn chat_body(turn: &Turn, limit: usize) -> Result<String, Diagnostic> {
             Ok(json!({"role": role, "content": content}))
         })
         .collect::<Result<Vec<_>, _>>()?;
+    let enable_thinking = match &turn.request.options {
+        ProviderOptions::Omlx(options) => options.enable_thinking.unwrap_or(false),
+        _ => false,
+    };
     let mut body = json!({
         "model": turn.model,
         "messages": messages,
         "stream": true,
         "stream_options": {"include_usage": true},
-        "tool_choice": "none"
+        "tool_choice": "none",
+        "enable_thinking": enable_thinking
     });
-    if let ProviderOptions::Omlx(options) = &turn.request.options
-        && let Some(enable_thinking) = options.enable_thinking
-    {
-        body["enable_thinking"] = json!(enable_thinking);
-    }
     if let OutputMode::JsonSchema(schema) = &turn.request.output {
         body["response_format"] = json!({
             "type": "json_schema",

@@ -121,14 +121,21 @@ async fn reference_omlx_connector() {
 async fn reference_omlx_thinking_toggle() {
     let profile = reference_profile("Qwen4-35B-A3B-oQ6e-mtp".into());
     let client = Client::with_credentials(Arc::new(InferenceKey));
-    for enabled in [false, true] {
-        let mut options = OmlxOptions::default();
-        options.enable_thinking = Some(enabled);
+    for (label, options, expected_progress) in [
+        ("default", ProviderOptions::Default, false),
+        (
+            "unset oMLX option",
+            ProviderOptions::Omlx(OmlxOptions::default()),
+            false,
+        ),
+        ("explicit off", thinking_options(false), false),
+        ("opt-in", thinking_options(true), true),
+    ] {
         let operation = client
             .run(
                 profile.clone(),
                 Request {
-                    options: ProviderOptions::Omlx(options),
+                    options,
                     ..Request::text("What is 17 times 19? Give the answer only.")
                 },
             )
@@ -142,8 +149,14 @@ async fn reference_omlx_thinking_toggle() {
         let outcome = operation.result().await;
         assert_eq!(outcome.status, FinalStatus::Completed, "{outcome:?}");
         assert!(outcome.text.contains("323"));
-        assert_eq!(reasoning_progress, enabled, "thinking requested: {enabled}");
+        assert_eq!(reasoning_progress, expected_progress, "{label}");
     }
+}
+
+fn thinking_options(enabled: bool) -> ProviderOptions {
+    let mut options = OmlxOptions::default();
+    options.enable_thinking = Some(enabled);
+    ProviderOptions::Omlx(options)
 }
 
 #[tokio::test]
@@ -196,11 +209,9 @@ async fn reference_omlx_image_formats() {
             blue,
         ),
     ];
-    let mut options = OmlxOptions::default();
-    options.enable_thinking = Some(false);
     let run = |image: Option<Part>| {
         let mut request = Request {
-            options: ProviderOptions::Omlx(options.clone()),
+            options: thinking_options(false),
             ..Request::text(PROMPT)
         };
         request.messages[0].parts.extend(image);
@@ -261,14 +272,12 @@ async fn reference_omlx_structured_output() {
             .any(|entry| entry == &(Capability::StructuredOutput, CapabilityStatus::Verified))
     );
     for enable_thinking in [false, true] {
-        let mut options = OmlxOptions::default();
-        options.enable_thinking = Some(enable_thinking);
         let outcome = client
             .run(
                 profile.clone(),
                 Request {
                     output: OutputMode::JsonSchema(schema.clone()),
-                    options: ProviderOptions::Omlx(options),
+                    options: thinking_options(enable_thinking),
                     // The prompt asks for prose, so only the server's schema enforcement yields JSON.
                     ..Request::text(
                         "Input 0: 'Alice works at Acme in Berlin.' Describe it in one plain sentence.",

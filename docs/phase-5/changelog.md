@@ -6,7 +6,11 @@ Records owner decisions and plan changes for Phase 5.
 
 ## Entries
 
-- 2026-12-21 — The owner requested opt-in relaxed one-shot qualification for the Agentic Graph RAG connectors. [P5-M14](milestone-14-relaxed-one-shot-overview.md)
+- 2026-12-21 — The owner requested opt-in relaxed one-shot qualification for the Agentic Graph RAG connectors. [P5-M16](milestone-16-relaxed-one-shot-overview.md)
+- 2026-12-21 — Published `v6.0.0` from commit `55430a7` and verified the downloaded Cargo archive. [Verification record](milestone-15-v6-release-overview.md#verification-record)
+- 2026-12-21 — The project owner requested publication of the oMLX thinking change. P5-M15 targets `v6.0.0` because the change affects requests that inherited the server's thinking setting. [Release plan](milestone-15-v6-release-overview.md)
+- 2026-12-21 — The project owner requested opt-in thinking for Qwen4 on oMLX. [P5-M14](milestone-14-omlx-thinking-overview.md)
+
 - 2026-12-18 — Completed P5-M13. v5.4.0 was published from commit `9c9c141` with a verified archive. Phase 5 stays open until the owner approves closing it. [Verification record](milestone-13-v5-4-release-overview.md#verification-record)
 - 2026-12-18 — The project owner requested P5-M13 to release `v5.4.0` with the P5-M12 work and to update the agentic-graph-rag pin. The public API is unchanged since `v5.3.0`. [Milestone plan](milestone-13-v5-4-release-overview.md)
 - 2026-12-18 — The project owner asked to relax the oMLX and Ollama version qualification to the major version only. Later releases with the same major version as oMLX `0.8.5` or Ollama `0.40.3` now qualify. [P5-M12 follow-up](milestone-12-structured-output-overview.md#version-rule-follow-up)

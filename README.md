@@ -31,7 +31,7 @@ Your app talks only to the `Client`. The runtime handles admission, limits, stre
 
 ## Get started
 
-Use this checkout as a Cargo path dependency or install the packaged release below. The reference platform is macOS on Apple silicon. Follow the [user guide](docs/user-guide.md) for your first request, streaming, cancellation, and connector setup. For local model discovery, streaming text, and per-request thinking control, use the [oMLX profile](docs/user-guide.md#configure-omlx).
+Use this checkout as a Cargo path dependency or install the packaged release below. The reference platform is macOS on Apple silicon. Follow the [user guide](docs/user-guide.md) for your first request, streaming, cancellation, and connector setup. The oMLX profile provides local model discovery, streaming text, and per-request opt-in for thinking. [oMLX setup](docs/user-guide.md#configure-omlx)
 
 | Need | Read |
 |---|---|
@@ -43,7 +43,7 @@ Use this checkout as a Cargo path dependency or install the packaged release bel
 
 ## Releases
 
-Download the crate from the [v5.4.0 GitHub release](https://github.com/pastry-personal5/alt-ai/releases/tag/v5.4.0). See the [v5.4.0 release notes](docs/releases/v5.4.0.md) for the shipped scope and archive verification.
+Download the crate from the [v6.0.0 GitHub release](https://github.com/pastry-personal5/alt-ai/releases/tag/v6.0.0). See the [v6.0.0 release notes](docs/releases/v6.0.0.md) for migration and archive verification.
 
 ## Contributing
 

@@ -63,7 +63,7 @@ With the inference key supplied in `OMLX_API_KEY` when required by the server, r
 ALT_AI_OMLX_MODEL=Qwen4-35B-A3B-oQ6e-mtp cargo test --locked --offline --test omlx_live -- --ignored --nocapture
 ```
 
-Optional `ALT_AI_OMLX_ENDPOINT` selects another plain HTTP loopback origin. The command also tests the thinking toggle against `Qwen4-35B-A3B-oQ6e-mtp`. Both explicit values produced the correct final answer. The public event stream reported reasoning progress with thinking enabled and omitted it with thinking disabled. [Thinking test](../../../tests/omlx_live.rs) · [P5-M2 image evidence](../../archive/milestone-02-omlx-connector-overview.md#image-probe-results)
+Optional `ALT_AI_OMLX_ENDPOINT` selects another plain HTTP loopback origin. The command also tests default, unset, explicit off, and opt-in thinking against `Qwen4-35B-A3B-oQ6e-mtp`. The P5-M14 live test returned the correct final answer in all four cases and emitted reasoning progress only with explicit opt-in. [P5-M14 verification](../../phase-5/milestone-14-omlx-thinking-overview.md#verification-record)
 
 On 2026-12-17 the same command also ran `reference_omlx_image_formats` through the public client with thinking off. A text-only control replied `unavailable`. PNG, JPEG, lossy and lossless WebP, and AV1 HEIF were each recognized for the expected color, shape, and count, covering both scenes for PNG, JPEG, and HEIF and one scene for each WebP variant. [Image test](../../../tests/omlx_live.rs) · [P5-M4](../../phase-5/milestone-04-omlx-image-input-overview.md)
 

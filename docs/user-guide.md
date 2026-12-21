@@ -20,7 +20,7 @@ See the [support matrix](phase-1/evidence/README.md) for qualification and teste
 
 ## Relax one-shot qualification
 
-By default, optional capability requests require scoped evidence. To allow an application to attempt implemented one-shot image or schema request paths on Codex, Claude Code, Ollama, or oMLX when exact qualification is missing, create the client with `Client::new().allow_unqualified_one_shot()` or call the method on a credentialed client. `CapabilityReport::support` returns `Support::AllowedUnqualified` for an admitted shape without verified evidence. The model must be available, local image paths require a vision declaration, and the connector still validates requests and completed replies. Native sessions and tool policies continue using their existing qualification rules. The provider-specific qualification descriptions below refer to strict clients. [Policy](phase-5/milestone-14-relaxed-one-shot-overview.md)
+By default, optional capability requests require scoped evidence. To allow an application to attempt implemented one-shot image or schema request paths on Codex, Claude Code, Ollama, or oMLX when exact qualification is missing, create the client with `Client::new().allow_unqualified_one_shot()` or call the method on a credentialed client. `CapabilityReport::support` returns `Support::AllowedUnqualified` for an admitted shape without verified evidence. The model must be available, local image paths require a vision declaration, and the connector still validates requests and completed replies. Native sessions and tool policies continue using their existing qualification rules. The provider-specific qualification descriptions below refer to strict clients. [Policy](phase-5/milestone-16-relaxed-one-shot-overview.md)
 
 ## Configure oMLX
 
@@ -28,13 +28,13 @@ Start your oMLX server and make a chat model visible in its catalog. Use `Connec
 
 Use `Client::list_models` to discover model IDs, then set `Profile::model` or override the selection with `Request::model`. Submit text with `Client::run` using the default provider options. Supply ordered system, user, and assistant messages for your own history. Await `result()` for final text or also consume `events()` for provisional deltas. The connector confirms completion or a token-limited result after the HTTP response ends cleanly.
 
-To turn thinking off for one request, use `ProviderOptions::Omlx` with `enable_thinking = Some(false)`. Set `Some(true)` to request thinking, or leave it unset to use the server's model settings. The selected model's chat template controls support.
+alt-ai explicitly requests that oMLX turn thinking off by default. With `Qwen4-35B-A3B-oQ6e-mtp`, set `enable_thinking = Some(true)` to opt in for one request. The selected model's chat template controls support. When oMLX streams reasoning, alt-ai reports it as `Event::Progress` and delivers the answer as text.
 
 ```rust
 use alt_ai::{OmlxOptions, ProviderOptions, Request};
 
 let mut options = OmlxOptions::default();
-options.enable_thinking = Some(false);
+options.enable_thinking = Some(true);
 let request = Request {
     options: ProviderOptions::Omlx(options),
     ..Request::text("What is 17 times 19?")
@@ -243,7 +243,7 @@ async fn claude_request(
 | Codex | App Server `model/list` | `ModelReasoning::Codex`. The `display_only` field contains reported levels such as `max` and `ultra` that have no selectable variant. | Codex 0.172.0 and 0.178.0 |
 | Claude Code | The CLI's `initialize` response supplies model IDs and aliases. alt-ai skips the `default` picker entry. | `ModelReasoning::Claude`. An empty `supported` list means the response supplied no effort choices that alt-ai can select. | [Claude Code 2.1.348](phase-1/evidence/claude-code.md#model-listing) |
 | Qwen Code ACP | `availableModels` from a new ACP session, as bare model IDs. IDs with a provider suffix other than `(openai-responses)` are left out, because the connector can't select them. If the list is empty, check that the Qwen configuration defines its models under `openai-responses`. | `Unreported`. The connector exposes no reasoning option. | Qwen Code 0.29.4 |
-| oMLX | `/v1/models` | `Unreported`. Use `enable_thinking` in `ProviderOptions::Omlx` for on/off control. | oMLX 0.8.5, and later `0.x` |
+| oMLX | `/v1/models` | `Unreported`. Off by default. Set `enable_thinking = Some(true)` in `ProviderOptions::Omlx` to opt in. | oMLX 0.8.5, and later `0.x` |
 | Ollama | `/api/tags` | `Unreported`. Use `think` in `ProviderOptions::Ollama`. | Ollama 0.40.3, and later `0.x` |
 
 Qwen headless and local-only Ollama profiles return `Error::ModelListUnavailable`. A failed discovery call or startup timeout can also return that error. See [troubleshooting](troubleshooting-guide.md#readiness-and-configuration).
@@ -314,6 +314,10 @@ Use `Client::check`, [`Client::capabilities`](#inspect-before-sending) and the [
 - The caller handles rate-limit retry scheduling. Check for provider work or side effects before retrying an `Uncertain` outcome. Inspect diagnostics even on `Completed`, since a denied tool can leave the answer missing information.
 
 ## API migration
+
+### To 6.0.0
+
+oMLX requests now explicitly disable thinking by default. If your application relied on the server enabling thinking when the option was omitted, set `OmlxOptions::enable_thinking = Some(true)` and pass it in `ProviderOptions::Omlx`. Existing Rust code remains source-compatible. [oMLX example](#configure-omlx)
 
 ### To 5.4.0
 
