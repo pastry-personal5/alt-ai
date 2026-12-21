@@ -401,7 +401,7 @@ async fn stream_preserves_history_text_and_usage() {
             request,
             json!({
                 "model": MODEL, "stream": true, "stream_options": {"include_usage": true},
-                "tool_choice": "none",
+                "tool_choice": "none", "enable_thinking": true,
                 "messages": [
                     {"role":"system","content":"instructions"},
                     {"role":"user","content":"history"},
@@ -456,6 +456,9 @@ async fn stream_preserves_history_text_and_usage() {
                     parts: vec![Part::Text(text.into())],
                 })
                 .collect(),
+                options: ProviderOptions::Omlx(OmlxOptions {
+                    enable_thinking: Some(true),
+                }),
                 ..Request::default()
             },
         )
@@ -501,7 +504,7 @@ async fn reply(status: u16, extra: &str, body: String, record_limit: Option<usiz
 }
 
 #[tokio::test]
-async fn thinking_option_is_forwarded_only_when_set() {
+async fn thinking_is_opt_in() {
     let (listener, profile) = fixture(false).await;
     let settings = [
         ProviderOptions::Default,
@@ -514,13 +517,10 @@ async fn thinking_option_is_forwarded_only_when_set() {
         }),
     ];
     let peer = tokio::spawn(async move {
-        for expected in [None, None, Some(false), Some(true)] {
+        for expected in [false, false, false, true] {
             let connection = chat(&listener, false).await;
             let body: Value = serde_json::from_slice(&connection.body).unwrap();
-            assert_eq!(
-                body.get("enable_thinking"),
-                expected.map(Value::Bool).as_ref()
-            );
+            assert_eq!(body["enable_thinking"], Value::Bool(expected));
             connection
                 .respond(
                     200,

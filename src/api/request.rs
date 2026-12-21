@@ -226,8 +226,8 @@ pub struct OllamaOptions {
 #[derive(Clone, Debug, Default, PartialEq)]
 #[non_exhaustive]
 pub struct OmlxOptions {
-    /// Requests thinking on or off for this turn. `None` uses the server's
-    /// model settings. The selected model's chat template controls support.
+    /// Set to `Some(true)` to enable thinking for this turn. Defaults to off.
+    /// The selected model's chat template controls support.
     pub enable_thinking: Option<bool>,
 }
 
