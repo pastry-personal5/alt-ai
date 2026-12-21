@@ -6,10 +6,10 @@ Make Qwen4 thinking opt-in through the oMLX connector. Callers enable it with th
 
 ## Completion checklist
 
-- [x] Verify the public client sends `enable_thinking: false` by default and with explicit false, and sends true for explicit opt-in. [Loopback test](../../src/connector/omlx/tests.rs)
-- [x] Verify the Qwen4 reference model yields a final answer in every case and emits reasoning progress only after opt-in. [Live test](../../tests/omlx_live.rs)
-- [x] Document the new default and the [opt-in example](../user-guide.md#configure-omlx).
-- [x] Pass the [standard Cargo gate](../contribution-guide.md#required-validation).
+- [x] Verify the public client sends `enable_thinking: false` by default and with explicit false, and sends true for explicit opt-in. [Loopback test](../../../../src/connector/omlx/tests.rs)
+- [x] Verify the Qwen4 reference model yields a final answer in every case and emits reasoning progress only after opt-in. [Live test](../../../../tests/omlx_live.rs)
+- [x] Document the new default and the [opt-in example](../../../user-guide.md#configure-omlx).
+- [x] Pass the [standard Cargo gate](../../../contribution-guide.md#required-validation).
 
 ## Verification record
 

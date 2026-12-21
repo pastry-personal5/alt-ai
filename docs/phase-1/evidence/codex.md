@@ -136,7 +136,7 @@ The revised timing run used 40 measured turns and 20 priming turns. The 30 turns
 
 ## P5-M7 requalification
 
-On 2026-12-17, Codex App Server `0.178.0` passed `codex_retained_live` with `gpt-5.6-luna`. The run covered marker recall across processes, recall after compaction, isolation after clear, and cancellation with cleanup. Retention and compaction now apply from `0.172.0` through later `0.x` versions, like one-shot schema and image input. [P5-M7](../../phase-5/milestone-07-connector-requalification-overview.md)
+On 2026-12-17, Codex App Server `0.178.0` passed `codex_retained_live` with `gpt-5.6-luna`. The run covered marker recall across processes, recall after compaction, isolation after clear, and cancellation with cleanup. Retention and compaction now apply from `0.172.0` through later `0.x` versions, like one-shot schema and image input. [P5-M7](../../archive/phases/phase-5/milestone-07-connector-requalification-overview.md)
 
 ## Image size limits
 

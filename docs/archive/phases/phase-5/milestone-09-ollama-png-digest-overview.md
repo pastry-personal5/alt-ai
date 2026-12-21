@@ -15,7 +15,7 @@ Qualify PNG input on the local Ollama profile for the earlier `0ce5ff81…` `qwe
 - [x] Probe the 8186 model directly with the red-circle and blue-squares PNG fixtures.
 - [x] Map the `0ce5ff81…` digest to JPEG and PNG, and update the offline digest test.
 - [x] Add `ollama_local_png_live` and pass it, with `ollama_local_jpeg_live`, against port 8186 through the public client.
-- [x] Update the [support matrix](../phase-1/evidence/README.md) and the [user guide](../user-guide.md).
+- [x] Update the [support matrix](../../../phase-1/evidence/README.md) and the [user guide](../../../user-guide.md).
 - [x] Pass formatting, Clippy, offline tests, and rustdoc with warnings denied.
 
 ## Verification record

@@ -1,6 +1,6 @@
 # Phase 5 — Image file input
 
-Status: Active
+Status: Done
 
 Determine native HEIF and HEIC input support, verify the existing JPEG path, add a qualified local oMLX connector, and release `v5.0.0`, `v5.1.0`, `v5.1.1`, `v5.2.0`, `v5.3.0`, `v5.4.0`, and `v6.0.0`.
 
@@ -9,7 +9,11 @@ Determine native HEIF and HEIC input support, verify the existing JPEG path, add
 - Record the native HEIF and HEIC probe outcomes and evidence for each evaluated profile. Any format admitted through the public request API has a documented live qualification.
 - The existing qualified JPEG route still passes its regression checks. The support matrix identifies the verified scope of JPEG, HEIF, and HEIC and links the [notes on unsupported formats](milestone-01-heif-image-input-findings.md).
 - The oMLX connector has live evidence for authenticated model discovery and text generation on the reference system at port 8196, with both final-result and provisional-event consumption verified. The support matrix links the disposition of each oMLX image candidate and the serving version and model scope for any format admitted.
-- The project owner explicitly approves closing Phase 5 after reviewing the milestone evidence. Record that decision in the [Phase 5 changelog](changelog.md) before marking the phase `Done` in this plan or the [roadmap](../roadmap.md).
+- The project owner explicitly approves closing Phase 5 after reviewing the milestone evidence. Record that decision in the [Phase 5 changelog](changelog.md) before marking the phase `Done` in this plan or the [roadmap](../../../roadmap.md).
+
+## Closure record
+
+All 16 milestones are done, including the [relaxed one-shot qualification milestone](milestone-16-relaxed-one-shot-overview.md) merged alongside the phase closure. The [image format findings](milestone-01-heif-image-input-findings.md) record native probe outcomes and JPEG regression checks. The [connector support matrix](../../../phase-1/evidence/README.md) records qualified image formats and authenticated oMLX discovery, final results, and provisional streaming. The [v6.0.0 verification record](milestone-15-v6-release-overview.md#verification-record) records the final release checks. The project owner approved closure on 2026-12-21. [Decision](changelog.md#entries)
 
 ## Milestones
 
@@ -17,17 +21,17 @@ Determine native HEIF and HEIC input support, verify the existing JPEG path, add
 
 Status: Done
 
-Test native HEIF and HEIC image input, verify JPEG compatibility, and record format limitations. [Overview](../archive/milestone-01-heif-image-input-overview.md) · [Architecture](../archive/milestone-01-heif-image-input-architecture.md) · [Findings](milestone-01-heif-image-input-findings.md)
+Test native HEIF and HEIC image input, verify JPEG compatibility, and record format limitations. [Overview](../../milestone-01-heif-image-input-overview.md) · [Architecture](../../milestone-01-heif-image-input-architecture.md) · [Findings](milestone-01-heif-image-input-findings.md)
 
 ### P5-M2 — oMLX connector
 
 Status: Done
 
-Add a local oMLX connector with model discovery and text generation. Use port 8196 by default and record which image inputs qualify. [Overview](../archive/milestone-02-omlx-connector-overview.md) · [Architecture](../archive/milestone-02-omlx-connector-architecture.md) · [Implementation review](../archive/milestone-02-omlx-connector-overview.md#implementation-review-follow-up)
+Add a local oMLX connector with model discovery and text generation. Use port 8196 by default and record which image inputs qualify. [Overview](../../milestone-02-omlx-connector-overview.md) · [Architecture](../../milestone-02-omlx-connector-architecture.md) · [Implementation review](../../milestone-02-omlx-connector-overview.md#implementation-review-follow-up)
 
 #### Connector names documentation follow-up
 
-- [x] Verify all six production `ConnectorId` values and seven `ConnectorConfig` mappings against the Rust definitions. [Connector names](../connector-names.md)
+- [x] Verify all six production `ConnectorId` values and seven `ConnectorConfig` mappings against the Rust definitions. [Connector names](../../../connector-names.md)
 - [x] Verify the documentation index entry and reference links.
 - [x] Pass the standard Cargo gate. Formatting and Clippy passed, and all 255 default tests passed with loopback access.
 

@@ -1,11 +1,12 @@
 # Phase 5 changelog
 
-Status: Active
+Status: Done
 
 Records owner decisions and plan changes for Phase 5.
 
 ## Entries
 
+- 2026-12-21 — The project owner approved closing Phase 5 and starting Phase 6. The 15 milestones in the closure record were complete, including the verified `v6.0.0` release. [Phase 6 plan](../../../phase-6/phase-6.md)
 - 2026-12-21 — The owner requested opt-in relaxed one-shot qualification for the Agentic Graph RAG connectors. [P5-M16](milestone-16-relaxed-one-shot-overview.md)
 - 2026-12-21 — Published `v6.0.0` from commit `55430a7` and verified the downloaded Cargo archive. [Verification record](milestone-15-v6-release-overview.md#verification-record)
 - 2026-12-21 — The project owner requested publication of the oMLX thinking change. P5-M15 targets `v6.0.0` because the change affects requests that inherited the server's thinking setting. [Release plan](milestone-15-v6-release-overview.md)
@@ -34,16 +35,16 @@ Records owner decisions and plan changes for Phase 5.
 - 2026-12-17 — The project owner requested P5-M4 to admit oMLX image input. Images qualify on oMLX 0.8.5 with `Qwen4-35B-A3B-oQ6e-mtp` listed as `vlm`, in PNG, JPEG, WebP, and AV1 HEIF. [Milestone plan](milestone-04-omlx-image-input-overview.md)
 - 2026-12-17 — Completed P5-M3. The project owner approved publication, and v5.0.0 was published from commit `5e47cba` with a verified archive. Phase 5 stays open until the owner approves closing it. [Verification record](milestone-03-v5-release-overview.md#verification-record)
 - 2026-12-17 — The project owner requested P5-M3 to release `v5.0.0`. The API changes since `v2.0.0` are additive. [Milestone plan](milestone-03-v5-release-overview.md)
-- 2026-12-17 — Updated oMLX readiness to retain catalog and version observations when health stalls. Stream completion now requires a clean end to the HTTP response after `[DONE]`. [P5-M2 implementation review](../archive/milestone-02-omlx-connector-overview.md#implementation-review-follow-up)
-- 2026-12-17 — Added a per-request oMLX thinking override and verified both settings on the reference model. [P5-M2 follow-up](../archive/milestone-02-omlx-connector-overview.md#per-request-thinking-follow-up)
-- 2026-12-17 — Completed P5-M2 with qualified local oMLX text, discovery, and streaming. Recorded raw still-image results. Public image admission remains unqualified because the inference catalog does not identify the backing checkpoint. [Milestone evidence](../archive/milestone-02-omlx-connector-overview.md)
-- 2026-12-17 — The P5-M2 plan review aligned text delivery with the existing operation API and added acceptance criteria for tools-off requests, model fallback, terminal reconciliation, and image admission. [Architecture](../archive/milestone-02-omlx-connector-architecture.md)
-- 2026-12-17 — The project owner requested oMLX support in P5-M2 and specified port 8196 as the system default. [Milestone plan](../archive/milestone-02-omlx-connector-overview.md)
-- 2026-12-17 — The project owner directed closure of P5-M1 after the local-only Ollama PNG and WebP additions. [Completion checklist](../archive/milestone-01-heif-image-input-overview.md#completion-checklist)
-- 2026-12-17 — The project owner approved adding still WebP and PNG input to the local-only Ollama profile. Keep P5-M1 open for review. [Integration scope](../archive/milestone-01-heif-image-input-overview.md#local-ollama-png-and-webp)
+- 2026-12-17 — Updated oMLX readiness to retain catalog and version observations when health stalls. Stream completion now requires a clean end to the HTTP response after `[DONE]`. [P5-M2 implementation review](../../milestone-02-omlx-connector-overview.md#implementation-review-follow-up)
+- 2026-12-17 — Added a per-request oMLX thinking override and verified both settings on the reference model. [P5-M2 follow-up](../../milestone-02-omlx-connector-overview.md#per-request-thinking-follow-up)
+- 2026-12-17 — Completed P5-M2 with qualified local oMLX text, discovery, and streaming. Recorded raw still-image results. Public image admission remains unqualified because the inference catalog does not identify the backing checkpoint. [Milestone evidence](../../milestone-02-omlx-connector-overview.md)
+- 2026-12-17 — The P5-M2 plan review aligned text delivery with the existing operation API and added acceptance criteria for tools-off requests, model fallback, terminal reconciliation, and image admission. [Architecture](../../milestone-02-omlx-connector-architecture.md)
+- 2026-12-17 — The project owner requested oMLX support in P5-M2 and specified port 8196 as the system default. [Milestone plan](../../milestone-02-omlx-connector-overview.md)
+- 2026-12-17 — The project owner directed closure of P5-M1 after the local-only Ollama PNG and WebP additions. [Completion checklist](../../milestone-01-heif-image-input-overview.md#completion-checklist)
+- 2026-12-17 — The project owner approved adding still WebP and PNG input to the local-only Ollama profile. Keep P5-M1 open for review. [Integration scope](../../milestone-01-heif-image-input-overview.md#local-ollama-png-and-webp)
 - 2026-12-17 — The project owner requested a local Ollama WebP probe. Both lossy and lossless stills passed on the tested native chat route. [WebP results](milestone-01-heif-image-input-findings.md#local-ollama-webp-probe)
-- 2026-12-17 — The project owner kept P5-M1 open and requested HEIF and HEIC verification on Codex, Claude Code, and Qwen Code after the Ollama report. [Second test round](../archive/milestone-01-heif-image-input-overview.md#second-test-round)
-- 2026-12-16 — The project owner directed P5-M1 to stop after reporting the first Ollama test round and wait for review before making any runtime changes or starting further probes. [Review gate](../archive/milestone-01-heif-image-input-overview.md#owner-review-gate)
-- 2026-12-16 — The project owner selected local Ollama as the only backend for the first native image test round. [Qualification sequence](../archive/milestone-01-heif-image-input-architecture.md#qualify-the-delivery-path)
+- 2026-12-17 — The project owner kept P5-M1 open and requested HEIF and HEIC verification on Codex, Claude Code, and Qwen Code after the Ollama report. [Second test round](../../milestone-01-heif-image-input-overview.md#second-test-round)
+- 2026-12-16 — The project owner directed P5-M1 to stop after reporting the first Ollama test round and wait for review before making any runtime changes or starting further probes. [Review gate](../../milestone-01-heif-image-input-overview.md#owner-review-gate)
+- 2026-12-16 — The project owner selected local Ollama as the only backend for the first native image test round. [Qualification sequence](../../milestone-01-heif-image-input-architecture.md#qualify-the-delivery-path)
 - 2026-12-16 — The project owner directed P5-M1 to test native image support first and excluded conversion inside alt-ai. Record unsupported formats in the [milestone findings](milestone-01-heif-image-input-findings.md).
 - 2026-12-16 — The project owner required an explicit decision before closing Phase 5. [Exit criteria](phase-5.md#exit-criteria)

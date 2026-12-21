@@ -31,4 +31,4 @@ The separate Qwen Code headless profile currently builds a text prompt. ACP imag
 2. Record unsupported formats and any caller-side workaround. Use a HEIC fixture and a separately validated HEIF fixture. Document the exact MIME types, brands, and codecs covered.
 3. Treat Claude Code and Qwen ACP image support, and native JPEG on Codex, as separate connector qualifications if that scope is requested.
 
-This review ran a local format conversion check. The [P5-M1 native Ollama results](../phase-5/milestone-01-heif-image-input-findings.md#local-ollama-first-round) record the subsequent inference probes.
+This review ran a local format conversion check. The [P5-M1 native Ollama results](../archive/phases/phase-5/milestone-01-heif-image-input-findings.md#local-ollama-first-round) record the subsequent inference probes.

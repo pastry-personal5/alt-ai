@@ -155,4 +155,4 @@ The candidate metadata is in `target/qwen-literal-candidate/alt-ai-build.json`. 
 
 ## P5-M7 requalification
 
-On 2026-12-17, stock Qwen Code `0.30.3` passed `qwen_retained_live` with `qwen3.6:35b-a3b` on the reference Ollama `0.40.3` endpoint. The run covered fresh-process recall, isolation, clear, cancellation, and stale-recording rejection. Native resume now applies from `0.29.4` through later `0.x` versions. The patched headless build stays pinned to `0.28.4-alt-ai-literal.1`. [P5-M7](../../phase-5/milestone-07-connector-requalification-overview.md)
+On 2026-12-17, stock Qwen Code `0.30.3` passed `qwen_retained_live` with `qwen3.6:35b-a3b` on the reference Ollama `0.40.3` endpoint. The run covered fresh-process recall, isolation, clear, cancellation, and stale-recording rejection. Native resume now applies from `0.29.4` through later `0.x` versions. The patched headless build stays pinned to `0.28.4-alt-ai-literal.1`. [P5-M7](../../archive/phases/phase-5/milestone-07-connector-requalification-overview.md)

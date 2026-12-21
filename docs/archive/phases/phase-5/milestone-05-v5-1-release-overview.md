@@ -12,7 +12,7 @@ Publish the oMLX image input from P5-M4 as `v5.1.0`, a GitHub release with a ver
 
 ## Completion checklist
 
-- [x] Set `5.1.0` in `Cargo.toml` and the crate's own `Cargo.lock` entry. Add the [release notes](../releases/v5.1.0.md) and the [migration note](../user-guide.md#to-510), and update the README install section, the [roadmap](../roadmap.md), [product scope](../product-scope.md), and the [docs index](../README.md).
+- [x] Set `5.1.0` in `Cargo.toml` and the crate's own `Cargo.lock` entry. Add the [release notes](../../../releases/v5.1.0.md) and the [migration note](../../../user-guide.md#to-510), and update the README install section, the [roadmap](../../../roadmap.md), [product scope](../../../product-scope.md), and the [docs index](../../../README.md).
 - [x] Pass formatting, Clippy, offline tests, and rustdoc with warnings denied on the clean release candidate.
 - [x] Verify the packaged contents and VCS identity, and record the SHA-256. Pass offline tests and a downstream compile check that uses `Part::heif` from the extracted archive.
 - [x] Publish the GitHub release `v5.1.0` as the latest stable release. Verify the remote tag, the published asset, and the downloaded SHA-256.

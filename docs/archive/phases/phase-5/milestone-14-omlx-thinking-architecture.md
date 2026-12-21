@@ -1,6 +1,6 @@
 # P5-M14 oMLX thinking architecture
 
-Status: Active
+Status: Archived
 
 Set the thinking flag when building the oMLX Chat Completions body. The public `OmlxOptions` type retains its existing shape.
 

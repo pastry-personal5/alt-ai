@@ -25,7 +25,7 @@ Schema output combined with image input on oMLX stays unqualified. Sessions stay
 - [x] Add a one-shot `StructuredOutput` evidence row for oMLX 0.8.5 with `Qwen4-35B-A3B-oQ6e-mtp`, and recheck the model before dispatch.
 - [x] Offline tests cover the request body, a valid reply, an invalid reply, an unqualified model or version, and image input combined with a schema.
 - [x] Pass a public live schema check on oMLX 0.8.5.
-- [x] Update the [support matrix](../phase-1/evidence/README.md#optional-capability-evidence), [user guide](../user-guide.md), [README](../../README.md), [offline fixture inventory](../phase-1/evidence/offline-fixtures.md), and [Ollama evidence](../phase-1/evidence/ollama.md).
+- [x] Update the [support matrix](../../../phase-1/evidence/README.md#optional-capability-evidence), [user guide](../../../user-guide.md), [README](../../../../README.md), [offline fixture inventory](../../../phase-1/evidence/offline-fixtures.md), and [Ollama evidence](../../../phase-1/evidence/ollama.md).
 - [x] Pass formatting, Clippy, offline tests, and rustdoc with warnings denied.
 
 ## Verification record
@@ -42,7 +42,7 @@ The project owner asked to relax the oMLX and Ollama version qualification to th
 
 - [x] Switch the oMLX readiness, evidence, and dispatch version checks and the reference and local Ollama checks to the same-major floor rule.
 - [x] Offline tests accept a later `0.x` version and reject a version below the floor and the next major version.
-- [x] Update the [product scope](../product-scope.md), [support matrix](../phase-1/evidence/README.md#optional-capability-evidence), [user guide](../user-guide.md), and [troubleshooting guide](../troubleshooting-guide.md).
+- [x] Update the [product scope](../../../product-scope.md), [support matrix](../../../phase-1/evidence/README.md#optional-capability-evidence), [user guide](../../../user-guide.md), and [troubleshooting guide](../../../troubleshooting-guide.md).
 - [x] Pass formatting, Clippy, offline tests, and rustdoc with warnings denied.
 
 Verification, 2026-12-18: `cargo test --locked` passed 263 tests with 32 library tests ignored. The new `later_versions_within_the_major_qualify` test verified schema and image evidence on oMLX `0.12.1`. A local Ollama image test passed on `0.41.0`. `0.8.4`, `0.40.2`, and `1.0.0` were rejected. Formatting, Clippy, and rustdoc passed with warnings denied. The four oMLX live tests passed again on `0.8.5`. `transport::tests::drop_stops_known_helpers` failed once in an earlier run and passed on every rerun. That code is outside this change.

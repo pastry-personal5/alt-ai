@@ -41,30 +41,32 @@ Find current support, architecture, and implementation plans here. See [AGENTS.m
 | [Phase 4 changelog](archive/phases/phase-4/changelog.md) | Owner decision for the installed Qwen JPEG path. |
 | [P4-M1 app connector qualification overview](archive/phases/phase-4/milestone-01-app-connector-qualification-overview.md) | Scope, owner decision, and completion checklist. |
 | [P4-M1 app connector qualification architecture](archive/phases/phase-4/milestone-01-app-connector-qualification-architecture.md) | Proof required before enabling installed builds. |
-| [Phase 5 plan](phase-5/phase-5.md) | Image file input goal, milestone order, and exit criteria. |
-| [Phase 5 changelog](phase-5/changelog.md) | Owner decisions and plan changes for Phase 5. |
+| [Phase 5 plan](archive/phases/phase-5/phase-5.md) | Image file input goal, milestone order, and exit criteria. |
+| [Phase 5 changelog](archive/phases/phase-5/changelog.md) | Owner decisions and plan changes for Phase 5. |
 | [P5-M1 HEIF image input overview](archive/milestone-01-heif-image-input-overview.md) | Current JPEG support, HEIF and HEIC scope, and completion checklist. |
 | [P5-M1 HEIF image input architecture](archive/milestone-01-heif-image-input-architecture.md) | Delivery options, runtime admission, capability inspection, and verification. |
-| [P5-M1 image format findings](phase-5/milestone-01-heif-image-input-findings.md) | JPEG, HEIF, and HEIC disposition and qualification evidence by backend. |
+| [P5-M1 image format findings](archive/phases/phase-5/milestone-01-heif-image-input-findings.md) | JPEG, HEIF, and HEIC disposition and qualification evidence by backend. |
 | [oMLX features and connections](research/omlx-features-and-connections.md) | Versioned P5-M2 research snapshot and connector implications. |
 | [P5-M2 oMLX connector overview](archive/milestone-02-omlx-connector-overview.md) | Local endpoint, connector scope, and completion checklist. |
 | [P5-M2 oMLX connector architecture](archive/milestone-02-omlx-connector-architecture.md) | Model discovery, chat protocol, admission, and qualification. |
-| [P5-M4 oMLX image input overview](phase-5/milestone-04-omlx-image-input-overview.md) | Qualified oMLX image formats, layout, and completion checklist. |
-| [P5-M14 oMLX thinking overview](phase-5/milestone-14-omlx-thinking-overview.md) | Opt-in scope and completion checklist. |
-| [P5-M14 oMLX thinking architecture](phase-5/milestone-14-omlx-thinking-architecture.md) | Request encoding and verification. |
-| [P5-M15 v6.0.0 release overview](phase-5/milestone-15-v6-release-overview.md) | Release scope, completion checklist, and verification record. |
-| [P5-M16 relaxed one-shot qualification](phase-5/milestone-16-relaxed-one-shot-overview.md) | Opt-in admission of requests without exact qualification. |
-| [P5-M13 v5.4.0 release overview](phase-5/milestone-13-v5-4-release-overview.md) | Release scope, completion checklist, and verification record. |
-| [P5-M12 structured output overview](phase-5/milestone-12-structured-output-overview.md) | Structured output disposition by connector, oMLX admission, and completion checklist. |
-| [P5-M11 v5.3.0 release overview](phase-5/milestone-11-v5-3-release-overview.md) | Release scope, completion checklist, and verification record. |
-| [P5-M10 WebP input overview](phase-5/milestone-10-webp-input-overview.md) | WebP disposition by backend, admitted scopes, and completion checklist. |
-| [P5-M9 Ollama PNG digest overview](phase-5/milestone-09-ollama-png-digest-overview.md) | PNG on the earlier Qwen digest, live checks, and completion checklist. |
-| [P5-M8 v5.2.0 release overview](phase-5/milestone-08-v5-2-release-overview.md) | Release scope, completion checklist, and verification record. |
-| [P5-M7 connector requalification overview](phase-5/milestone-07-connector-requalification-overview.md) | Same-major version qualification, live requalification, and completion checklist. |
-| [P5-M6 v5.1.1 release overview](phase-5/milestone-06-v5-1-1-release-overview.md) | Release scope, completion checklist, and verification record. |
-| [P5-M5 v5.1.0 release overview](phase-5/milestone-05-v5-1-release-overview.md) | Release scope, completion checklist, and verification record. |
-| [P5-M3 v5.0.0 release overview](phase-5/milestone-03-v5-release-overview.md) | Release scope, completion checklist, and verification record. |
-| [P5-M3 v5.0.0 release architecture](phase-5/milestone-03-v5-release-architecture.md) | Candidate, package verification, and GitHub publication sequence. |
+| [P5-M4 oMLX image input overview](archive/phases/phase-5/milestone-04-omlx-image-input-overview.md) | Qualified oMLX image formats, layout, and completion checklist. |
+| [P5-M14 oMLX thinking overview](archive/phases/phase-5/milestone-14-omlx-thinking-overview.md) | Opt-in scope and completion checklist. |
+| [P5-M14 oMLX thinking architecture](archive/phases/phase-5/milestone-14-omlx-thinking-architecture.md) | Request encoding and verification. |
+| [P5-M15 v6.0.0 release overview](archive/phases/phase-5/milestone-15-v6-release-overview.md) | Release scope, completion checklist, and verification record. |
+| [P5-M16 relaxed one-shot qualification](archive/phases/phase-5/milestone-16-relaxed-one-shot-overview.md) | Opt-in admission of requests without exact qualification. |
+| [P5-M13 v5.4.0 release overview](archive/phases/phase-5/milestone-13-v5-4-release-overview.md) | Release scope, completion checklist, and verification record. |
+| [P5-M12 structured output overview](archive/phases/phase-5/milestone-12-structured-output-overview.md) | Structured output disposition by connector, oMLX admission, and completion checklist. |
+| [P5-M11 v5.3.0 release overview](archive/phases/phase-5/milestone-11-v5-3-release-overview.md) | Release scope, completion checklist, and verification record. |
+| [P5-M10 WebP input overview](archive/phases/phase-5/milestone-10-webp-input-overview.md) | WebP disposition by backend, admitted scopes, and completion checklist. |
+| [P5-M9 Ollama PNG digest overview](archive/phases/phase-5/milestone-09-ollama-png-digest-overview.md) | PNG on the earlier Qwen digest, live checks, and completion checklist. |
+| [P5-M8 v5.2.0 release overview](archive/phases/phase-5/milestone-08-v5-2-release-overview.md) | Release scope, completion checklist, and verification record. |
+| [P5-M7 connector requalification overview](archive/phases/phase-5/milestone-07-connector-requalification-overview.md) | Same-major version qualification, live requalification, and completion checklist. |
+| [P5-M6 v5.1.1 release overview](archive/phases/phase-5/milestone-06-v5-1-1-release-overview.md) | Release scope, completion checklist, and verification record. |
+| [P5-M5 v5.1.0 release overview](archive/phases/phase-5/milestone-05-v5-1-release-overview.md) | Release scope, completion checklist, and verification record. |
+| [P5-M3 v5.0.0 release overview](archive/phases/phase-5/milestone-03-v5-release-overview.md) | Release scope, completion checklist, and verification record. |
+| [P5-M3 v5.0.0 release architecture](archive/phases/phase-5/milestone-03-v5-release-architecture.md) | Candidate, package verification, and GitHub publication sequence. |
+| [Phase 6 plan](phase-6/phase-6.md) | Active phase, scope, and owner approval requirement. |
+| [Phase 6 changelog](phase-6/changelog.md) | Owner decisions and plan changes for Phase 6. |
 | [Development process](development-process.md) | Phase and milestone status, plan formats, and completion criteria. |
 | [Contribution guide](contribution-guide.md) | Rust setup, Cargo validation, and commit conventions. |
 

@@ -25,7 +25,7 @@ WebP means the simple opaque still accepted by `Part::webp` (lossy VP8 or lossle
 - [x] Admit WebP on the `0ce5ff81…` digest, update the offline digest test, and pass `ollama_local_png_and_webp_live` against port 8186.
 - [x] Admit WebP on the reference `Ollama` profile with an offline test, and pass a public live WebP check against port 8186.
 - [x] Admit WebP on the Codex one-shot image shape with an offline test, and pass a public live WebP check on Codex 0.178.0.
-- [x] Update the [support matrix](../phase-1/evidence/README.md), [user guide](../user-guide.md), [README](../../README.md), [findings table](milestone-01-heif-image-input-findings.md), and [offline fixture inventory](../phase-1/evidence/offline-fixtures.md).
+- [x] Update the [support matrix](../../../phase-1/evidence/README.md), [user guide](../../../user-guide.md), [README](../../../../README.md), [findings table](milestone-01-heif-image-input-findings.md), and [offline fixture inventory](../../../phase-1/evidence/offline-fixtures.md).
 - [x] Pass formatting, Clippy, offline tests, and rustdoc with warnings denied.
 
 ## Verification record

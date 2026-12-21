@@ -18,12 +18,12 @@ Requalify the installed Claude Code, Qwen Code, and Codex builds, and accept lat
 
 ## Completion checklist
 
-- [x] Record the owner decisions in the [changelog](changelog.md) and [product scope](../product-scope.md).
+- [x] Record the owner decisions in the [changelog](changelog.md) and [product scope](../../../product-scope.md).
 - [x] Replace the exact version lists for Claude Code, Codex, and Qwen Code with a same-major floor check. Add `SubmissionCondition::MentionNeedsVersionFrom` and emit it for Claude mentions. Cover the rule with offline tests.
 - [x] Pass the Claude Code `2.1.351` schema and literal-mention live tests with `claude-sonnet-4-6`.
 - [x] Pass the Codex `0.178.0` retained live test with `gpt-5.6-luna`.
 - [x] Pass the Qwen Code `0.30.3` retained live test on the reference Ollama endpoint.
-- [x] Update the [support matrix](../phase-1/evidence/README.md), the connector evidence files, and the [user guide](../user-guide.md).
+- [x] Update the [support matrix](../../../phase-1/evidence/README.md), the connector evidence files, and the [user guide](../../../user-guide.md).
 - [x] Pass formatting, Clippy, offline tests, and rustdoc with warnings denied.
 
 ## Verification record

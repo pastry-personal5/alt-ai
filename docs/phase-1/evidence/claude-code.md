@@ -233,4 +233,4 @@ After the reference user signed in, the cleared-environment auth check passed on
 
 ## P5-M7 requalification
 
-On 2026-12-17, Claude Code `2.1.351` passed `claude_schema_live` and `claude_literal_mentions_live` with `claude-sonnet-4-6`. The schema turn returned the validated object with the requested model as the effective model. The literal-mention turn returned `@fixture.txt` without the fixture contents. Both runs confirmed process-group cleanup. Schema output and literal mentions now apply from `2.1.334` through later `2.x` versions. [P5-M7](../../phase-5/milestone-07-connector-requalification-overview.md)
+On 2026-12-17, Claude Code `2.1.351` passed `claude_schema_live` and `claude_literal_mentions_live` with `claude-sonnet-4-6`. The schema turn returned the validated object with the requested model as the effective model. The literal-mention turn returned `@fixture.txt` without the fixture contents. Both runs confirmed process-group cleanup. Schema output and literal mentions now apply from `2.1.334` through later `2.x` versions. [P5-M7](../../archive/phases/phase-5/milestone-07-connector-requalification-overview.md)
