@@ -30,6 +30,8 @@ Use `Client::list_models` to discover model IDs, then set `Profile::model` or ov
 
 alt-ai explicitly requests that oMLX turn thinking off by default. With `Qwen4-35B-A3B-oQ6e-mtp`, set `enable_thinking = Some(true)` to opt in for one request. The selected model's chat template controls support. When oMLX streams reasoning, alt-ai reports it as `Event::Progress` and delivers the answer as text.
 
+For Qwen4, set `OmlxOptions::reasoning_effort` to Low, High, or ExtraHigh. With thinking off, an explicit effort sends Qwen4’s native `off` value to override an effort from the preset.
+
 ```rust
 use alt_ai::{OmlxOptions, ProviderOptions, Request};
 

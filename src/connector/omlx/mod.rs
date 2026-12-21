@@ -393,9 +393,12 @@ fn chat_body(turn: &Turn, limit: usize) -> Result<String, Diagnostic> {
             Ok(json!({"role": role, "content": content}))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let enable_thinking = match &turn.request.options {
-        ProviderOptions::Omlx(options) => options.enable_thinking.unwrap_or(false),
-        _ => false,
+    let (enable_thinking, effort) = match &turn.request.options {
+        ProviderOptions::Omlx(options) => (
+            options.enable_thinking.unwrap_or(false),
+            options.reasoning_effort,
+        ),
+        _ => (false, None),
     };
     let mut body = json!({
         "model": turn.model,
@@ -405,6 +408,14 @@ fn chat_body(turn: &Turn, limit: usize) -> Result<String, Diagnostic> {
         "tool_choice": "none",
         "enable_thinking": enable_thinking
     });
+    if let Some(effort) = effort {
+        body["reasoning_effort"] = json!(match (enable_thinking, effort) {
+            (false, _) => "off",
+            (true, OmlxReasoningEffort::Low) => "low",
+            (true, OmlxReasoningEffort::High) => "high",
+            (true, OmlxReasoningEffort::ExtraHigh) => "xhigh",
+        });
+    }
     if let OutputMode::JsonSchema(schema) = &turn.request.output {
         body["response_format"] = json!({
             "type": "json_schema",

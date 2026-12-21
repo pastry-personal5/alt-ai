@@ -458,6 +458,7 @@ async fn stream_preserves_history_text_and_usage() {
                 .collect(),
                 options: ProviderOptions::Omlx(OmlxOptions {
                     enable_thinking: Some(true),
+                    ..OmlxOptions::default()
                 }),
                 ..Request::default()
             },
@@ -506,21 +507,51 @@ async fn reply(status: u16, extra: &str, body: String, record_limit: Option<usiz
 #[tokio::test]
 async fn thinking_is_opt_in() {
     let (listener, profile) = fixture(false).await;
-    let settings = [
-        ProviderOptions::Default,
-        ProviderOptions::Omlx(OmlxOptions::default()),
-        ProviderOptions::Omlx(OmlxOptions {
-            enable_thinking: Some(false),
-        }),
-        ProviderOptions::Omlx(OmlxOptions {
-            enable_thinking: Some(true),
-        }),
-    ];
+    use OmlxReasoningEffort::{ExtraHigh, High, Low};
+
+    let cases = [
+        (ProviderOptions::Default, false, None),
+        (ProviderOptions::Omlx(OmlxOptions::default()), false, None),
+    ]
+    .into_iter()
+    .chain(
+        [
+            (None, Some(Low), false, Some("off")),
+            (Some(false), None, false, None),
+            (Some(false), Some(ExtraHigh), false, Some("off")),
+            (Some(true), None, true, None),
+            (Some(true), Some(Low), true, Some("low")),
+            (Some(true), Some(High), true, Some("high")),
+            (Some(true), Some(ExtraHigh), true, Some("xhigh")),
+        ]
+        .map(
+            |(enable_thinking, reasoning_effort, enabled, wire_effort)| {
+                (
+                    ProviderOptions::Omlx(OmlxOptions {
+                        enable_thinking,
+                        reasoning_effort,
+                    }),
+                    enabled,
+                    wire_effort,
+                )
+            },
+        ),
+    )
+    .collect::<Vec<_>>();
+    let expected: Vec<_> = cases
+        .iter()
+        .map(|(_, enabled, effort)| (*enabled, *effort))
+        .collect();
     let peer = tokio::spawn(async move {
-        for expected in [false, false, false, true] {
+        for (enabled, effort) in expected {
             let connection = chat(&listener, false).await;
             let body: Value = serde_json::from_slice(&connection.body).unwrap();
-            assert_eq!(body["enable_thinking"], Value::Bool(expected));
+            assert_eq!(body["enable_thinking"], Value::Bool(enabled));
+            assert_eq!(
+                body.get("reasoning_effort")
+                    .map(|value| value.as_str().unwrap()),
+                effort
+            );
             connection
                 .respond(
                     200,
@@ -531,7 +562,7 @@ async fn thinking_is_opt_in() {
         }
     });
     let client = crate::Client::new();
-    for options in settings {
+    for (options, _, _) in cases {
         let outcome = client
             .run(
                 profile.clone(),

@@ -222,6 +222,18 @@ pub struct OllamaOptions {
     pub prediction_limit: Option<u32>,
 }
 
+/// Native reasoning levels for Qwen4 on oMLX.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum OmlxReasoningEffort {
+    /// Low effort.
+    Low,
+    /// High effort.
+    High,
+    /// Extra-high effort.
+    ExtraHigh,
+}
+
 /// Generation settings for oMLX Chat Completions.
 #[derive(Clone, Debug, Default, PartialEq)]
 #[non_exhaustive]
@@ -229,6 +241,9 @@ pub struct OmlxOptions {
     /// Set to `Some(true)` to enable thinking for this turn. Defaults to off.
     /// The selected model's chat template controls support.
     pub enable_thinking: Option<bool>,
+    /// Qwen4 reasoning level when thinking is enabled. Setting a level while
+    /// thinking is off sends the native oMLX `off` value, overriding preset defaults.
+    pub reasoning_effort: Option<OmlxReasoningEffort>,
 }
 
 /// Generation settings for a local-only Ollama profile.

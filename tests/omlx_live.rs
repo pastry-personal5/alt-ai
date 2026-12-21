@@ -1,7 +1,7 @@
 use alt_ai::{
     Client, ConnectorConfig, CredentialError, CredentialRef, CredentialResolver, Event,
-    FinalStatus, Limits, Message, OmlxConfig, OmlxOptions, Part, Profile, ProviderOptions, Request,
-    Role, Secret, StageStatus,
+    FinalStatus, Limits, Message, OmlxConfig, OmlxOptions, OmlxReasoningEffort, Part, Profile,
+    ProviderOptions, Request, Role, Secret, StageStatus,
 };
 use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
 
@@ -119,8 +119,16 @@ async fn reference_omlx_connector() {
 #[tokio::test]
 #[ignore = "requires the reference oMLX 0.8.5 Qwen vision model"]
 async fn reference_omlx_thinking_toggle() {
-    let profile = reference_profile("Qwen4-35B-A3B-oQ6e-mtp".into());
+    let model =
+        std::env::var("ALT_AI_OMLX_MODEL").unwrap_or_else(|_| "Qwen4-35B-A3B-oQ6e-mtp".into());
+    let profile = reference_profile(model);
     let client = Client::with_credentials(Arc::new(InferenceKey));
+    let effort_options = |enabled, effort| {
+        let mut options = OmlxOptions::default();
+        options.enable_thinking = Some(enabled);
+        options.reasoning_effort = Some(effort);
+        ProviderOptions::Omlx(options)
+    };
     for (label, options, expected_progress) in [
         ("default", ProviderOptions::Default, false),
         (
@@ -130,6 +138,22 @@ async fn reference_omlx_thinking_toggle() {
         ),
         ("explicit off", thinking_options(false), false),
         ("opt-in", thinking_options(true), true),
+        ("low", effort_options(true, OmlxReasoningEffort::Low), true),
+        (
+            "high",
+            effort_options(true, OmlxReasoningEffort::High),
+            true,
+        ),
+        (
+            "xhigh",
+            effort_options(true, OmlxReasoningEffort::ExtraHigh),
+            true,
+        ),
+        (
+            "xhigh with thinking off",
+            effort_options(false, OmlxReasoningEffort::ExtraHigh),
+            false,
+        ),
     ] {
         let operation = client
             .run(
