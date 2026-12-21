@@ -105,6 +105,6 @@ Keep Qwen4 thinking off by default and let callers enable it per request. [Overv
 
 ### P5-M15 — v6.0.0 release
 
-Status: Active
+Status: Done
 
 Publish opt-in oMLX thinking as a GitHub release with a verified Cargo archive. [Overview](milestone-15-v6-release-overview.md)

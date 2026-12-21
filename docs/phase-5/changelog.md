@@ -6,6 +6,7 @@ Records owner decisions and plan changes for Phase 5.
 
 ## Entries
 
+- 2026-12-21 — Published `v6.0.0` from commit `55430a7` and verified the downloaded Cargo archive. [Verification record](milestone-15-v6-release-overview.md#verification-record)
 - 2026-12-21 — The project owner requested publication of the oMLX thinking change. P5-M15 targets `v6.0.0` because the change affects requests that inherited the server's thinking setting. [Release plan](milestone-15-v6-release-overview.md)
 - 2026-12-21 — The project owner requested opt-in thinking for Qwen4 on oMLX. [P5-M14](milestone-14-omlx-thinking-overview.md)
 
