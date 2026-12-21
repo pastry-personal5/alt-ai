@@ -20,6 +20,7 @@ use tokio::time::{Instant, timeout};
 #[derive(Clone)]
 pub struct Client {
     pub(crate) inner: Arc<Runtime>,
+    pub(crate) allow_unqualified_one_shot: bool,
 }
 impl Default for Client {
     fn default() -> Self {
@@ -45,13 +46,29 @@ impl Client {
     fn with_resolver(resolver: Option<Arc<dyn CredentialResolver>>) -> Self {
         Self {
             inner: Arc::new(Runtime::new(built_ins(resolver))),
+            allow_unqualified_one_shot: false,
         }
+    }
+
+    /// Allows one-shot image and structured output requests on the supported
+    /// connector paths when scoped qualification is missing. Known unsupported
+    /// paths, tool policy, and request and reply validation still apply.
+    pub fn allow_unqualified_one_shot(mut self) -> Self {
+        self.allow_unqualified_one_shot = true;
+        self
+    }
+
+    fn resolve(&self, profile: &Profile) -> Result<ResolvedProfile, Error> {
+        let mut resolved = ResolvedProfile::resolve(profile)?;
+        resolved.allow_unqualified_one_shot = self.allow_unqualified_one_shot;
+        Ok(resolved)
     }
 
     #[cfg(test)]
     pub(crate) fn test_connector(connector: impl Connector + 'static) -> Self {
         Self {
             inner: Arc::new(Runtime::new(vec![Arc::new(connector)])),
+            allow_unqualified_one_shot: false,
         }
     }
 
@@ -71,7 +88,7 @@ impl Client {
 
     /// Checks only the readiness stages the selected connector can observe.
     pub async fn check(&self, profile: &Profile) -> CheckReport {
-        let Ok(profile) = ResolvedProfile::resolve(profile) else {
+        let Ok(profile) = self.resolve(profile) else {
             return CheckReport {
                 configuration: StageStatus::Failed,
                 ..CheckReport::default()
@@ -97,7 +114,7 @@ impl Client {
         profile: &Profile,
         model: Option<&str>,
     ) -> Result<CapabilityReport, Error> {
-        let mut profile = ResolvedProfile::resolve(profile)?;
+        let mut profile = self.resolve(profile)?;
         profile.select_model(model)?;
         let connector = self.connector(&profile)?;
         let started = Instant::now();
@@ -146,14 +163,8 @@ impl Client {
     /// Submits a one-shot request and returns its single operation handle.
     pub async fn run(&self, profile: Profile, request: Request) -> Result<Operation, Error> {
         let received = Instant::now();
-        self.submit(
-            ResolvedProfile::resolve(&profile)?,
-            request,
-            None,
-            false,
-            received,
-        )
-        .await
+        self.submit(self.resolve(&profile)?, request, None, false, received)
+            .await
     }
 
     /// Opens a fresh native session where the profile has qualifying evidence.

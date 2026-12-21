@@ -2324,6 +2324,39 @@ fn image_shape(media_type: &str) -> crate::RequestShape {
 }
 
 #[tokio::test]
+async fn opt_in_allows_a_changed_local_vision_digest() {
+    let (listener, profile) = local_peer().await;
+    let client = Client::new().allow_unqualified_one_shot();
+    let server = async {
+        let mut socket = accept(&listener).await;
+        local_version(&mut socket, "0.40.3").await;
+        local_show(&mut socket, LOCAL_MODEL).await;
+        local_tags(&mut socket, "other").await;
+        local_version(&mut socket, "0.40.3").await;
+        local_show(&mut socket, LOCAL_MODEL).await;
+        local_tags(&mut socket, "other").await;
+        let call = socket.call().await.unwrap();
+        assert_eq!(call.line, "POST /api/chat HTTP/1.1");
+        socket.reply(200, &json!({"model": LOCAL_MODEL, "message": {"content": "A shape."}, "done": true, "done_reason": "stop"}).to_string()).await;
+    };
+    let caller = async {
+        let request = local_caption(crate::media::RED_PNG, "image/png");
+        let mut shape = image_shape("image/png");
+        shape.options = request.options.clone();
+        let report = client.capabilities(&profile, None).await.unwrap();
+        assert_eq!(
+            report.support(&shape),
+            Ok(crate::Support::AllowedUnqualified)
+        );
+        let outcome = client.run(profile, request).await.unwrap().result().await;
+        assert_eq!(outcome.status, FinalStatus::Completed, "{outcome:?}");
+    };
+    timeout(TEST_TIMEOUT, async { tokio::join!(server, caller) })
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
 async fn local_image_support_follows_the_observed_digest() {
     use crate::{Support, UnknownReason};
     let images = [

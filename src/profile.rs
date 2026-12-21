@@ -16,6 +16,7 @@ pub(crate) struct Scope {
 pub(crate) struct ResolvedProfile {
     pub(crate) scope: Scope,
     pub(crate) profile: Profile,
+    pub(crate) allow_unqualified_one_shot: bool,
 }
 
 impl ResolvedProfile {
@@ -51,6 +52,7 @@ impl ResolvedProfile {
                 default_home,
             },
             profile,
+            allow_unqualified_one_shot: false,
         })
     }
 

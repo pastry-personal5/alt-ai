@@ -426,7 +426,9 @@ async fn open_print(turn: Turn, settings: &Value) -> Result<Box<dyn Exchange>, D
     let limits = &turn.profile.profile.limits;
     let config = config(&turn.profile);
     if no_path(&turn.shape)
-        || (turn.shape.schema && (!schema_profile(config) || turn.model != SCHEMA_MODEL))
+        || (turn.shape.schema
+            && (!schema_profile(config)
+                || (!turn.profile.allow_unqualified_one_shot && turn.model != SCHEMA_MODEL)))
     {
         return Err(Diagnostic::TransportFailed);
     }
@@ -444,7 +446,10 @@ async fn open_print(turn: Turn, settings: &Value) -> Result<Box<dyn Exchange>, D
             }
             environment.push((DISABLE_FILE_MENTIONS.into(), "1".into()));
         }
-        if schema && !observed.is_some_and(|raw| qualifies(raw, SCHEMA_FLOOR)) {
+        if schema
+            && !turn.profile.allow_unqualified_one_shot
+            && !observed.is_some_and(|raw| qualifies(raw, SCHEMA_FLOOR))
+        {
             return Err(Diagnostic::CapabilityUnverified);
         }
     }

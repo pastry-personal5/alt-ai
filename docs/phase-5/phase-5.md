@@ -96,3 +96,9 @@ Record JSON Schema output support on every connector and admit it on oMLX. [Over
 Status: Done
 
 Publish the P5-M12 structured output and version rule as `v5.4.0`, a GitHub release with a verified Cargo archive. [Overview](milestone-13-v5-4-release-overview.md)
+
+### P5-M14 — Relaxed one-shot qualification
+
+Status: Done
+
+Offer an opt-in policy for one-shot requests with missing model-specific qualification. [Overview](milestone-14-relaxed-one-shot-overview.md)

@@ -175,10 +175,13 @@ impl<'a> LocalEndpoint<'a> {
         version: &str,
         model: &str,
         show: &Value,
+        allow_unqualified: bool,
     ) -> Result<&'static [&'static str], Diagnostic> {
-        if !crate::connector::cli::qualifies(version, IMAGE_VERSION)
-            || model != IMAGE_MODEL
-            || reports_vision(show) != Some(true)
+        if reports_vision(show) != Some(true) {
+            return Err(Diagnostic::CapabilityUnverified);
+        }
+        if !allow_unqualified
+            && (!crate::connector::cli::qualifies(version, IMAGE_VERSION) || model != IMAGE_MODEL)
         {
             return Err(Diagnostic::CapabilityUnverified);
         }
@@ -188,12 +191,23 @@ impl<'a> LocalEndpoint<'a> {
             .get("models")
             .and_then(Value::as_array)
             .and_then(|models| {
-                let mut matching = models.iter().filter(|entry| entry["model"] == model);
+                let mut matching = models.iter().filter(|entry| {
+                    entry["model"].as_str().is_some_and(|name| {
+                        if allow_unqualified {
+                            verified_model(name, model)
+                        } else {
+                            name == model
+                        }
+                    })
+                });
                 let entry = matching.next()?;
                 (matching.next().is_none()).then_some(entry["digest"].as_str()?)
             });
         match digest {
             Some(JPEG_MODEL_DIGEST | JPEG_MODEL_REFRESHED_DIGEST) => {
+                Ok(&["image/jpeg", "image/png", "image/webp"])
+            }
+            Some(digest) if allow_unqualified && !digest.is_empty() => {
                 Ok(&["image/jpeg", "image/png", "image/webp"])
             }
             _ => Err(Diagnostic::CapabilityUnverified),
@@ -222,7 +236,10 @@ pub(super) async fn observe(
         let show = endpoint.show(model).await?;
         report.model = StageStatus::Passed;
         probe.vision = reports_vision(&show);
-        if let Ok(formats) = endpoint.qualified_image_types(&version, model, &show).await {
+        if let Ok(formats) = endpoint
+            .qualified_image_types(&version, model, &show, false)
+            .await
+        {
             for &media_type in formats {
                 let mut row = CapabilityEvidence::verified(
                     profile,
@@ -277,7 +294,12 @@ pub(super) async fn open(
         let show = endpoint.show(model).await?;
         if let Some((media_type, _)) = preview
             && !endpoint
-                .qualified_image_types(&version, model, &show)
+                .qualified_image_types(
+                    &version,
+                    model,
+                    &show,
+                    turn.profile.allow_unqualified_one_shot,
+                )
                 .await?
                 .contains(&media_type)
         {

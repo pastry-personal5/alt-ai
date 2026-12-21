@@ -2,7 +2,7 @@
 
 use super::{
     Mode, OperationKind, TurnShape,
-    capability::{EVIDENCE_LIFETIME, Match, find_match},
+    capability::{EVIDENCE_LIFETIME, Match, allows_unqualified, find_match},
     request::{Prepared, validate_session_request},
 };
 use crate::{api::*, connector::ConnectorCheck, profile::ResolvedProfile};
@@ -51,6 +51,26 @@ impl CapabilityReport {
                 }
                 Match::Many => Support::Unknown(UnknownReason::Ambiguous(combination)),
                 Match::One(CapabilityStatus::Unknown) | Match::None => {
+                    if observed(&profile.profile.config, &checked.report)
+                        && allows_unqualified(profile, &turn, &checked.report)
+                    {
+                        let image_allowed = !turn.has_images()
+                            || match &profile.profile.config {
+                                ConnectorConfig::Ollama(_)
+                                | ConnectorConfig::OllamaLocal { .. }
+                                | ConnectorConfig::Omlx(_) => self
+                                    .image_input
+                                    .as_ref()
+                                    .is_some_and(|declaration| declaration.supported),
+                                _ => self
+                                    .image_input
+                                    .as_ref()
+                                    .is_none_or(|declaration| declaration.supported),
+                            };
+                        if image_allowed {
+                            return Ok(Support::AllowedUnqualified);
+                        }
+                    }
                     Support::Unknown(if observed(&profile.profile.config, &checked.report) {
                         UnknownReason::Unqualified(combination)
                     } else {

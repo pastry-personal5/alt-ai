@@ -174,6 +174,33 @@ pub(super) fn find_match(
     }
 }
 
+/// Whether the opt-in policy covers this implemented one-shot request path.
+pub(super) fn allows_unqualified(
+    profile: &ResolvedProfile,
+    shape: &TurnShape,
+    report: &CheckReport,
+) -> bool {
+    profile.allow_unqualified_one_shot
+        && !shape.in_session()
+        && matches!(
+            profile.profile.config,
+            ConnectorConfig::Codex(_)
+                | ConnectorConfig::Claude(_)
+                | ConnectorConfig::Ollama(_)
+                | ConnectorConfig::OllamaLocal { .. }
+                | ConnectorConfig::Omlx(_)
+        )
+        && crate::connector::restriction(profile, shape, report).is_none()
+        && ![
+            report.configuration,
+            report.transport,
+            report.authentication,
+            report.model,
+            report.tools,
+        ]
+        .contains(&StageStatus::Failed)
+}
+
 pub(crate) fn require(
     checked: &ConnectorCheck,
     profile: &ResolvedProfile,
@@ -187,10 +214,11 @@ pub(crate) fn require(
     if features.is_empty() {
         return Ok(());
     }
-    if matches!(
-        find_match(checked, profile, shape, &features),
-        Match::One(CapabilityStatus::Verified)
-    ) {
+    let matched = find_match(checked, profile, shape, &features);
+    if matches!(matched, Match::One(CapabilityStatus::Verified))
+        || (matches!(matched, Match::None | Match::One(CapabilityStatus::Unknown))
+            && allows_unqualified(profile, shape, &checked.report))
+    {
         Ok(())
     } else if features.len() == 1 {
         Err(Error::CapabilityUnavailable(features[0]))

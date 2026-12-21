@@ -18,6 +18,10 @@ Configure alt-ai in a Rust application, submit a text request, and handle stream
 
 See the [support matrix](phase-1/evidence/README.md) for qualification and tested versions and the [product scope](product-scope.md) for the reference platform.
 
+## Relax one-shot qualification
+
+By default, optional capability requests require scoped evidence. To allow an application to attempt implemented one-shot image or schema request paths on Codex, Claude Code, Ollama, or oMLX when exact qualification is missing, create the client with `Client::new().allow_unqualified_one_shot()` or call the method on a credentialed client. `CapabilityReport::support` returns `Support::AllowedUnqualified` for an admitted shape without verified evidence. The model must be available, local image paths require a vision declaration, and the connector still validates requests and completed replies. Native sessions and tool policies continue using their existing qualification rules. The provider-specific qualification descriptions below refer to strict clients. [Policy](phase-5/milestone-14-relaxed-one-shot-overview.md)
+
 ## Configure oMLX
 
 Start your oMLX server and make a chat model visible in its catalog. Use `ConnectorConfig::Omlx(OmlxConfig::default())` for `http://127.0.0.1:8196`, or set `OmlxConfig::endpoint` to another plain HTTP literal loopback origin. If authentication is enabled, supply a non-secret `CredentialRef` in the profile and create the client with `Client::with_credentials` and your application's resolver.

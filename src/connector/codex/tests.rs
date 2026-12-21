@@ -2391,6 +2391,64 @@ async fn codex_png_uses_selected_model_and_never_borrows_schema_evidence() {
 }
 
 #[tokio::test]
+async fn opt_in_allows_codex_image_schema_on_another_model_and_effort() {
+    const MODEL: &str = "another-vision-model";
+    let dirs = FixtureDirs::new();
+    let mut profile = profile(&dirs);
+    profile.model = MODEL.into();
+    let (connector, mut launches) = fixture();
+    let client = Client::test_connector(connector).allow_unqualified_one_shot();
+    let provider = tokio::spawn(async move {
+        for _ in 0..2 {
+            inspected(
+                &mut launches,
+                "alt-ai/0.178.0",
+                json!({"model": MODEL, "inputModalities": ["text", "image"]}),
+            )
+            .await;
+        }
+        let mut peer = launches.recv().await.unwrap();
+        peer.initialize("alt-ai/0.178.0").await;
+        peer.prepare(MODEL, "thread").await;
+        let start = peer.expect("turn/start").await;
+        assert_eq!(start["params"]["effort"], "high");
+        assert_eq!(start["params"]["outputSchema"], json!({"const":42}));
+        assert_eq!(start["params"]["input"][1]["type"], "image");
+        peer.accept(&start, "turn").await;
+        peer.notify("item/completed", scoped("thread", "turn", json!({"item":{"id":"answer", "type":"agentMessage", "phase":"final_answer", "text":"42"}}))).await;
+        peer.complete("thread", "turn", "completed").await;
+        peer.unsubscribe("thread").await;
+        peer.closed().await;
+    });
+    let mut request = Request::text("synthetic");
+    request.messages[0]
+        .parts
+        .push(Part::png(crate::media::RED_PNG).unwrap());
+    request.options = ProviderOptions::Codex(CodexOptions {
+        reasoning_effort: Some(ReasoningEffort::High),
+    });
+    request.output = OutputMode::JsonSchema(json!({"const":42}));
+    let mut request_shape = shape(vec![
+        crate::PartShape::Text,
+        crate::PartShape::Image {
+            media_type: "image/png".into(),
+        },
+    ]);
+    request_shape.json_schema = true;
+    request_shape.options = request.options.clone();
+    let report = client.capabilities(&profile, None).await.unwrap();
+    assert_eq!(
+        report.support(&request_shape),
+        Ok(crate::Support::AllowedUnqualified)
+    );
+    let outcome = client.run(profile, request).await.unwrap().result().await;
+    assert_eq!(outcome.status, FinalStatus::Completed, "{outcome:?}");
+    assert_eq!(outcome.structured, Some(json!(42)));
+    drop(client);
+    provider.await.unwrap();
+}
+
+#[tokio::test]
 async fn codex_schema_validates_the_completed_item_independently_of_streamed_text() {
     let dirs = FixtureDirs::new();
     let mut profile = profile(&dirs);

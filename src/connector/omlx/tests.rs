@@ -1002,6 +1002,59 @@ async fn schema_is_sent_as_response_format_and_the_reply_is_validated() {
 }
 
 #[tokio::test]
+async fn opt_in_allows_images_and_schema_on_a_listed_model_alias() {
+    for schema in [false, true] {
+        let (listener, profile) = fixture(false).await;
+        let client = crate::Client::new().allow_unqualified_one_shot();
+        let peer = tokio::spawn(async move {
+            let ok = Some((200, r#"{"status":"healthy"}"#));
+            for _ in 0..2 {
+                inspection(&listener, ok, Some((200, CATALOG)), VERSION, false).await;
+            }
+            catalog(&listener, false, CATALOG).await;
+            version(&listener, VERSION).await;
+            let connection = receive(&listener, "POST /v1/chat/completions", false).await;
+            let request: Value = serde_json::from_slice(&connection.body).unwrap();
+            assert_eq!(request["model"], MODEL);
+            assert_eq!(request["tool_choice"], "none");
+            let content = if schema {
+                assert_eq!(request["response_format"]["type"], "json_schema");
+                r#"{"fruit":"banana"}"#
+            } else {
+                assert_eq!(request["messages"][0]["content"][1]["type"], "image_url");
+                "banana"
+            };
+            let body = format!(
+                "{}{}{DONE}",
+                frame(json!({"content": content}), Value::Null),
+                finish()
+            );
+            connection
+                .respond(200, "Content-Type: text/event-stream\r\n", &body)
+                .await;
+        });
+        let mut shape = RequestShape::new(
+            OperationShape::OneShot,
+            vec![MessageShape::new(Role::User, vec![PartShape::Text])],
+        );
+        let request = if schema {
+            shape.json_schema = true;
+            schema_request("name a fruit")
+        } else {
+            shape.messages[0].parts.push(PartShape::Image {
+                media_type: "image/png".into(),
+            });
+            image_request(Part::png(crate::media::RED_PNG.to_vec()).unwrap())
+        };
+        let report = client.capabilities(&profile, None).await.unwrap();
+        assert_eq!(report.support(&shape), Ok(Support::AllowedUnqualified));
+        let outcome = client.run(profile, request).await.unwrap().result().await;
+        assert_eq!(outcome.status, FinalStatus::Completed, "{outcome:?}");
+        peer.await.unwrap();
+    }
+}
+
+#[tokio::test]
 async fn schema_needs_the_qualified_model_and_version_and_no_image() {
     let ok = Some((200, r#"{"status":"healthy"}"#));
     let older = VERSION.replace("0.8.5", "0.8.4");

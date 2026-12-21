@@ -324,6 +324,7 @@ fn client(scripts: Vec<Script>, id: Option<ConnectorId>) -> (Client, Arc<Peer>) 
     (
         Client {
             inner: Arc::new(Runtime::new(vec![peer.clone()])),
+            allow_unqualified_one_shot: false,
         },
         peer,
     )
@@ -515,6 +516,7 @@ async fn rejects_before_returning_operation() {
     ));
     let empty = Client {
         inner: Arc::new(Runtime::new(Vec::new())),
+        allow_unqualified_one_shot: false,
     };
     assert!(matches!(
         empty.run(cli_profile(), Request::text("input")).await,
@@ -2077,6 +2079,7 @@ async fn skips_the_first_poll_when_cancelled_or_expired_at_open() {
         });
         let client = Client {
             inner: Arc::new(Runtime::new(vec![peer.clone()])),
+            allow_unqualified_one_shot: false,
         };
         let mut request = Request::text("fixture");
         request.limits.wall_time = Some(wall);

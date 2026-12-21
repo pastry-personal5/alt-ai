@@ -183,6 +183,25 @@ async fn schema_admission_is_scoped_and_final_output_is_validated() {
             assert!(outcome.diagnostics.contains(&Diagnostic::SchemaInvalid));
         }
     }
+    // The opt-in client can send the same schema on a different selected model.
+    let relaxed = client.clone().allow_unqualified_one_shot();
+    let mut other_init = init.clone();
+    other_init["model"] = json!("other-model");
+    let terminal = json!({"type":"result", "session_id":"session", "terminal_reason":"completed", "is_error":false, "structured_output":{"answer":"orchid"}});
+    fs::write(
+        dirs.second.join("replay"),
+        format!("{other_init}\n{proposal}\n{tool_result}\n{terminal}\n"),
+    )
+    .unwrap();
+    let outcome = relaxed
+        .run(profile.clone(), schema_request())
+        .await
+        .unwrap()
+        .result()
+        .await;
+    assert_eq!(outcome.status, FinalStatus::Completed, "{outcome:?}");
+    assert_eq!(outcome.requested_model, "other-model");
+    assert_eq!(outcome.structured, Some(json!({"answer":"orchid"})));
     let arguments = fs::read_to_string(dirs.second.join("arguments")).unwrap();
     let args: Vec<_> = arguments.lines().collect();
     let schema = args

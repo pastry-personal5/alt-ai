@@ -198,8 +198,11 @@ impl Connector for Omlx {
             };
             // Recheck the qualified model just before dispatch.
             if (turn.shape.has_images()
-                && (turn.model != QUALIFIED_MODEL || kind.as_deref() != Some("vlm")))
-                || (turn.shape.schema && turn.model != QUALIFIED_MODEL)
+                && (kind.as_deref() != Some("vlm")
+                    || (!turn.profile.allow_unqualified_one_shot && turn.model != QUALIFIED_MODEL)))
+                || (turn.shape.schema
+                    && !turn.profile.allow_unqualified_one_shot
+                    && turn.model != QUALIFIED_MODEL)
             {
                 return Err(Diagnostic::CapabilityUnverified);
             }

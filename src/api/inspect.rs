@@ -88,6 +88,8 @@ pub enum Support {
     Baseline,
     /// One current qualification covers the whole shape.
     Verified,
+    /// The caller opted into attempting this one-shot shape without qualification.
+    AllowedUnqualified,
     /// The shape can't run with this connector, profile, or observed provider.
     Unsupported(UnsupportedReason),
     /// Evidence is missing, stale, ambiguous, or out of scope.

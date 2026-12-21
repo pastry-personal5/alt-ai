@@ -333,7 +333,8 @@ impl Connector for Ollama {
             let limits = &turn.profile.profile.limits;
             let has_image = image.is_some();
             if has_image
-                && (!self.reference_profile(&turn.profile, &version, &turn.model)
+                && ((!turn.profile.allow_unqualified_one_shot
+                    && !self.reference_profile(&turn.profile, &version, &turn.model))
                     || endpoint.probe_model(&turn.model).await.vision != Some(true))
             {
                 return Err(Diagnostic::CapabilityUnverified);
