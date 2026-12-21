@@ -6,6 +6,7 @@ Records owner decisions and plan changes for Phase 5.
 
 ## Entries
 
+- 2026-12-21 — The project owner requested publication of the oMLX thinking change. P5-M15 targets `v6.0.0` because the change affects requests that inherited the server's thinking setting. [Release plan](milestone-15-v6-release-overview.md)
 - 2026-12-21 — The project owner requested opt-in thinking for Qwen4 on oMLX. [P5-M14](milestone-14-omlx-thinking-overview.md)
 
 - 2026-12-18 — Completed P5-M13. v5.4.0 was published from commit `9c9c141` with a verified archive. Phase 5 stays open until the owner approves closing it. [Verification record](milestone-13-v5-4-release-overview.md#verification-record)

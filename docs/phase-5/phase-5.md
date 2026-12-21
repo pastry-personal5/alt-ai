@@ -2,7 +2,7 @@
 
 Status: Active
 
-Determine native HEIF and HEIC input support, verify the existing JPEG path, add a qualified local oMLX connector, and release `v5.0.0`, `v5.1.0`, `v5.1.1`, `v5.2.0`, `v5.3.0`, and `v5.4.0`.
+Determine native HEIF and HEIC input support, verify the existing JPEG path, add a qualified local oMLX connector, and release `v5.0.0`, `v5.1.0`, `v5.1.1`, `v5.2.0`, `v5.3.0`, `v5.4.0`, and `v6.0.0`.
 
 ## Exit criteria
 
@@ -102,3 +102,9 @@ Publish the P5-M12 structured output and version rule as `v5.4.0`, a GitHub rele
 Status: Done
 
 Keep Qwen4 thinking off by default and let callers enable it per request. [Overview](milestone-14-omlx-thinking-overview.md) · [Architecture](milestone-14-omlx-thinking-architecture.md)
+
+### P5-M15 — v6.0.0 release
+
+Status: Active
+
+Publish opt-in oMLX thinking as a GitHub release with a verified Cargo archive. [Overview](milestone-15-v6-release-overview.md)

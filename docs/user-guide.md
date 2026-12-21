@@ -311,6 +311,10 @@ Use `Client::check`, [`Client::capabilities`](#inspect-before-sending) and the [
 
 ## API migration
 
+### To 6.0.0
+
+oMLX requests now explicitly disable thinking by default. If your application relied on the server enabling thinking when the option was omitted, set `OmlxOptions::enable_thinking = Some(true)` and pass it in `ProviderOptions::Omlx`. Existing Rust code remains source-compatible. [oMLX example](#configure-omlx)
+
 ### To 5.4.0
 
 Version 5.4.0 has no API changes from v5.3.0. `OutputMode::JsonSchema` is now admitted on oMLX for one-shot text requests with `Qwen4-35B-A3B-oQ6e-mtp`. oMLX and Ollama capabilities now also apply to later releases with the same major version, so a server that reported `ProviderVersion` or `ToolUnavailable` may now be accepted.
