@@ -217,6 +217,9 @@ async fn codex_completes_text_through_connector_and_reuses_worker() {
         let mut peer = launches.recv().await.unwrap();
         peer.initialize("alt-ai/0.172.0 (synthetic; arm64)").await;
         for (thread, effort) in [
+            ("thread-off", "none"),
+            ("thread-minimal", "minimal"),
+            ("thread-max", "max"),
             ("thread-low", "low"),
             ("thread-medium", "medium"),
             ("thread-high", "high"),
@@ -276,6 +279,9 @@ async fn codex_completes_text_through_connector_and_reuses_worker() {
         peer.closed().await;
     });
     for effort in [
+        ReasoningEffort::Off,
+        ReasoningEffort::Minimal,
+        ReasoningEffort::Max,
         ReasoningEffort::Low,
         ReasoningEffort::Medium,
         ReasoningEffort::High,
@@ -2539,8 +2545,9 @@ async fn codex_lists_models_without_the_catalog_or_a_turn() {
         peer.reply(
             &models,
             json!({"data":[{"model":"first","displayName":"First",
-                "supportedReasoningEfforts":[{"reasoningEffort":"low"},{"reasoningEffort":"xhigh"},
-                    {"reasoningEffort":"ultra"}],"defaultReasoningEffort":"ultra"},
+                "supportedReasoningEfforts":[{"reasoningEffort":"none"},{"reasoningEffort":"low"},
+                    {"reasoningEffort":"xhigh"},{"reasoningEffort":"max"},{"reasoningEffort":"ultra"}],
+                    "defaultReasoningEffort":"none"},
                 {"displayName":"malformed"},{"model":"  "},{"model":"bad\u{0000}id"}],"nextCursor":"next"}),
         )
         .await;
@@ -2563,8 +2570,13 @@ async fn codex_lists_models_without_the_catalog_or_a_turn() {
                 model: "first".into(),
                 display_name: Some("First".into()),
                 reasoning: ModelReasoning::Codex {
-                    supported: vec![ReasoningEffort::Low, ReasoningEffort::ExtraHigh],
-                    default: None,
+                    supported: vec![
+                        ReasoningEffort::Off,
+                        ReasoningEffort::Low,
+                        ReasoningEffort::ExtraHigh,
+                        ReasoningEffort::Max
+                    ],
+                    default: Some(ReasoningEffort::Off),
                     display_only: vec!["ultra".into()],
                 },
             },

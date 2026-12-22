@@ -603,6 +603,7 @@ async fn keeps_readiness_and_capability_evidence_scoped() {
         model: Some("untested".into()),
         options: ProviderOptions::Ollama(OllamaOptions {
             think: None,
+            reasoning_effort: None,
             prediction_limit: None,
         }),
         ..Request::text("fixture")

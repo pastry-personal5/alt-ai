@@ -1,8 +1,8 @@
 use crate::{
     Capability, CapabilityStatus, CheckReport, ConnectorConfig, ConnectorId, CredentialResolver,
     DeclarationSource, Diagnostic, Error, FinalStatus, ImageDeclaration, ModelInfo, ModelReasoning,
-    OllamaConfig, OllamaOptions, OutputMode, Part, ProviderOptions, ProviderTimings, Role,
-    StageStatus, UnsupportedReason, Usage,
+    OllamaConfig, OllamaOptions, OllamaReasoningEffort, OutputMode, Part, ProviderOptions,
+    ProviderTimings, Role, StageStatus, UnsupportedReason, Usage,
     connector::{
         Connector, ConnectorCheck, ConnectorEvent, ConnectorEventKind, Exchange, Inspection,
         SessionSetup, Task, Turn,
@@ -183,6 +183,7 @@ struct ModelProbe {
     auth_failed: bool,
     /// Absent when the server lists no capabilities.
     vision: Option<bool>,
+    thinking: Option<Vec<Value>>,
 }
 
 impl ModelProbe {
@@ -198,6 +199,29 @@ fn reports_vision(show: &Value) -> Option<bool> {
     show["capabilities"]
         .as_array()
         .map(|items| items.iter().any(|item| item == "vision"))
+}
+
+fn thinking_values(show: &Value) -> Option<&Vec<Value>> {
+    show["thinking"]["values"].as_array()
+}
+
+fn thinking_value(effort: &OllamaReasoningEffort) -> Value {
+    match effort {
+        OllamaReasoningEffort::Off => json!(false),
+        OllamaReasoningEffort::On => json!(true),
+        OllamaReasoningEffort::Level(level) => json!(level),
+    }
+}
+
+fn verify_thinking(
+    values: Option<&Vec<Value>>,
+    effort: &OllamaReasoningEffort,
+) -> Result<(), Diagnostic> {
+    if values.is_some_and(|values| values.contains(&thinking_value(effort))) {
+        Ok(())
+    } else {
+        Err(Diagnostic::CapabilityUnverified)
+    }
 }
 
 impl Endpoint<'_> {
@@ -235,6 +259,7 @@ impl Endpoint<'_> {
                 {
                     probe.status = StageStatus::Passed;
                     probe.vision = reports_vision(&body);
+                    probe.thinking = thinking_values(&body).cloned();
                 }
             }
             StatusCode::NOT_FOUND if has_model_error(&mut response, self.wire_limit).await => {
@@ -333,11 +358,23 @@ impl Connector for Ollama {
             let limits = &turn.profile.profile.limits;
             let has_image = image.is_some();
             if has_image
-                && ((!turn.profile.allow_unqualified_one_shot
-                    && !self.reference_profile(&turn.profile, &version, &turn.model))
-                    || endpoint.probe_model(&turn.model).await.vision != Some(true))
+                && !turn.profile.allow_unqualified_one_shot
+                && !self.reference_profile(&turn.profile, &version, &turn.model)
             {
                 return Err(Diagnostic::CapabilityUnverified);
+            }
+            let effort = match &turn.request.options {
+                ProviderOptions::Ollama(options) => options.reasoning_effort.as_ref(),
+                _ => None,
+            };
+            if has_image || effort.is_some() {
+                let probe = endpoint.probe_model(&turn.model).await;
+                if has_image && probe.vision != Some(true) {
+                    return Err(Diagnostic::CapabilityUnverified);
+                }
+                if let Some(effort) = effort {
+                    verify_thinking(probe.thinking.as_ref(), effort)?;
+                }
             }
             Ok(Box::new(OllamaExchange {
                 state: ChatState::Ready(endpoint.post("chat", body)),
@@ -440,10 +477,13 @@ fn chat_body(turn: &Turn, image: Option<&[u8]>) -> Result<String, Diagnostic> {
     if let ProviderOptions::Ollama(OllamaOptions {
         think,
         prediction_limit,
+        reasoning_effort,
         ..
-    }) = turn.request.options
+    }) = &turn.request.options
     {
-        if let Some(think) = think {
+        if let Some(effort) = reasoning_effort {
+            body["think"] = thinking_value(effort);
+        } else if let Some(think) = think {
             body["think"] = json!(think);
         }
         if let Some(limit) = prediction_limit {

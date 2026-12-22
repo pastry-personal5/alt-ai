@@ -421,10 +421,13 @@ fn turn_params(turn: &Turn, thread: &Thread) -> Result<Value, Diagnostic> {
     }) = turn.request.options
     {
         params["effort"] = json!(match effort {
+            crate::ReasoningEffort::Off => "none",
+            crate::ReasoningEffort::Minimal => "minimal",
             crate::ReasoningEffort::Low => "low",
             crate::ReasoningEffort::Medium => "medium",
             crate::ReasoningEffort::High => "high",
             crate::ReasoningEffort::ExtraHigh => "xhigh",
+            crate::ReasoningEffort::Max => "max",
         });
     }
     Ok(params)

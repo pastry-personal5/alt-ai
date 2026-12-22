@@ -290,8 +290,15 @@ pub(super) async fn open(
         return Err(Diagnostic::RequestLimit);
     }
     let version = endpoint.version().await?;
-    if warming || preview.is_some() {
+    let effort = match &turn.request.options {
+        ProviderOptions::OllamaLocal(options) => options.reasoning_effort.as_ref(),
+        _ => None,
+    };
+    if warming || preview.is_some() || effort.is_some() {
         let show = endpoint.show(model).await?;
+        if let Some(effort) = effort {
+            verify_thinking(thinking_values(&show), effort)?;
+        }
         if let Some((media_type, _)) = preview
             && !endpoint
                 .qualified_image_types(
@@ -348,15 +355,15 @@ pub(super) fn local_body(turn: &Turn, model: &str, preview: Option<&[u8]>) -> St
     if let Some(preview) = preview {
         messages[0]["images"] = json!([crate::media::base64(preview)]);
     }
-    match turn.request.options {
+    match &turn.request.options {
         ProviderOptions::OllamaWarmup(OllamaWarmupOptions { num_ctx, keep_alive }) => json!({
             "model": format!("{model}:local"), "messages": messages, "stream": false,
             "options": {"num_ctx": num_ctx}, "keep_alive": keep_alive,
         }),
-        ProviderOptions::OllamaLocal(OllamaLocalOptions { num_ctx, keep_alive, think, prediction_limit, temperature }) => json!({
+        ProviderOptions::OllamaLocal(OllamaLocalOptions { num_ctx, keep_alive, think, reasoning_effort, prediction_limit, temperature }) => json!({
             "model": format!("{model}:local"), "messages": messages, "stream": false,
             "options": {"num_ctx": num_ctx, "num_predict": prediction_limit, "temperature": temperature},
-            "keep_alive": keep_alive, "think": think,
+            "keep_alive": keep_alive, "think": reasoning_effort.as_ref().map_or_else(|| json!(think), thinking_value),
         }),
         _ => unreachable!("validated local Ollama request"),
     }.to_string()

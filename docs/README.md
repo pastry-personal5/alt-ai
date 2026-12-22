@@ -67,6 +67,8 @@ Find current support, architecture, and implementation plans here. See [AGENTS.m
 | [P5-M3 v5.0.0 release architecture](archive/phases/phase-5/milestone-03-v5-release-architecture.md) | Candidate, package verification, and GitHub publication sequence. |
 | [Phase 6 plan](phase-6/phase-6.md) | Active phase, scope, and owner approval requirement. |
 | [Phase 6 changelog](phase-6/changelog.md) | Owner decisions and plan changes for Phase 6. |
+| [P6-M1 reasoning effort overview](phase-6/milestone-01-reasoning-effort-overview.md) | Scope and completion checklist for explicit thinking controls. |
+| [P6-M1 reasoning effort architecture](phase-6/milestone-01-reasoning-effort-architecture.md) | Provider options, native controls, and verification. |
 | [Development process](development-process.md) | Phase and milestone status, plan formats, and completion criteria. |
 | [Contribution guide](contribution-guide.md) | Rust setup, Cargo validation, and commit conventions. |
 

@@ -16,12 +16,49 @@ const SCRIPT: &str = r#"
     if [ "$1" = --version ]; then cat version; exit; fi
     test "${QWEN_ALT_AI_LITERAL_INPUT:-}" = 1
     printf '%s\n' "$@" > arguments
+    printf '%s\n' "${QWEN_ALT_AI_REASONING_EFFORT:-}" > reasoning
     cat > prompt
     cat replay
 "#;
 
 fn replay(dirs: &FixtureDirs, records: &[&str]) {
     fs::write(dirs.second.join("replay"), records.join("\n") + "\n").unwrap();
+}
+
+#[tokio::test]
+async fn headless_sends_reasoning_only_to_the_build_that_applies_it() {
+    for version in [BUILD_VERSION, REASONING_BUILD_VERSION] {
+        let dirs = FixtureDirs::new();
+        let profile = profile(&dirs);
+        fs::write(dirs.second.join("version"), version).unwrap();
+        replay(&dirs, &[INIT, TEXT, TEXT_RESULT]);
+        let request = Request {
+            options: crate::ProviderOptions::Qwen(crate::QwenOptions {
+                reasoning_effort: Some(crate::QwenReasoningEffort::Off),
+            }),
+            ..Request::text("fixture")
+        };
+        let outcome = Client::new()
+            .run(profile, request)
+            .await
+            .unwrap()
+            .result()
+            .await;
+        if version == REASONING_BUILD_VERSION {
+            assert_eq!(outcome.status, FinalStatus::Completed, "{outcome:?}");
+            assert_eq!(
+                fs::read_to_string(dirs.second.join("reasoning")).unwrap(),
+                "none\n"
+            );
+        } else {
+            assert!(
+                outcome
+                    .diagnostics
+                    .contains(&Diagnostic::CapabilityUnverified)
+            );
+            assert!(!dirs.second.join("prompt").exists());
+        }
+    }
 }
 
 fn profile(dirs: &FixtureDirs) -> crate::Profile {
@@ -189,7 +226,10 @@ async fn qwen_headless_literal_schema_live() {
 
     let client = Client::new();
     let report = client.check(&profile).await;
-    assert_eq!(report.provider_version.as_deref(), Some(BUILD_VERSION));
+    assert!(matches!(
+        report.provider_version.as_deref(),
+        Some(BUILD_VERSION | REASONING_BUILD_VERSION)
+    ));
     let request = Request {
         output: OutputMode::JsonSchema(json!({
             "type":"object","properties":{"answer":{"type":"string"}},"required":["answer"]

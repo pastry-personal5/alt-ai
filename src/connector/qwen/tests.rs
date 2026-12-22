@@ -75,6 +75,60 @@ fn a_flag_shaped_model_stays_in_the_model_argument() {
 }
 
 #[tokio::test]
+async fn acp_confirms_explicit_reasoning_before_sending_the_prompt() {
+    for confirmed in [true, false] {
+        let dirs = FixtureDirs::new();
+        let init = STARTUP.lines().next().unwrap();
+        let reply = json!({"jsonrpc":"2.0","id":4,"result":{"configOptions":[
+            {"id":"reasoning_effort","currentValue":if confirmed { "none" } else { "low" }}
+        ]}});
+        let script = format!(
+            r#"
+            IFS= read -r request
+            printf '%s\n' '{init}'
+            IFS= read -r request
+            printf '%s\n' '{SESSION}'
+            IFS= read -r request
+            printf '%s\n' "$request" > reasoning
+            printf '%s\n' '{reply}'
+            if IFS= read -r request; then
+                printf '%s\n' "$request" > prompt
+                printf '%s\n' '{{"jsonrpc":"2.0","id":3,"result":{{"stopReason":"end_turn"}}}}'
+            fi
+        "#
+        );
+        let profile = profile(&dirs, ConnectorConfig::Qwen, &executable(&dirs, &script));
+        let request = Request {
+            options: ProviderOptions::Qwen(crate::QwenOptions {
+                reasoning_effort: Some(QwenReasoningEffort::Off),
+            }),
+            ..Request::text("fixture")
+        };
+        let outcome = Client::new()
+            .run(profile, request)
+            .await
+            .unwrap()
+            .result()
+            .await;
+        let config: Value =
+            serde_json::from_slice(&fs::read(dirs.second.join("reasoning")).unwrap()).unwrap();
+        assert_eq!(config["method"], "session/set_config_option");
+        assert_eq!(
+            config["params"],
+            json!({
+                "sessionId":"session","configId":"reasoning_effort","value":"none"
+            })
+        );
+        assert_eq!(
+            outcome.status == FinalStatus::Completed,
+            confirmed,
+            "{outcome:?}"
+        );
+        assert_eq!(dirs.second.join("prompt").exists(), confirmed);
+    }
+}
+
+#[tokio::test]
 async fn acp_bounds_the_encoded_prompt_before_dispatch() {
     let dirs = FixtureDirs::new();
     let init = STARTUP.lines().next().unwrap();

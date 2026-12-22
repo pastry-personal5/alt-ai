@@ -172,10 +172,13 @@ fn effort(value: &Value) -> Option<ReasoningEffort> {
 
 fn effort_name(level: &str) -> Option<ReasoningEffort> {
     Some(match level {
+        "none" => ReasoningEffort::Off,
+        "minimal" => ReasoningEffort::Minimal,
         "low" => ReasoningEffort::Low,
         "medium" => ReasoningEffort::Medium,
         "high" => ReasoningEffort::High,
         "xhigh" => ReasoningEffort::ExtraHigh,
+        "max" => ReasoningEffort::Max,
         _ => return None,
     })
 }

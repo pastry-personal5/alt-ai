@@ -3,8 +3,8 @@
 use super::cli::{ProfileRules, resolve_cli, restrict_cli};
 use crate::{
     Capability, CheckReport, CliConfig, CliPolicy, ConnectorConfig, ConnectorId, DeclarationSource,
-    Diagnostic, Error, FinalStatus, ImageDeclaration, ModelInfo, ModelReasoning, StageStatus,
-    UnsupportedReason,
+    Diagnostic, Error, FinalStatus, ImageDeclaration, ModelInfo, ModelReasoning, ProviderOptions,
+    QwenReasoningEffort, Request, StageStatus, UnsupportedReason,
     connector::cli::{Version, qualifies},
     connector::cli::{account_prompt, joined_prompt},
     connector::{
@@ -30,6 +30,20 @@ pub(super) use headless::{
 };
 
 const PROMPT_ID: u64 = 3;
+
+fn reasoning_effort(request: &Request) -> Option<&'static str> {
+    let ProviderOptions::Qwen(options) = &request.options else {
+        return None;
+    };
+    Some(match options.reasoning_effort? {
+        QwenReasoningEffort::Off => "none",
+        QwenReasoningEffort::Low => "low",
+        QwenReasoningEffort::Medium => "medium",
+        QwenReasoningEffort::High => "high",
+        QwenReasoningEffort::ExtraHigh => "xhigh",
+        QwenReasoningEffort::Max => "max",
+    })
+}
 
 fn environment(profile: &ResolvedProfile) -> Vec<(OsString, OsString)> {
     let (ConnectorConfig::Qwen(cli) | ConnectorConfig::QwenHeadless(cli)) = &profile.profile.config
@@ -78,6 +92,29 @@ fn prompt_frame(session_id: &str, prompt: &str) -> Vec<u8> {
         "jsonrpc":"2.0","id":PROMPT_ID,"method":"session/prompt",
         "params":{"sessionId":session_id,"prompt":[{"type":"text","text":prompt}]}
     }))
+}
+
+async fn set_reasoning_effort(
+    pipe: &mut CliPipe,
+    session_id: &str,
+    effort: &str,
+) -> Result<(), Diagnostic> {
+    let result = request(
+        pipe,
+        4,
+        "session/set_config_option",
+        json!({"sessionId":session_id,"configId":"reasoning_effort","value":effort}),
+    )
+    .await?;
+    if result["configOptions"].as_array().is_some_and(|options| {
+        options
+            .iter()
+            .any(|option| option["id"] == "reasoning_effort" && option["currentValue"] == effort)
+    }) {
+        Ok(())
+    } else {
+        Err(Diagnostic::CapabilityUnverified)
+    }
 }
 
 fn decode(bytes: &[u8]) -> Option<Value> {
@@ -388,6 +425,9 @@ impl Connector for Qwen {
                 // Recorded history must not reach a provider the bare ID can't identify.
                 if turn.native_session.is_some() && !retained_route(&model, ambiguous) {
                     return Err(Diagnostic::ModelUnavailable);
+                }
+                if let Some(effort) = reasoning_effort(&turn.request) {
+                    set_reasoning_effort(&mut pipe, &id, effort).await?;
                 }
                 Ok((id, model))
             }

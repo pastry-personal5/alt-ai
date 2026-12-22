@@ -296,6 +296,7 @@ async fn ollama_images_live() {
             model: Some(qualified.clone()),
             options: ProviderOptions::Ollama(OllamaOptions {
                 think: Some(false),
+                reasoning_effort: None,
                 prediction_limit: Some(24),
             }),
             ..Request::text(
@@ -854,6 +855,7 @@ async fn ollama_webp_live() {
     };
     let options = ProviderOptions::Ollama(OllamaOptions {
         think: Some(false),
+        reasoning_effort: None,
         prediction_limit: Some(24),
     });
     let client = Client::new();

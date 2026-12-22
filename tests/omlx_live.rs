@@ -137,6 +137,11 @@ async fn reference_omlx_thinking_toggle() {
             false,
         ),
         ("explicit off", thinking_options(false), false),
+        (
+            "off effort overrides enabled thinking",
+            effort_options(true, OmlxReasoningEffort::Off),
+            false,
+        ),
         ("opt-in", thinking_options(true), true),
         ("low", effort_options(true, OmlxReasoningEffort::Low), true),
         (

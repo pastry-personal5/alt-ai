@@ -18,6 +18,27 @@ Configure alt-ai in a Rust application, submit a text request, and handle stream
 
 See the [support matrix](phase-1/evidence/README.md) for qualification and tested versions and the [product scope](product-scope.md) for the reference platform.
 
+## Set reasoning effort
+
+Set `reasoning_effort` on the options for your connector and assign the options to `Request::options`. `Off` asks the selected model to disable thinking. Omit the setting to use the connector's default.
+
+| Backend | How to select effort |
+|---|---|
+| Codex | Set `CodexOptions::reasoning_effort` to `Off`, `Minimal`, `Low`, `Medium`, `High`, `ExtraHigh`, or `Max`, as advertised by `list_models`. Off sends `none` to App Server. [Codex App Server](https://learn.chatgpt.com/docs/app-server) |
+| Claude Code | Set `ClaudeOptions::reasoning_effort` to the model's advertised `Low`, `Medium`, `High`, `ExtraHigh`, or `Max`. `Off` uses Claude Code's extended-thinking switch. Always-thinking models and some third-party routes can still think. [Claude Code thinking controls](https://code.claude.com/docs/en/model-config#extended-thinking) |
+| Qwen Code ACP and headless | Set `QwenOptions::reasoning_effort` to `Off` or a level supported by the selected model. ACP requires a CLI that supports the `reasoning_effort` session option and checks the returned selection. Headless requires the `0.28.4-alt-ai-literal.2` build for explicit effort. Qwen Code maps the setting through the configured provider. Its OpenAI Responses adapter can defer to the endpoint's default when Qwen thinking is off. [Qwen model providers](https://qwenlm.github.io/qwen-code-docs/en/users/configuration/model-providers/) |
+| Ollama chat and local-only | Set `OllamaOptions::reasoning_effort` or `OllamaLocalOptions::reasoning_effort` to `Off`, `On`, or an exact model level such as `OllamaReasoningEffort::Level("medium".into())`. Explicit settings require a corresponding value in `/api/show` thinking metadata. This avoids fallback to a default or to the lowest level on models such as GPT-OSS. The legacy `think` field applies when effort is omitted. [Ollama thinking controls](https://docs.ollama.com/capabilities/thinking) |
+| oMLX | For Qwen4, set `OmlxOptions::reasoning_effort` to `Off`, `Low`, `High`, or `ExtraHigh`. Off overrides the thinking toggle and a positive level opts in when the toggle is omitted. An explicitly false toggle disables thinking. For models that expose a boolean switch, use `enable_thinking`. [Qwen4 thinking controls](https://github.com/jundot/omlx/issues/6038) |
+
+```rust
+use alt_ai::{CodexOptions, ProviderOptions, ReasoningEffort, Request};
+
+let mut options = CodexOptions::default();
+options.reasoning_effort = Some(ReasoningEffort::Off);
+let mut request = Request::text("Summarize this in one sentence.");
+request.options = ProviderOptions::Codex(options);
+```
+
 ## Relax one-shot qualification
 
 By default, optional capability requests require scoped evidence. To allow an application to attempt implemented one-shot image or schema request paths on Codex, Claude Code, Ollama, or oMLX when exact qualification is missing, create the client with `Client::new().allow_unqualified_one_shot()` or call the method on a credentialed client. `CapabilityReport::support` returns `Support::AllowedUnqualified` for an admitted shape without verified evidence. The model must be available, local image paths require a vision declaration, and the connector still validates requests and completed replies. Native sessions and tool policies continue using their existing qualification rules. The provider-specific qualification descriptions below refer to strict clients. [Policy](archive/phases/phase-5/milestone-16-relaxed-one-shot-overview.md)
@@ -30,7 +51,7 @@ Use `Client::list_models` to discover model IDs, then set `Profile::model` or ov
 
 alt-ai explicitly requests that oMLX turn thinking off by default. With `Qwen4-35B-A3B-oQ6e-mtp`, set `enable_thinking = Some(true)` to opt in for one request. The selected model's chat template controls support. When oMLX streams reasoning, alt-ai reports it as `Event::Progress` and delivers the answer as text.
 
-For Qwen4, set `OmlxOptions::reasoning_effort` to Low, High, or ExtraHigh. With thinking off, an explicit effort sends Qwen4’s native `off` value to override an effort from the preset.
+Use `OmlxReasoningEffort::Off` to override a Qwen4 preset's effort. See [reasoning effort](#set-reasoning-effort) for the available levels.
 
 ```rust
 use alt_ai::{OmlxOptions, ProviderOptions, Request};
@@ -171,7 +192,7 @@ Configure a model in Qwen Code using the same account that will run your applica
 
 Use `check()` to verify that ACP initializes. Authentication, model and inference readiness, and tool availability remain `Unknown`. On submission, the connector verifies the session's effective model and approval mode. It joins user-role text messages with a blank line and rejects a leading slash command. Read the [Qwen tool warning](#security-warnings) before submitting prompts.
 
-The Qwen headless profile uses `ConnectorConfig::QwenHeadless` for isolated one-shot text or schema results. It uses Qwen's own login, requires an empty tool allowlist and disables recording. Build the separate `0.28.4-alt-ai-literal.1` executable from the reference macOS arm64 portable distribution and point `CliConfig::executable` at its `bin/qwen` launcher. The connector withholds prompts when the build check fails. Follow the [qualification record](phase-1/evidence/qwen-code.md#headless-fallback-evaluation) for acceptance evidence.
+The Qwen headless profile uses `ConnectorConfig::QwenHeadless` for isolated one-shot text or schema results. It uses Qwen's own login, requires an empty tool allowlist and disables recording. Build the separate `0.28.4-alt-ai-literal.2` executable from the reference macOS arm64 portable distribution and point `CliConfig::executable` at its `bin/qwen` launcher. The prior `0.28.4-alt-ai-literal.1` build supports requests that omit effort. The connector withholds prompts when the build check fails. Follow the [qualification record](phase-1/evidence/qwen-code.md#headless-fallback-evaluation) for acceptance evidence.
 
 ```sh
 python3 scripts/build-qwen-literal.py /path/to/qwen-code-0.28.4 /path/to/new-qwen-literal
@@ -242,11 +263,11 @@ async fn claude_request(
 
 | Connector | Models | Reasoning levels | Live-tested |
 |---|---|---|---|
-| Codex | App Server `model/list` | `ModelReasoning::Codex`. The `display_only` field contains reported levels such as `max` and `ultra` that have no selectable variant. | Codex 0.172.0 and 0.178.0 |
+| Codex | App Server `model/list` | `ModelReasoning::Codex`. The `display_only` field contains reported levels such as `ultra` that have no selectable variant. | Codex 0.172.0 and 0.178.0 |
 | Claude Code | The CLI's `initialize` response supplies model IDs and aliases. alt-ai skips the `default` picker entry. | `ModelReasoning::Claude`. An empty `supported` list means the response supplied no effort choices that alt-ai can select. | [Claude Code 2.1.348](phase-1/evidence/claude-code.md#model-listing) |
-| Qwen Code ACP | `availableModels` from a new ACP session, as bare model IDs. IDs with a provider suffix other than `(openai-responses)` are left out, because the connector can't select them. If the list is empty, check that the Qwen configuration defines its models under `openai-responses`. | `Unreported`. The connector exposes no reasoning option. | Qwen Code 0.29.4 |
-| oMLX | `/v1/models` | `Unreported`. Off by default. Set `enable_thinking = Some(true)` in `ProviderOptions::Omlx` to opt in. | oMLX 0.8.5, and later `0.x` |
-| Ollama | `/api/tags` | `Unreported`. Use `think` in `ProviderOptions::Ollama`. | Ollama 0.40.3, and later `0.x` |
+| Qwen Code ACP | `availableModels` from a new ACP session, as bare model IDs. IDs with a provider suffix other than `(openai-responses)` are left out, because the connector can't select them. If the list is empty, check that the Qwen configuration defines its models under `openai-responses`. | `Unreported`. Set effort through `QwenOptions` on ACP builds that support it. | Qwen Code 0.29.4 |
+| oMLX | `/v1/models` | `Unreported`. Use `OmlxOptions` to opt in or set a Qwen4 effort. | oMLX 0.8.5, and later `0.x` |
+| Ollama | `/api/tags` | `Unreported`. See the selected model’s `/api/show` thinking metadata. | Ollama 0.40.3, and later `0.x` |
 
 Qwen headless and local-only Ollama profiles return `Error::ModelListUnavailable`. A failed discovery call or startup timeout can also return that error. See [troubleshooting](troubleshooting-guide.md#readiness-and-configuration).
 
@@ -312,7 +333,6 @@ Use `Client::check`, [`Client::capabilities`](#inspect-before-sending) and the [
 
 - For one-shot requests, include the context the turn needs. Ollama and oMLX accept ordered system, user and assistant messages. The CLI profiles take user-role input. Native session handles last for the lifetime of their client and its clones.
 - Set the model through `Request::model` and generation settings through the matching `ProviderOptions` variant. Use the model ID expected by the connector. Options for a different provider return `InvalidRequest`. Profile `Limits` bound admission, time, and data sizes. The wall, stop, and cleanup budgets in `RequestLimits` must fit within the profile ceilings.
-- To set Claude effort explicitly, assign `Some(ClaudeReasoningEffort::Low)` to `ClaudeOptions::reasoning_effort` and wrap the settings in `ProviderOptions::Claude`. Omission uses the provider default. Ollama chat distinguishes omitted thinking from `Some(false)` and `Some(true)`.
 - The caller handles rate-limit retry scheduling. Check for provider work or side effects before retrying an `Uncertain` outcome. Inspect diagnostics even on `Completed`, since a denied tool can leave the answer missing information.
 
 ## API migration

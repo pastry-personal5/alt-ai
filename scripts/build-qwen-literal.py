@@ -9,7 +9,7 @@ import shutil
 import tempfile
 
 
-VERSION = "0.28.4-alt-ai-literal.1"
+VERSION = "0.28.4-alt-ai-literal.2"
 CHUNK = Path("lib/chunks/chunk-ZAUIGOGA.js")
 SOURCE_HASH = "d15fe8bf20c5ee7946610d110eb42a446630dbd3b68cb62d01231a4e42a83f8d"
 LAUNCHER_HASH = "1461b5ef9149b86e58ea22ddb9cc0616679437f9ff0011cf7c3c102f94568abf"
@@ -18,6 +18,32 @@ LITERAL = (
     b'let initialPartList=process.env.QWEN_ALT_AI_LITERAL_INPUT==="1"?'
     b"[{text:input}]:extractPartsFromUserMessage(options.userMessage);"
 )
+HEADLESS_ENTRY = b"return promptIdContext.run(prompt_id,async()=>{let adapter;"
+REASONING_IMPORT = b'''import {
+    applyReasoningSelection,
+    clearReasoningRequestOverrides,
+    getConfiguredModelReasoning,
+    getGptReasoningOverrideState,
+    isReasoningSelectionSupported,
+    parseReasoningSelection
+} from "./chunk-RZHZV5B2.js";
+'''
+REASONING_OVERRIDE = b'''return promptIdContext.run(prompt_id,async()=>{
+    const requestedEffort = process.env.QWEN_ALT_AI_REASONING_EFFORT;
+    if (process.env.QWEN_ALT_AI_LITERAL_INPUT === "1" && requestedEffort) {
+        const selection = parseReasoningSelection(requestedEffort);
+        const generation = config.getContentGeneratorConfig();
+        const model = generation?.model;
+        const reasoning = getConfiguredModelReasoning(config);
+        if (!generation || !selection || selection === "default" ||
+            !isReasoningSelectionSupported(model, selection, generation.thinkingMandatory, reasoning) ||
+            (selection !== "none" && getGptReasoningOverrideState(generation, reasoning)?.blocksTierChange)) {
+            throw new Error("Requested reasoning effort is unavailable for the selected model");
+        }
+        clearReasoningRequestOverrides(generation, config);
+        applyReasoningSelection(config, selection);
+    }
+    let adapter;'''
 LAUNCHER = Path("bin/qwen")
 EXEC = b'QWEN_CODE_LAUNCHER_PATH="$ROOT/bin/qwen" exec '
 
@@ -31,7 +57,8 @@ def build(source, output):
     if (manifest.get("version"), manifest.get("target")) != ("0.28.4", "darwin-arm64"):
         raise ValueError("expected the Qwen Code 0.28.4 darwin-arm64 distribution")
     chunk = (source / CHUNK).read_bytes()
-    if sha256(chunk) != SOURCE_HASH or chunk.count(ORIGINAL) != 1:
+    if (sha256(chunk) != SOURCE_HASH or chunk.count(ORIGINAL) != 1
+            or chunk.count(HEADLESS_ENTRY) != 1):
         raise ValueError("Qwen headless bundle differs from the reviewed source")
     launcher = (source / LAUNCHER).read_bytes()
     if sha256(launcher) != LAUNCHER_HASH or launcher.count(EXEC) != 1:
@@ -41,7 +68,9 @@ def build(source, output):
     if output.is_relative_to(source):
         raise ValueError("build outside the source distribution")
 
-    patched_chunk = chunk.replace(ORIGINAL, LITERAL, 1)
+    patched_chunk = REASONING_IMPORT + chunk.replace(ORIGINAL, LITERAL, 1).replace(
+        HEADLESS_ENTRY, REASONING_OVERRIDE, 1
+    )
     chunk_hash = sha256(patched_chunk)
     launcher_check = f'''if [ "${{QWEN_ALT_AI_LITERAL_INPUT:-}}" = 1 ] || {{ [ "$#" -eq 1 ] && [ "$1" = --version ]; }}; then
     digest="$(/usr/bin/shasum -a 256 "$ROOT/{CHUNK}")"

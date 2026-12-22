@@ -135,6 +135,10 @@ pub enum OutputMode {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum ReasoningEffort {
+    /// Disable reasoning on models that accept the native `none` level.
+    Off,
+    /// Minimal effort, where supported.
+    Minimal,
     /// Low effort.
     Low,
     /// Medium effort.
@@ -143,12 +147,16 @@ pub enum ReasoningEffort {
     High,
     /// Extra-high effort.
     ExtraHigh,
+    /// Maximum effort, where supported.
+    Max,
 }
 
 /// Reasoning effort selected for a Claude Code turn.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum ClaudeReasoningEffort {
+    /// Disable extended thinking on models and providers that allow it.
+    Off,
     /// Low effort.
     Low,
     /// Medium effort.
@@ -168,6 +176,8 @@ pub enum ProviderOptions {
     /// Use profile defaults.
     #[default]
     Default,
+    /// Qwen Code settings for ACP or headless.
+    Qwen(QwenOptions),
     /// Claude Code settings.
     Claude(ClaudeOptions),
     /// Codex settings.
@@ -186,6 +196,7 @@ impl ProviderOptions {
     pub(crate) fn provider(&self) -> Option<Provider> {
         match self {
             Self::Default => None,
+            Self::Qwen(_) => Some(Provider::Qwen),
             Self::Claude(_) => Some(Provider::Claude),
             Self::Codex(_) => Some(Provider::Codex),
             Self::Omlx(_) => Some(Provider::Omlx),
@@ -194,6 +205,32 @@ impl ProviderOptions {
             }
         }
     }
+}
+
+/// Reasoning selection for Qwen Code.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum QwenReasoningEffort {
+    /// Disable thinking.
+    Off,
+    /// Low effort.
+    Low,
+    /// Medium effort.
+    Medium,
+    /// High effort.
+    High,
+    /// Extra-high effort.
+    ExtraHigh,
+    /// Maximum effort.
+    Max,
+}
+
+/// Generation settings for a Qwen Code turn.
+#[derive(Clone, Debug, Default, PartialEq)]
+#[non_exhaustive]
+pub struct QwenOptions {
+    /// Reasoning selection for this turn. Omission uses the configured default.
+    pub reasoning_effort: Option<QwenReasoningEffort>,
 }
 
 /// Generation settings for a Codex turn.
@@ -218,14 +255,31 @@ pub struct ClaudeOptions {
 pub struct OllamaOptions {
     /// Whether to request thinking.
     pub think: Option<bool>,
+    /// Explicit thinking selection. Takes precedence over `think`.
+    pub reasoning_effort: Option<OllamaReasoningEffort>,
     /// Maximum number of predicted tokens.
     pub prediction_limit: Option<u32>,
+}
+
+/// Thinking selection for a model that reports its controls through Ollama.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum OllamaReasoningEffort {
+    /// Disable thinking.
+    Off,
+    /// Enable thinking using the model's ungraded on setting.
+    On,
+    /// Select an exact level advertised by the model, such as `low`, `medium`,
+    /// or `high`.
+    Level(String),
 }
 
 /// Native reasoning levels for Qwen4 on oMLX.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum OmlxReasoningEffort {
+    /// Disable thinking and override the Qwen4 preset's effort.
+    Off,
     /// Low effort.
     Low,
     /// High effort.
@@ -238,11 +292,11 @@ pub enum OmlxReasoningEffort {
 #[derive(Clone, Debug, Default, PartialEq)]
 #[non_exhaustive]
 pub struct OmlxOptions {
-    /// Set to `Some(true)` to enable thinking for this turn. Defaults to off.
+    /// Set to `Some(true)` to enable thinking for this turn without a named level.
     /// The selected model's chat template controls support.
     pub enable_thinking: Option<bool>,
-    /// Qwen4 reasoning level when thinking is enabled. Setting a level while
-    /// thinking is off sends the native oMLX `off` value, overriding preset defaults.
+    /// Explicit Qwen4 reasoning selection. A positive level enables thinking if
+    /// the toggle is omitted. An explicit false toggle turns thinking off.
     pub reasoning_effort: Option<OmlxReasoningEffort>,
 }
 
@@ -256,6 +310,8 @@ pub struct OllamaLocalOptions {
     pub keep_alive: i64,
     /// Whether to request thinking.
     pub think: bool,
+    /// Explicit thinking selection. Takes precedence over `think`.
+    pub reasoning_effort: Option<OllamaReasoningEffort>,
     /// Maximum number of predicted tokens.
     pub prediction_limit: u32,
     /// Finite nonnegative sampling temperature.
@@ -275,6 +331,7 @@ impl OllamaLocalOptions {
             num_ctx,
             keep_alive,
             think,
+            reasoning_effort: None,
             prediction_limit,
             temperature,
         }
@@ -388,7 +445,7 @@ pub enum ModelReasoning {
         supported: Vec<ReasoningEffort>,
         /// The provider's default level, when it is one of `supported`.
         default: Option<ReasoningEffort>,
-        /// Reported levels without a selectable variant, such as `max` and `ultra`.
+        /// Reported levels without a selectable variant, such as `ultra`.
         display_only: Vec<String>,
     },
     /// Levels for [`ClaudeOptions::reasoning_effort`]. Empty when the model takes no effort setting.

@@ -74,6 +74,7 @@ fn projects_each_claude_effort_and_keeps_omission() {
     };
     for (reasoning_effort, expected) in [
         (None, None),
+        (Some(ClaudeReasoningEffort::Off), None),
         (Some(ClaudeReasoningEffort::Low), Some("low")),
         (Some(ClaudeReasoningEffort::Medium), Some("medium")),
         (Some(ClaudeReasoningEffort::High), Some("high")),
@@ -85,6 +86,14 @@ fn projects_each_claude_effort_and_keeps_omission() {
             ..Request::text("synthetic")
         };
         let args = arguments("--fixture", config, &json!({}), &request, "text");
+        let env = turn_environment(&request);
+        assert_eq!(
+            env.iter()
+                .find(|(name, _)| name == "MAX_THINKING_TOKENS")
+                .map(|(_, value)| value.as_os_str()),
+            (reasoning_effort == Some(ClaudeReasoningEffort::Off))
+                .then(|| std::ffi::OsStr::new("0")),
+        );
         assert!(args.iter().any(|arg| arg == "--model=--fixture"));
         assert_eq!(
             args.windows(2)

@@ -101,13 +101,16 @@ fn arguments(
     }) = &request.options
     {
         let effort = match effort {
-            ClaudeReasoningEffort::Low => "low",
-            ClaudeReasoningEffort::Medium => "medium",
-            ClaudeReasoningEffort::High => "high",
-            ClaudeReasoningEffort::ExtraHigh => "xhigh",
-            ClaudeReasoningEffort::Max => "max",
+            ClaudeReasoningEffort::Off => None,
+            ClaudeReasoningEffort::Low => Some("low"),
+            ClaudeReasoningEffort::Medium => Some("medium"),
+            ClaudeReasoningEffort::High => Some("high"),
+            ClaudeReasoningEffort::ExtraHigh => Some("xhigh"),
+            ClaudeReasoningEffort::Max => Some("max"),
         };
-        arguments.extend(["--effort", effort]);
+        if let Some(effort) = effort {
+            arguments.extend(["--effort", effort]);
+        }
     }
     arguments.into_iter().map(Into::into).collect()
 }
@@ -434,7 +437,7 @@ async fn open_print(turn: Turn, settings: &Value) -> Result<Box<dyn Exchange>, D
     }
     let prompt = prompt(config, &turn.request, limits.request_bytes)
         .map_err(|_| Diagnostic::TransportFailed)?;
-    let mut environment = environment();
+    let mut environment = turn_environment(&turn.request);
     let literal_mentions = !config.managed_tools && prompt.contains('@');
     let schema = matches!(turn.request.output, OutputMode::JsonSchema(_));
     if schema || literal_mentions {
@@ -465,6 +468,19 @@ async fn open_print(turn: Turn, settings: &Value) -> Result<Box<dyn Exchange>, D
     )
     .map_err(|_| Diagnostic::TransportFailed)?;
     Ok(Box::new(ClaudeExchange::new(pipe, turn, prompt, cleanup)))
+}
+
+fn turn_environment(request: &Request) -> Vec<(OsString, OsString)> {
+    let mut env = environment();
+    if matches!(
+        request.options,
+        ProviderOptions::Claude(ClaudeOptions {
+            reasoning_effort: Some(ClaudeReasoningEffort::Off),
+        })
+    ) {
+        env.push(("MAX_THINKING_TOKENS".into(), "0".into()));
+    }
+    env
 }
 
 struct ClaudeExchange {

@@ -198,6 +198,7 @@ async fn sends_history_options_and_streams_with_or_without_a_reader() {
                 options: if read {
                     ProviderOptions::Ollama(OllamaOptions {
                         think: Some(false),
+                        reasoning_effort: None,
                         prediction_limit: Some(8),
                     })
                 } else {
@@ -1883,6 +1884,7 @@ fn local_request() -> Request {
         num_ctx: 8192,
         keep_alive: -1,
         think: false,
+        reasoning_effort: None,
         prediction_limit: 300,
         temperature: 0.2,
     });
@@ -1927,6 +1929,89 @@ async fn local_outcome(profile: Profile, request: Request) -> crate::Outcome {
         .unwrap()
         .result()
         .await
+}
+
+#[tokio::test]
+async fn explicit_thinking_uses_the_selected_models_advertised_controls() {
+    for local in [false, true] {
+        for (effort, values, expected) in [
+            (
+                OllamaReasoningEffort::Off,
+                json!([true, false]),
+                Some(json!(false)),
+            ),
+            (
+                OllamaReasoningEffort::Level("medium".into()),
+                json!(["low", "medium", "high"]),
+                Some(json!("medium")),
+            ),
+            (
+                OllamaReasoningEffort::Off,
+                json!(["low", "medium", "high"]),
+                None,
+            ),
+        ] {
+            let (listener, profile) = if local {
+                local_peer().await
+            } else {
+                peer().await
+            };
+            let model = if local {
+                format!("{LOCAL_MODEL}:local")
+            } else {
+                profile.model.clone()
+            };
+            let prefix = if local { "" } else { "/proxy" };
+            let server = async {
+                let mut socket = accept(&listener).await;
+                assert_eq!(
+                    socket.call().await.unwrap().line,
+                    format!("GET {prefix}/api/version HTTP/1.1")
+                );
+                socket.reply(200, VERSION).await;
+                let show = socket.call().await.unwrap();
+                assert_eq!(show.line, format!("POST {prefix}/api/show HTTP/1.1"));
+                assert_eq!(show.json()["model"], model);
+                socket
+                    .reply(200, &json!({"thinking":{"values":values}}).to_string())
+                    .await;
+                if let Some(expected) = &expected {
+                    let chat = socket.call().await.unwrap();
+                    assert_eq!(chat.line, format!("POST {prefix}/api/chat HTTP/1.1"));
+                    assert_eq!(&chat.json()["think"], expected);
+                    let reply = json!({"done":true,"done_reason":"stop","model":model,
+                        "message":{"role":"assistant","content":"orchid"}});
+                    socket.reply(200, &format!("{reply}\n")).await;
+                }
+            };
+            let mut request = local_request();
+            let ProviderOptions::OllamaLocal(options) = &mut request.options else {
+                unreachable!()
+            };
+            if local {
+                options.reasoning_effort = Some(effort);
+            } else {
+                request.options = ProviderOptions::Ollama(OllamaOptions {
+                    reasoning_effort: Some(effort),
+                    ..OllamaOptions::default()
+                });
+            }
+            let (_, outcome) = timeout(TEST_TIMEOUT, async {
+                tokio::join!(server, local_outcome(profile, request))
+            })
+            .await
+            .unwrap();
+            if expected.is_some() {
+                assert_eq!(outcome.status, FinalStatus::Completed, "{outcome:?}");
+            } else {
+                assert!(
+                    outcome
+                        .diagnostics
+                        .contains(&Diagnostic::CapabilityUnverified)
+                );
+            }
+        }
+    }
 }
 
 #[test]

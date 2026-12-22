@@ -1,6 +1,6 @@
 //! Qwen Code one-shot headless exchange for the GU profile.
 
-use super::{PROFILE_RULES, environment, launch, resolve_config};
+use super::{PROFILE_RULES, environment, launch, reasoning_effort, resolve_config};
 use crate::{
     Capability, CheckReport, CliConfig, ConnectorId, Diagnostic, Error, FinalStatus, OutputMode,
     Request, StageStatus, Support, UnknownReason, UnsupportedReason,
@@ -18,6 +18,7 @@ use std::{collections::VecDeque, ffi::OsString, time::Duration};
 
 const VERSION: &str = "0.28.4";
 const BUILD_VERSION: &str = "0.28.4-alt-ai-literal.1";
+const REASONING_BUILD_VERSION: &str = "0.28.4-alt-ai-literal.2";
 const MODEL: &str = "qwen3.6:35b-a3b";
 const SCHEMA_TOOL: &str = "structured_output";
 
@@ -46,7 +47,7 @@ pub(crate) fn headless_restriction(shape: &TurnShape, report: &CheckReport) -> O
         return Some(Support::Unsupported(UnsupportedReason::NoConnectorPath));
     }
     match report.provider_version.as_deref() {
-        Some(BUILD_VERSION) => None,
+        Some(BUILD_VERSION | REASONING_BUILD_VERSION) => None,
         Some(_) => Some(Support::Unsupported(UnsupportedReason::ProviderVersion)),
         None => Some(Support::Unknown(UnknownReason::ObservationFailed)),
     }
@@ -67,6 +68,15 @@ fn prompt(request: &Request, limit: usize) -> Result<String, Error> {
 fn literal_environment(profile: &ResolvedProfile) -> Vec<(OsString, OsString)> {
     let mut environment = environment(profile);
     environment.push(("QWEN_ALT_AI_LITERAL_INPUT".into(), "1".into()));
+    environment
+}
+
+fn turn_environment(profile: &ResolvedProfile, effort: Option<&str>) -> Vec<(OsString, OsString)> {
+    let mut environment = literal_environment(profile);
+    environment.push((
+        "QWEN_ALT_AI_REASONING_EFFORT".into(),
+        effort.unwrap_or_default().into(),
+    ));
     environment
 }
 
@@ -116,17 +126,22 @@ impl Connector for Headless {
     fn check<'a>(&'a self, profile: &'a ResolvedProfile) -> Task<'a, ConnectorCheck> {
         Box::pin(async move {
             let provider_version = build_version(profile).await;
-            let supported = provider_version.as_deref() == Some(BUILD_VERSION);
-            let evidence = if supported && profile.profile.model == MODEL {
-                vec![CapabilityEvidence::verified(
-                    profile,
-                    BUILD_VERSION,
-                    Mode::OneShot,
-                    &[Capability::StructuredOutput],
-                )]
-            } else {
-                Vec::new()
-            };
+            let qualified = provider_version
+                .as_deref()
+                .filter(|version| matches!(*version, BUILD_VERSION | REASONING_BUILD_VERSION));
+            let supported = qualified.is_some();
+            let evidence = qualified
+                .filter(|_| profile.profile.model == MODEL)
+                .map(|version| {
+                    CapabilityEvidence::verified(
+                        profile,
+                        version,
+                        Mode::OneShot,
+                        &[Capability::StructuredOutput],
+                    )
+                })
+                .into_iter()
+                .collect();
             ConnectorCheck {
                 report: CheckReport {
                     provider_version,
@@ -156,8 +171,14 @@ impl Connector for Headless {
             }
             let prompt = prompt(&turn.request, limits.request_bytes)
                 .map_err(|_| Diagnostic::TransportFailed)?;
-            if build_version(profile).await.as_deref() != Some(BUILD_VERSION) {
+            let version = build_version(profile).await;
+            let version = version.as_deref();
+            if !matches!(version, Some(BUILD_VERSION | REASONING_BUILD_VERSION)) {
                 return Err(Diagnostic::ToolUnavailable);
+            }
+            let effort = reasoning_effort(&turn.request);
+            if effort.is_some() && version != Some(REASONING_BUILD_VERSION) {
+                return Err(Diagnostic::CapabilityUnverified);
             }
             if matches!(turn.request.output, OutputMode::JsonSchema(_)) && turn.model != MODEL {
                 return Err(Diagnostic::CapabilityUnverified);
@@ -169,7 +190,7 @@ impl Connector for Headless {
                 * 3
                 / 4;
             let pipe = CliPipe::spawn(
-                launch(profile, &literal_environment(profile)),
+                launch(profile, &turn_environment(profile, effort)),
                 &arguments(&turn.request, &turn.model),
             )
             .map_err(|_| Diagnostic::TransportFailed)?;

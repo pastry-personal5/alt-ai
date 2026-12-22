@@ -507,7 +507,7 @@ async fn reply(status: u16, extra: &str, body: String, record_limit: Option<usiz
 #[tokio::test]
 async fn thinking_is_opt_in() {
     let (listener, profile) = fixture(false).await;
-    use OmlxReasoningEffort::{ExtraHigh, High, Low};
+    use OmlxReasoningEffort::{ExtraHigh, High, Low, Off};
 
     let cases = [
         (ProviderOptions::Default, false, None),
@@ -516,7 +516,9 @@ async fn thinking_is_opt_in() {
     .into_iter()
     .chain(
         [
-            (None, Some(Low), false, Some("off")),
+            (None, Some(Low), true, Some("low")),
+            (None, Some(Off), false, Some("off")),
+            (Some(true), Some(Off), false, Some("off")),
             (Some(false), None, false, None),
             (Some(false), Some(ExtraHigh), false, Some("off")),
             (Some(true), None, true, None),

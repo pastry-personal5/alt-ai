@@ -394,10 +394,12 @@ fn chat_body(turn: &Turn, limit: usize) -> Result<String, Diagnostic> {
         })
         .collect::<Result<Vec<_>, _>>()?;
     let (enable_thinking, effort) = match &turn.request.options {
-        ProviderOptions::Omlx(options) => (
-            options.enable_thinking.unwrap_or(false),
-            options.reasoning_effort,
-        ),
+        ProviderOptions::Omlx(options) => {
+            let effort = options.reasoning_effort;
+            let enabled = effort != Some(OmlxReasoningEffort::Off)
+                && options.enable_thinking.unwrap_or(effort.is_some());
+            (enabled, effort)
+        }
         _ => (false, None),
     };
     let mut body = json!({
@@ -411,6 +413,7 @@ fn chat_body(turn: &Turn, limit: usize) -> Result<String, Diagnostic> {
     if let Some(effort) = effort {
         body["reasoning_effort"] = json!(match (enable_thinking, effort) {
             (false, _) => "off",
+            (true, OmlxReasoningEffort::Off) => "off",
             (true, OmlxReasoningEffort::Low) => "low",
             (true, OmlxReasoningEffort::High) => "high",
             (true, OmlxReasoningEffort::ExtraHigh) => "xhigh",
