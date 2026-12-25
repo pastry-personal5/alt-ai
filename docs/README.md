@@ -70,6 +70,9 @@ Find current support, architecture, and implementation plans here. See [AGENTS.m
 | [Phase 6 changelog](phase-6/changelog.md) | Owner decisions and plan changes for Phase 6. |
 | [P6-M1 reasoning effort overview](phase-6/milestone-01-reasoning-effort-overview.md) | Scope and completion checklist for explicit thinking controls. |
 | [P6-M1 reasoning effort architecture](phase-6/milestone-01-reasoning-effort-architecture.md) | Provider options, native controls, and verification. |
+| [P6-M2 oMLX application readiness overview](phase-6/milestone-02-omlx-app-readiness-overview.md) | Findings, scope, owner decisions, and completion checklist. |
+| [P6-M2 oMLX application readiness architecture](phase-6/milestone-02-omlx-app-readiness-architecture.md) | Control replies, diagnostics, generation settings, warm-up, and buddi handoff. |
+| [P6-M2 oMLX application readiness execution plan](phase-6/milestone-02-omlx-app-readiness-execution-plan.md) | Ordered test-first tasks and stop conditions. |
 | [Development process](development-process.md) | Phase and milestone status, plan formats, and completion criteria. |
 | [Contribution guide](contribution-guide.md) | Rust setup, Cargo validation, and commit conventions. |
 
