@@ -42,7 +42,7 @@ fn reference_profile(model: String) -> Profile {
 }
 
 #[tokio::test]
-#[ignore = "requires a caller-managed oMLX 0.8.5 server and a chat model"]
+#[ignore = "requires a caller-managed oMLX server and a chat model"]
 async fn reference_omlx_connector() {
     let model =
         std::env::var("ALT_AI_OMLX_MODEL").expect("set ALT_AI_OMLX_MODEL to an advertised chat ID");
@@ -57,7 +57,8 @@ async fn reference_omlx_connector() {
             .any(|entry| entry.model == model)
     );
     let report = client.capabilities(&profile, Some(&model)).await.unwrap();
-    assert_eq!(report.check.provider_version.as_deref(), Some("0.8.5"));
+    let version = report.check.provider_version.as_deref();
+    println!("oMLX version {}", version.expect("reported version"));
     assert_eq!(report.check.authentication, StageStatus::Passed);
     assert_eq!(report.check.model, StageStatus::Passed);
     assert_eq!(report.check.inference, StageStatus::Unknown);
@@ -117,7 +118,7 @@ async fn reference_omlx_connector() {
 }
 
 #[tokio::test]
-#[ignore = "requires the reference oMLX 0.8.5 Qwen vision model"]
+#[ignore = "requires the reference oMLX Qwen vision model"]
 async fn reference_omlx_thinking_toggle() {
     let model =
         std::env::var("ALT_AI_OMLX_MODEL").unwrap_or_else(|_| "Qwen4-35B-A3B-oQ6e-mtp".into());
@@ -189,7 +190,7 @@ fn thinking_options(enabled: bool) -> ProviderOptions {
 }
 
 #[tokio::test]
-#[ignore = "requires the reference oMLX 0.8.5 Qwen vision model"]
+#[ignore = "requires the reference oMLX Qwen vision model"]
 async fn reference_omlx_image_formats() {
     const PROMPT: &str = "What are the fill color, shape, and number of shapes in the image? Answer only with the three values, or say unavailable if there is no image.";
     let profile = reference_profile("Qwen4-35B-A3B-oQ6e-mtp".into());
@@ -269,7 +270,7 @@ async fn reference_omlx_image_formats() {
 }
 
 #[tokio::test]
-#[ignore = "requires the reference oMLX 0.8.5 Qwen model"]
+#[ignore = "requires the reference oMLX Qwen model"]
 async fn reference_omlx_structured_output() {
     use alt_ai::{Capability, CapabilityStatus, OutputMode};
     let model = "Qwen4-35B-A3B-oQ6e-mtp";
@@ -321,5 +322,115 @@ async fn reference_omlx_structured_output() {
         let structured = outcome.structured.expect("validated structured value");
         assert!(structured["claims"].is_array());
         println!("oMLX schema thinking {enable_thinking}: {structured}");
+    }
+}
+
+fn generation_options(temperature: f64, max_tokens: u32) -> ProviderOptions {
+    let mut options = OmlxOptions::default();
+    options.enable_thinking = Some(false);
+    options.temperature = Some(temperature);
+    options.max_tokens = Some(max_tokens);
+    ProviderOptions::Omlx(options)
+}
+
+#[tokio::test]
+#[ignore = "requires the reference oMLX Qwen model"]
+async fn reference_omlx_generation_settings() {
+    let profile = reference_profile("Qwen4-35B-A3B-oQ6e-mtp".into());
+    let client = Client::with_credentials(Arc::new(InferenceKey));
+    for temperature in [0.0, 0.8] {
+        let request = Request {
+            options: generation_options(temperature, 8),
+            ..Request::text("Write a long story about a lighthouse.")
+        };
+        let outcome = client
+            .run(profile.clone(), request)
+            .await
+            .unwrap()
+            .result()
+            .await;
+        assert_eq!(outcome.status, FinalStatus::Incomplete, "{outcome:?}");
+        assert!(outcome.usage.output_tokens.unwrap() <= 8, "{outcome:?}");
+        println!(
+            "temperature {temperature} usage {:?}: {}",
+            outcome.usage, outcome.text
+        );
+    }
+    // Reasoning can use up the limit before the answer starts.
+    let mut options = OmlxOptions::default();
+    options.enable_thinking = Some(true);
+    options.max_tokens = Some(8);
+    let request = Request {
+        options: ProviderOptions::Omlx(options),
+        ..Request::text("What is 17 times 19?")
+    };
+    let outcome = client.run(profile, request).await.unwrap().result().await;
+    assert_eq!(outcome.status, FinalStatus::Incomplete, "{outcome:?}");
+    println!("thinking usage {:?} text {:?}", outcome.usage, outcome.text);
+}
+
+#[tokio::test]
+#[ignore = "requires the reference oMLX Qwen model"]
+async fn reference_omlx_warmup() {
+    let profile = reference_profile("Qwen4-35B-A3B-oQ6e-mtp".into());
+    let request = Request {
+        options: ProviderOptions::OmlxWarmup,
+        ..Request::default()
+    };
+    let outcome = Client::with_credentials(Arc::new(InferenceKey))
+        .run(profile, request)
+        .await
+        .unwrap()
+        .result()
+        .await;
+    assert_eq!(outcome.status, FinalStatus::Completed, "{outcome:?}");
+    println!("oMLX warm-up took {:?}", outcome.timings.total);
+}
+
+#[tokio::test]
+#[ignore = "requires the reference oMLX Qwen vision model"]
+async fn reference_omlx_app_workload() {
+    use alt_ai::OutputMode;
+    let mut profile = reference_profile("Qwen4-35B-A3B-oQ6e-mtp".into());
+    profile.limits.wire_bytes = 1024 * 1024;
+    profile.limits.result_bytes = 64 * 1024;
+    let mut caption = Request {
+        options: generation_options(0.2, 300),
+        ..Request::text("Describe this image in one short Korean sentence.")
+    };
+    let jpeg = include_bytes!("fixtures/ollama/red-circle.jpg").as_slice();
+    caption.messages[0].parts.push(Part::jpeg(jpeg).unwrap());
+    let script = Request {
+        options: generation_options(0.5, 300),
+        output: OutputMode::JsonSchema(serde_json::json!({
+            "type": "object", "additionalProperties": false, "required": ["lines"],
+            "properties": {"lines": {"type": "array", "minItems": 2, "maxItems": 4, "items": {
+                "type": "object", "additionalProperties": false, "required": ["speaker", "text"],
+                "properties": {
+                    "speaker": {"type": "string", "enum": ["A", "B"]},
+                    "text": {"type": "string"}
+                }
+            }}}
+        })),
+        ..Request::text(
+            "Write a short Korean conversation between speakers A and B about a red circle. Use four short lines.",
+        )
+    };
+    let client = Client::with_credentials(Arc::new(InferenceKey));
+    for (label, request) in [("caption", caption), ("script", script)] {
+        let schema = request.output != OutputMode::Text;
+        let outcome = client
+            .run(profile.clone(), request)
+            .await
+            .unwrap()
+            .result()
+            .await;
+        assert_eq!(outcome.status, FinalStatus::Completed, "{outcome:?}");
+        assert_eq!(outcome.structured.is_some(), schema);
+        assert!(!outcome.text.trim().is_empty());
+        println!(
+            "{label} usage {:?} total {:?}: {}",
+            outcome.usage, outcome.timings.total, outcome.text
+        );
     }
 }
