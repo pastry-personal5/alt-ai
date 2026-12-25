@@ -1,6 +1,6 @@
 # P6-M2 oMLX application readiness
 
-Status: Active
+Status: Done
 
 Close the gaps that stop an application such as buddi from moving its local Ollama captions and scripts to oMLX. This milestone fixes connector faults and adds temperature, an output limit, and model warm-up.
 
@@ -47,6 +47,7 @@ Decided by the project owner on 2026-12-25.
 3. **Phase scope.** Phase 6 is now "Request controls and application readiness". It stays open after P6-M2, until the owner explicitly approves closure.
 4. **Control lookups.** The version and model-list lookups get their own fixed limit of 1 MiB and report the real error. For `Client::list_models`, this plan does that with a new `Error::ModelListFailed(Diagnostic)`. The owner approved that public variant on 2026-12-25. [Design](milestone-02-omlx-app-readiness-architecture.md#model-list-errors)
 5. **Sampling settings.** Add `top_p`, `top_k`, `min_p`, the repetition, presence, and frequency penalties, `seed`, `stop`, and `thinking_budget`. This replaces the earlier plan to wait for buddi's comparison. [Design](milestone-02-omlx-app-readiness-architecture.md#sampling-settings)
+6. **Aliased models.** Warm-up keeps the same model-list check as chat, so a model that the server lists only by an alias can't be warmed up. [Design](milestone-02-omlx-app-readiness-architecture.md#warm-up)
 
 ## Completion checklist
 
@@ -70,7 +71,7 @@ Added when the milestone was reopened for review:
 - [x] The docs say that a model the server lists only by an alias can't be warmed up.
 - [x] The full Cargo gate passes on the final review changes.
 - [x] The live oMLX tests pass again after the review changes.
-- [ ] The project owner decides whether warm-up should support a model listed only by an alias.
+- [x] The project owner decided whether warm-up should support a model listed only by an alias: it doesn't.
 
 ## Verification record
 
