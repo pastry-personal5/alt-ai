@@ -44,7 +44,7 @@ Use this checkout as a Cargo path dependency or install the packaged release bel
 
 ## Releases
 
-Download the crate from the [v6.1.0 GitHub release](https://github.com/pastry-personal5/alt-ai/releases/tag/v6.1.0). See the [v6.1.0 release notes](docs/releases/v6.1.0.md) for reasoning controls and installation.
+Download the crate from the [v6.2.0 GitHub release](https://github.com/pastry-personal5/alt-ai/releases/tag/v6.2.0). See the [v6.2.0 release notes](docs/releases/v6.2.0.md) for oMLX generation settings, warm-up, and installation.
 
 ## Contributing
 

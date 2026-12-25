@@ -6,6 +6,8 @@ Records owner decisions and plan changes for Phase 6.
 
 ## Entries
 
+- 2026-12-25 — The project owner directed the `6.2.0` release, which ships P6-M2. Phase 6 stays `Active`. [Release notes](../releases/v6.2.0.md)
+
 - 2026-12-25 — The project owner kept the warm-up limit for models listed only by an alias, so warm-up runs the same model-list check as chat. P6-M2 is `Done` again, and Phase 6 stays `Active`. [Owner decisions](milestone-02-omlx-app-readiness-overview.md#owner-decisions)
 
 - 2026-12-25 — The project owner reopened P6-M2 for a review with fixes. `thinking_budget` is now sent only when the request turns thinking on, and the docs cover models that can't be warmed up because the server lists only their alias. Both findings come from the installed 0.8.9 server source. [Open items](milestone-02-omlx-app-readiness-overview.md#completion-checklist)
