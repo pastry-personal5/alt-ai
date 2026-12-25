@@ -20,6 +20,8 @@ mod stream;
 const QUALIFIED_VERSION: &str = "0.8.5";
 /// The model whose image input and schema output were probed on the qualified version.
 const QUALIFIED_MODEL: &str = "Qwen4-35B-A3B-oQ6e-mtp";
+/// Bounds health, catalog, and version replies. The chat stream uses `Limits::wire_bytes`.
+const CONTROL_REPLY_BYTES: usize = 1024 * 1024;
 const IMAGE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/webp", "image/heif"];
 
 pub(super) struct Omlx {
@@ -47,7 +49,6 @@ impl Omlx {
         Ok(Endpoint {
             client: self.client.as_ref().ok_or(Diagnostic::TransportFailed)?,
             config,
-            wire_limit: profile.profile.limits.wire_bytes,
         })
     }
 
@@ -208,11 +209,8 @@ impl Connector for Omlx {
             }
             // This version's chat handler suppresses server-configured MCP tools
             // when the request explicitly sets tool_choice to none.
-            if !endpoint
-                .version()
-                .await
-                .is_ok_and(|version| qualifies(&version, QUALIFIED_VERSION))
-            {
+            let version = endpoint.version().await?;
+            if !qualifies(&version, QUALIFIED_VERSION) {
                 return Err(Diagnostic::ToolUnavailable);
             }
             let request = authorize(
@@ -239,7 +237,6 @@ impl Connector for Omlx {
 struct Endpoint<'a> {
     client: &'a Client,
     config: &'a OmlxConfig,
-    wire_limit: usize,
 }
 
 impl Endpoint<'_> {
@@ -255,7 +252,7 @@ impl Endpoint<'_> {
             .await
             .map_err(|_| Diagnostic::TransportFailed)?;
         let status = reply.status();
-        let body = http_json(&mut reply, self.wire_limit).await?;
+        let body = http_json(&mut reply, CONTROL_REPLY_BYTES).await?;
         match (status, body["status"].as_str()) {
             (StatusCode::OK, Some("healthy"))
             | (StatusCode::SERVICE_UNAVAILABLE, Some("loading")) => Ok(()),
@@ -273,7 +270,7 @@ impl Endpoint<'_> {
         if reply.status() != StatusCode::OK {
             return Err(Diagnostic::InvalidTerminal);
         }
-        let schema = http_json(&mut reply, self.wire_limit).await?;
+        let schema = http_json(&mut reply, CONTROL_REPLY_BYTES).await?;
         let info = &schema["info"];
         if info["title"] != "oMLX API" {
             return Err(Diagnostic::InvalidTerminal);
@@ -305,7 +302,7 @@ impl Endpoint<'_> {
             StatusCode::TOO_MANY_REQUESTS => return Err(Diagnostic::RateLimited),
             status => return Err(Diagnostic::HttpStatus(status.as_u16())),
         }
-        let body = http_json(&mut reply, self.wire_limit).await?;
+        let body = http_json(&mut reply, CONTROL_REPLY_BYTES).await?;
         parse_catalog(&body)
     }
 }

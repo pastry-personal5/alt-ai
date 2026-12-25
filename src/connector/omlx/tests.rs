@@ -792,6 +792,64 @@ async fn encoded_limit_rejects_before_network_and_cancel_closes_dispatched_strea
     peer.await.unwrap();
 }
 
+#[tokio::test]
+async fn large_control_replies_do_not_use_the_stream_limit() {
+    let (listener, mut profile) = fixture(false).await;
+    profile.limits.wire_bytes = 16 * 1024;
+    let peer = tokio::spawn(async move {
+        let padding = " ".repeat(180_000);
+        catalog(&listener, false, &format!("{CATALOG}{padding}")).await;
+        version(&listener, &format!("{VERSION}{padding}")).await;
+        receive(&listener, "POST /v1/chat/completions", false)
+            .await
+            .respond(
+                200,
+                "Content-Type: text/event-stream\r\n",
+                &(finish() + DONE),
+            )
+            .await;
+    });
+    let outcome = crate::Client::new()
+        .run(profile, Request::text("fixture"))
+        .await
+        .unwrap()
+        .result()
+        .await;
+    assert_eq!(outcome.status, FinalStatus::Completed, "{outcome:?}");
+    peer.await.unwrap();
+}
+
+#[tokio::test]
+async fn oversized_control_replies_report_the_wire_limit() {
+    // One byte over lets the fixture finish writing before the client closes.
+    let oversized = |body: &str| body.to_owned() + &" ".repeat(1024 * 1024 + 1 - body.len());
+    for (catalog_body, version_body) in [
+        (oversized(CATALOG), None),
+        (CATALOG.to_owned(), Some(oversized(VERSION))),
+    ] {
+        let (listener, profile) = fixture(false).await;
+        let peer = tokio::spawn(async move {
+            catalog(&listener, false, &catalog_body).await;
+            if let Some(body) = version_body {
+                version(&listener, &body).await;
+            }
+            assert!(
+                timeout(Duration::from_millis(100), listener.accept())
+                    .await
+                    .is_err()
+            );
+        });
+        let outcome = crate::Client::new()
+            .run(profile, Request::text("private"))
+            .await
+            .unwrap()
+            .result()
+            .await;
+        assert_eq!(outcome.diagnostics, [Diagnostic::WireLimit], "{outcome:?}");
+        peer.await.unwrap();
+    }
+}
+
 #[test]
 fn ignores_environment_proxies() {
     let trap = std::net::TcpListener::bind("127.0.0.1:0").unwrap();

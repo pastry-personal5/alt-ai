@@ -16,16 +16,16 @@ In each task, watch the new tests fail before changing the code, then rerun `car
 
 Fixes findings 1 and 2. Files: `src/connector/omlx/mod.rs`, `src/connector/omlx/tests.rs`.
 
-- [ ] Add a failing test, `large_control_replies_do_not_use_the_stream_limit`. Set `profile.limits.wire_bytes` to 16 KiB, pad the catalog and version fixtures with trailing spaces past 171,063 bytes, and expect a completed chat.
-- [ ] Add failing cases with a version reply and a catalog reply of `CONTROL_REPLY_BYTES + 1` bytes, under the default `wire_bytes`. Expect `WireLimit`, not `ToolUnavailable`, and no chat POST. Use exactly one byte over, so the fixture finishes writing before the client closes the connection.
-- [ ] Add the constant and use it in `health`, `version`, and `catalog`. Remove `Endpoint::wire_limit`.
+- [x] Add a failing test, `large_control_replies_do_not_use_the_stream_limit`. Set `profile.limits.wire_bytes` to 16 KiB, pad the catalog and version fixtures with trailing spaces past 171,063 bytes, and expect a completed chat.
+- [x] Add failing cases with a version reply and a catalog reply of `CONTROL_REPLY_BYTES + 1` bytes, under the default `wire_bytes`. Expect `WireLimit`, not `ToolUnavailable`, and no chat POST. Use exactly one byte over, so the fixture finishes writing before the client closes the connection.
+- [x] Add the constant and use it in `health`, `version`, and `catalog`. Remove `Endpoint::wire_limit`.
 
 ```rust
 /// Bounds health, catalog, version, and load replies. The chat stream uses `Limits::wire_bytes`.
 const CONTROL_REPLY_BYTES: usize = 1024 * 1024;
 ```
 
-- [ ] In `open`, keep the probe's own diagnostic:
+- [x] In `open`, keep the probe's own diagnostic:
 
 ```rust
 let version = endpoint.version().await?;
@@ -34,8 +34,8 @@ if !qualifies(&version, QUALIFIED_VERSION) {
 }
 ```
 
-- [ ] Confirm that two existing tests still pass unchanged. `generation_is_withheld_for_missing_model_wrong_version_and_unqualified_images` covers `ToolUnavailable` for version `1.0.0`. `done_without_a_clean_http_end_does_not_confirm_completion` covers `WireLimit` on a chat stream over `wire_bytes`.
-- [ ] Commit: `fix(omlx): bound control replies separately`
+- [x] Confirm that two existing tests still pass unchanged. `generation_is_withheld_for_missing_model_wrong_version_and_unqualified_images` covers `ToolUnavailable` for version `1.0.0`. `done_without_a_clean_http_end_does_not_confirm_completion` covers `WireLimit` on a chat stream over `wire_bytes`.
+- [x] Commit: `fix(omlx): bound control replies separately`
 
 ## Task 2: Report connection and protocol failures
 
