@@ -79,11 +79,11 @@ let endpoint = self.endpoint(profile).map_err(Error::ModelListFailed)?;
 
 Covers findings 5 and 6. Files: `src/api/request.rs`, `src/connector/omlx/mod.rs`, `src/connector/omlx/tests.rs`.
 
-- [ ] Add failing tests for the request body: both fields set, both unset with the keys absent, and temperature `0.0` sent as a value.
-- [ ] Add failing tests for `Error::InvalidRequest` with no network traffic: temperature NaN, infinite, or negative, and `max_tokens` of 0.
-- [ ] In `streaming_errors_do_not_complete`, extend the existing `finish_reason: "length"` case to assert that `Incomplete` keeps the partial text.
-- [ ] Add the two public fields with the rustdoc from the architecture. Add `..OmlxOptions::default()` to struct literals in the existing tests.
-- [ ] Encode the fields in `chat_body`:
+- [x] Add failing tests for the request body: both fields set, both unset with the keys absent, and temperature `0.0` sent as a value.
+- [x] Add failing tests for `Error::InvalidRequest` with no network traffic: temperature NaN, infinite, or negative, and `max_tokens` of 0.
+- [x] In `streaming_errors_do_not_complete`, extend the existing `finish_reason: "length"` case to assert that `Incomplete` keeps the partial text.
+- [x] Add the two public fields with the rustdoc from the architecture. Add `..OmlxOptions::default()` to struct literals in the existing tests.
+- [x] Encode the fields in `chat_body`:
 
 ```rust
 if let ProviderOptions::Omlx(options) = &turn.request.options {
@@ -96,7 +96,7 @@ if let ProviderOptions::Omlx(options) = &turn.request.options {
 }
 ```
 
-- [ ] Reject invalid values at the start of `validate_request`:
+- [x] Reject invalid values at the start of `validate_request`:
 
 ```rust
 if let ProviderOptions::Omlx(options) = &request.options
@@ -109,7 +109,7 @@ if let ProviderOptions::Omlx(options) = &request.options
 }
 ```
 
-- [ ] Commit: `feat(omlx): add temperature and output limit`
+- [x] Commit: `feat(omlx): add temperature and output limit`
 
 ## Task 4: Add model warm-up
 

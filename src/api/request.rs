@@ -298,6 +298,12 @@ pub struct OmlxOptions {
     /// Explicit Qwen4 reasoning selection. A positive level enables thinking if
     /// the toggle is omitted. An explicit false toggle turns thinking off.
     pub reasoning_effort: Option<OmlxReasoningEffort>,
+    /// Finite nonnegative sampling temperature. Omission uses the server's
+    /// setting. A server with `force_sampling` on ignores this value.
+    pub temperature: Option<f64>,
+    /// Maximum generated tokens, at least one. Omission uses the server's
+    /// setting. Reaching it returns [`FinalStatus::Incomplete`](super::FinalStatus::Incomplete).
+    pub max_tokens: Option<u32>,
 }
 
 /// Generation settings for a local-only Ollama profile.

@@ -439,6 +439,14 @@ fn chat_body(turn: &Turn, limit: usize) -> Result<String, Diagnostic> {
             (true, OmlxReasoningEffort::ExtraHigh) => "xhigh",
         });
     }
+    if let ProviderOptions::Omlx(options) = &turn.request.options {
+        if let Some(temperature) = options.temperature {
+            body["temperature"] = json!(temperature);
+        }
+        if let Some(max_tokens) = options.max_tokens {
+            body["max_tokens"] = json!(max_tokens);
+        }
+    }
     if let OutputMode::JsonSchema(schema) = &turn.request.output {
         body["response_format"] = json!({
             "type": "json_schema",
@@ -511,8 +519,17 @@ fn image_evidence(profile: &ResolvedProfile, version: &str) -> Vec<CapabilityEvi
         .collect()
 }
 
-/// Rejects image parts whose container doesn't match a qualified format.
+/// Rejects invalid generation settings and image parts whose container doesn't
+/// match a qualified format.
 pub(super) fn validate_request(request: &Request) -> Result<(), Error> {
+    if let ProviderOptions::Omlx(options) = &request.options
+        && (options.max_tokens == Some(0)
+            || options
+                .temperature
+                .is_some_and(|value| !value.is_finite() || value < 0.0))
+    {
+        return Err(Error::InvalidRequest);
+    }
     let valid = |media_type: &str, bytes: &[u8]| match media_type {
         "image/png" => crate::media::is_png(media_type, bytes),
         "image/jpeg" => crate::media::is_jpeg(media_type, bytes),

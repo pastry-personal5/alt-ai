@@ -532,6 +532,7 @@ async fn thinking_is_opt_in() {
                     ProviderOptions::Omlx(OmlxOptions {
                         enable_thinking,
                         reasoning_effort,
+                        ..OmlxOptions::default()
                     }),
                     enabled,
                     wire_effort,
@@ -633,6 +634,7 @@ async fn streaming_errors_do_not_complete() {
     )
     .await;
     assert_eq!(outcome.status, FinalStatus::Incomplete);
+    assert_eq!(outcome.text, "partial");
     let outcome = reply(
         200,
         "",
@@ -931,6 +933,81 @@ async fn model_listing_reports_the_cause() {
     assert_eq!(
         crate::Client::new().list_models(&profile).await,
         Err(Error::ModelListFailed(Diagnostic::CredentialUnavailable))
+    );
+}
+
+#[tokio::test]
+async fn generation_settings_are_sent_only_when_set() {
+    let cases = [(None, None), (Some(0.0), Some(300))];
+    let (listener, profile) = fixture(false).await;
+    let peer = tokio::spawn(async move {
+        for (temperature, max_tokens) in cases {
+            let connection = chat(&listener, false).await;
+            let body: Value = serde_json::from_slice(&connection.body).unwrap();
+            assert_eq!(
+                body.get("temperature").cloned(),
+                temperature.map(|value| json!(value))
+            );
+            assert_eq!(
+                body.get("max_tokens").cloned(),
+                max_tokens.map(|value| json!(value))
+            );
+            connection
+                .respond(
+                    200,
+                    "Content-Type: text/event-stream\r\n",
+                    &(finish() + DONE),
+                )
+                .await;
+        }
+    });
+    for (temperature, max_tokens) in cases {
+        let request = Request {
+            options: ProviderOptions::Omlx(OmlxOptions {
+                temperature,
+                max_tokens,
+                ..OmlxOptions::default()
+            }),
+            ..Request::text("fixture")
+        };
+        let outcome = crate::Client::new()
+            .run(profile.clone(), request)
+            .await
+            .unwrap()
+            .result()
+            .await;
+        assert_eq!(outcome.status, FinalStatus::Completed, "{outcome:?}");
+    }
+    peer.await.unwrap();
+}
+
+#[tokio::test]
+async fn invalid_generation_settings_are_rejected_before_network() {
+    let (listener, profile) = fixture(false).await;
+    for (temperature, max_tokens) in [
+        (Some(f64::NAN), None),
+        (Some(f64::INFINITY), None),
+        (Some(-0.1), None),
+        (None, Some(0)),
+    ] {
+        let request = Request {
+            options: ProviderOptions::Omlx(OmlxOptions {
+                temperature,
+                max_tokens,
+                ..OmlxOptions::default()
+            }),
+            ..Request::text("private")
+        };
+        let result = crate::Client::new().run(profile.clone(), request).await;
+        assert!(
+            matches!(result, Err(Error::InvalidRequest)),
+            "accepted {temperature:?} {max_tokens:?}"
+        );
+    }
+    assert!(
+        timeout(Duration::from_millis(50), listener.accept())
+            .await
+            .is_err()
     );
 }
 
