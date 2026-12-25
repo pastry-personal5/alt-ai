@@ -179,6 +179,23 @@ RUSTDOCFLAGS="-D warnings" cargo doc --no-deps
 - [ ] Check the overview items against evidence, add a verification record there, and set P6-M2 to `Done`. Leave Phase 6 `Active`.
 - [ ] Commit: `docs(omlx): record application readiness`
 
+## Task 7: Plan the sampling settings
+
+- [x] Move the sampling settings, seed, and stop strings into scope. Record the owner decision, the [design](milestone-02-omlx-app-readiness-architecture.md#sampling-settings), and a checklist item.
+
+## Task 8: Add the sampling settings
+
+Files: `src/api/request.rs`, `src/connector/omlx/mod.rs`, `src/connector/omlx/tests.rs`.
+
+- [ ] Extend the generation-settings tests: every field set, every field absent when unset, and each invalid value rejected before network.
+- [ ] Add the fields, encode them in `chat_body`, and check them in `validate_request`.
+- [ ] Commit: `feat(omlx): add sampling settings`
+
+## Task 9: Verify and document the sampling settings
+
+- [ ] Add `reference_omlx_sampling_settings`. Send every setting in one request and expect completion. Check that a stop string ends the reply early. Run one seed twice and record the replies without requiring a match.
+- [ ] Update the user guide, support matrix, and offline fixture inventory, then rerun the full gate.
+
 ## Stop conditions
 
 Stop and ask the owner if:

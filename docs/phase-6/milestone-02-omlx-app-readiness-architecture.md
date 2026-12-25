@@ -80,6 +80,22 @@ oMLX resolves `max_tokens` as request, then model setting, then global setting. 
 
 With thinking on, reasoning tokens may use up `max_tokens` before the answer starts. Confirm this in the live test and document it next to the field.
 
+### Sampling settings
+
+These optional fields follow the same rule: sent only when set, and checked before any network traffic.
+
+| Field | Type | Accepted values |
+|---|---|---|
+| `top_p` | `Option<f64>` | Above 0, up to 1 |
+| `top_k` | `Option<u32>` | Any; 0 turns it off |
+| `min_p` | `Option<f64>` | 0 to 1 |
+| `repetition_penalty` | `Option<f64>` | Finite, above 0; 1.0 turns it off |
+| `presence_penalty`, `frequency_penalty` | `Option<f64>` | Any finite value |
+| `seed` | `Option<u64>` | Any; best effort |
+| `stop` | `Vec<String>` | No empty strings; an empty list isn't sent |
+
+`force_sampling` overrides only `temperature`, `top_p`, and `top_k`. The reference model's server settings are `top_p` 0.8, `top_k` 20, and `presence_penalty` 1.5, and an unset field keeps them. The ranges and precedence come from the installed 0.8.9 server source.
+
 ## Warm-up
 
 | Option | Trade-off |

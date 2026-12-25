@@ -6,6 +6,8 @@ Records owner decisions and plan changes for Phase 6.
 
 ## Entries
 
+- 2026-12-25 — The project owner added `top_p`, `top_k`, `min_p`, the three penalties, `seed`, and `stop` to P6-M2, instead of waiting for buddi's comparison. [Design](milestone-02-omlx-app-readiness-architecture.md#sampling-settings)
+
 - 2026-12-25 — The project owner directed that the oMLX version and model-list lookups get their own fixed limit, such as 1 MiB, and report the real error. The P6-M2 plan now covers `Client::list_models` too, through a new `Error::ModelListFailed(Diagnostic)`. The owner approved the variant and the start of implementation. [Design](milestone-02-omlx-app-readiness-architecture.md#model-list-errors)
 
 - 2026-12-25 — The project owner requested a P6-M2 plan to prepare the oMLX connector for buddi. The project owner then chose the typed `OmlxWarmup` request, set the version target to `6.2.0`, and approved widening and retitling the phase from "Reasoning controls" to "Request controls and application readiness". The owner also directed that Phase 6 stay open after its first two milestones. [P6-M2](milestone-02-omlx-app-readiness-overview.md#owner-decisions)

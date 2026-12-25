@@ -26,13 +26,13 @@ Checked on 2026-12-25 against alt-ai 6.1.0 source and the reference server at `1
 
 ## Scope
 
-**In:** the nine items above, offline fixtures, live checks on the installed server, and user documentation.
+**In:** the nine items above, the remaining common sampling settings, a seed, and stop strings, offline fixtures, live checks on the installed server, and user documentation.
 
 **Out, with the reason:**
 
 - **JSON Schema with an image.** The combination is unqualified. buddi can keep parsing caption JSON from text, as it does today.
 - **Context length and residency per request.** oMLX sets these on the server through `max_context_window`, pinning, and idle timeout.
-- **Other sampling settings and seed.** The reference model applies `top_p` 0.8, `top_k` 20, and `presence_penalty` 1.5 from server settings. Add a request setting only if buddi's comparison shows it needs one.
+- **Reasoning budget and specialist settings.** `thinking_budget`, XTC, n-gram blocking, `repetition_context_size`, `logit_bias`, and `ignore_eos` have no current need. Log probabilities need a new result type. GPU power and SpecPrefill are server tuning.
 - **Caching the version probe.** Each turn re-reads the catalog and version. The version download took about 4 ms on loopback.
 - **Control lookups on other connectors.** `ConnectorConfig::Ollama` also reads its version and model list under `wire_bytes` and hides some causes. `OllamaLocal`, which buddi uses, already has a fixed 64 KiB probe limit and typed diagnostics.
 - **Speech, transcription, unload, and server settings.** Outside a chat connector.
@@ -46,6 +46,7 @@ Decided by the project owner on 2026-12-25.
 2. **Version target.** `6.2.0`. The API additions are source-compatible. The changed diagnostics need a release note.
 3. **Phase scope.** Phase 6 is now "Request controls and application readiness". It stays open after P6-M2, until the owner explicitly approves closure.
 4. **Control lookups.** The version and model-list lookups get their own fixed limit of 1 MiB and report the real error. For `Client::list_models`, this plan does that with a new `Error::ModelListFailed(Diagnostic)`. The owner approved that public variant on 2026-12-25. [Design](milestone-02-omlx-app-readiness-architecture.md#model-list-errors)
+5. **Sampling settings.** Add `top_p`, `top_k`, `min_p`, the repetition, presence, and frequency penalties, `seed`, and `stop`. This replaces the earlier plan to wait for buddi's comparison. [Design](milestone-02-omlx-app-readiness-architecture.md#sampling-settings)
 
 ## Completion checklist
 
@@ -55,6 +56,7 @@ Decided by the project owner on 2026-12-25.
 - [x] Before chat, a refused connection reports `ConnectionFailed`, a malformed control reply `InvalidProtocol`, an HTTP error its own status, and an unsupported version `ToolUnavailable`. No prompt is sent in any of these cases.
 - [x] `Client::list_models` on oMLX returns `Error::ModelListFailed` with the same diagnostics. Other connectors are unchanged.
 - [x] `temperature` and `max_tokens` reach the request body when set and are absent when unset. Invalid values return `Error::InvalidRequest` before any network traffic.
+- [ ] The added sampling settings, seed, and stop strings follow the same rules, and a live request accepts them all together.
 - [x] Reaching `max_tokens` returns `FinalStatus::Incomplete`.
 - [ ] Warm-up completes for unloaded and loaded models, sends no prompt, and reports load failures and cancellation correctly.
 - [x] Existing requests that omit the new options send the same body as in 6.1.0.
