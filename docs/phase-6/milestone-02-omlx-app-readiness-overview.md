@@ -32,7 +32,7 @@ Checked on 2026-12-25 against alt-ai 6.1.0 source and the reference server at `1
 
 - **JSON Schema with an image.** The combination is unqualified. buddi can keep parsing caption JSON from text, as it does today.
 - **Context length and residency per request.** oMLX sets these on the server through `max_context_window`, pinning, and idle timeout.
-- **Reasoning budget and specialist settings.** `thinking_budget`, XTC, n-gram blocking, `repetition_context_size`, `logit_bias`, and `ignore_eos` have no current need. Log probabilities need a new result type. GPU power and SpecPrefill are server tuning.
+- **Specialist settings.** XTC, n-gram blocking, `repetition_context_size`, `logit_bias`, and `ignore_eos` have no current need. Log probabilities need a new result type. GPU power and SpecPrefill are server tuning.
 - **Caching the version probe.** Each turn re-reads the catalog and version. The version download took about 4 ms on loopback.
 - **Control lookups on other connectors.** `ConnectorConfig::Ollama` also reads its version and model list under `wire_bytes` and hides some causes. `OllamaLocal`, which buddi uses, already has a fixed 64 KiB probe limit and typed diagnostics.
 - **Speech, transcription, unload, and server settings.** Outside a chat connector.
@@ -46,7 +46,7 @@ Decided by the project owner on 2026-12-25.
 2. **Version target.** `6.2.0`. The API additions are source-compatible. The changed diagnostics need a release note.
 3. **Phase scope.** Phase 6 is now "Request controls and application readiness". It stays open after P6-M2, until the owner explicitly approves closure.
 4. **Control lookups.** The version and model-list lookups get their own fixed limit of 1 MiB and report the real error. For `Client::list_models`, this plan does that with a new `Error::ModelListFailed(Diagnostic)`. The owner approved that public variant on 2026-12-25. [Design](milestone-02-omlx-app-readiness-architecture.md#model-list-errors)
-5. **Sampling settings.** Add `top_p`, `top_k`, `min_p`, the repetition, presence, and frequency penalties, `seed`, and `stop`. This replaces the earlier plan to wait for buddi's comparison. [Design](milestone-02-omlx-app-readiness-architecture.md#sampling-settings)
+5. **Sampling settings.** Add `top_p`, `top_k`, `min_p`, the repetition, presence, and frequency penalties, `seed`, `stop`, and `thinking_budget`. This replaces the earlier plan to wait for buddi's comparison. [Design](milestone-02-omlx-app-readiness-architecture.md#sampling-settings)
 
 ## Completion checklist
 
@@ -56,7 +56,7 @@ Decided by the project owner on 2026-12-25.
 - [x] Before chat, a refused connection reports `ConnectionFailed`, a malformed control reply `InvalidProtocol`, an HTTP error its own status, and an unsupported version `ToolUnavailable`. No prompt is sent in any of these cases.
 - [x] `Client::list_models` on oMLX returns `Error::ModelListFailed` with the same diagnostics. Other connectors are unchanged.
 - [x] `temperature` and `max_tokens` reach the request body when set and are absent when unset. Invalid values return `Error::InvalidRequest` before any network traffic.
-- [ ] The added sampling settings, seed, and stop strings follow the same rules, and a live request accepts them all together.
+- [x] The added sampling settings, seed, stop strings, and thinking budget follow the same rules. Live, one request accepts all the sampling settings, a stop string ends the reply, and a budget shortens reasoning.
 - [x] Reaching `max_tokens` returns `FinalStatus::Incomplete`.
 - [ ] Warm-up completes for unloaded and loaded models, sends no prompt, and reports load failures and cancellation correctly.
 - [x] Existing requests that omit the new options send the same body as in 6.1.0.
@@ -70,7 +70,7 @@ Recorded on 2026-12-25.
 
 - **Offline.** `cargo fmt`, `cargo clippy`, `cargo doc`, and `cargo test` pass, with 281 tests passed. The [oMLX fixtures](../../src/connector/omlx/tests.rs) cover the control limit, diagnostics, generation settings, and warm-up.
 - **Timing flake.** `cancel_reconciles_matching_results_and_times_out_without_one`, a Claude fixture test, failed in one of five full runs and passed five of five alone. This milestone doesn't change the Claude connector.
-- **Live.** All seven oMLX tests pass on 0.8.9. The [support matrix](../phase-1/evidence/README.md#omlx-reference-verification) has the results.
+- **Live.** All nine oMLX tests have passed on 0.8.9. `reference_omlx_image_formats` is intermittent: it failed in two of eight later runs, each time on the count in the last HEIF image. It sends no sampling settings, so the server samples at its own temperature. The [support matrix](../phase-1/evidence/README.md#omlx-reference-verification) has the results.
 - **Open.** A cold load hasn't been tested. The owner must unload the pinned model first.
 
 See the [architecture](milestone-02-omlx-app-readiness-architecture.md) and [execution plan](milestone-02-omlx-app-readiness-execution-plan.md).

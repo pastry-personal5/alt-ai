@@ -187,14 +187,15 @@ RUSTDOCFLAGS="-D warnings" cargo doc --no-deps
 
 Files: `src/api/request.rs`, `src/connector/omlx/mod.rs`, `src/connector/omlx/tests.rs`.
 
-- [ ] Extend the generation-settings tests: every field set, every field absent when unset, and each invalid value rejected before network.
-- [ ] Add the fields, encode them in `chat_body`, and check them in `validate_request`.
-- [ ] Commit: `feat(omlx): add sampling settings`
+- [x] Extend the generation-settings tests: every field set, every field absent when unset, and each invalid value rejected before network.
+- [x] Add the fields, encode them in `chat_body`, and check them in `validate_request`.
+- [x] Commit: `feat(omlx): add sampling settings`
 
 ## Task 9: Verify and document the sampling settings
 
-- [ ] Add `reference_omlx_sampling_settings`. Send every setting in one request and expect completion. Check that a stop string ends the reply early. Run one seed twice and record the replies without requiring a match.
-- [ ] Update the user guide, support matrix, and offline fixture inventory, then rerun the full gate.
+- [x] Add `reference_omlx_sampling_settings`. Send every setting in one request and expect completion. Check that a stop string ends the reply early. Run one seed twice and record the replies without requiring a match.
+- [x] Add `thinking_budget`, requested by the owner during Task 8, with `reference_omlx_thinking_budget`. Compare reasoning progress events with and without a budget.
+- [x] Update the user guide, support matrix, and offline fixture inventory, then rerun the full gate.
 
 ## Stop conditions
 

@@ -64,7 +64,22 @@ let request = Request {
 };
 ```
 
-Set `OmlxOptions::temperature` and `OmlxOptions::max_tokens` to override the server's settings for one request. Invalid values return `Error::InvalidRequest`. Reaching `max_tokens` returns `FinalStatus::Incomplete` with the partial text. With thinking on, reasoning can use up the limit before any answer text arrives. If the server has `force_sampling` on, it ignores the requested temperature, and alt-ai can't detect that.
+Set `OmlxOptions::temperature` and `OmlxOptions::max_tokens` to override the server's settings for one request. Invalid values return `Error::InvalidRequest`. Reaching `max_tokens` returns `FinalStatus::Incomplete` with the partial text. With thinking on, reasoning can use up the limit before any answer text arrives. 
+
+`OmlxOptions` also takes these settings. An unset field keeps the server's value.
+
+| Field | Accepted values |
+|---|---|
+| `top_p` | Above 0, up to 1 |
+| `top_k` | Any `u32`; 0 turns it off |
+| `min_p` | 0 to 1 |
+| `repetition_penalty` | Finite, above 0; 1.0 turns it off |
+| `presence_penalty`, `frequency_penalty` | Any finite value |
+| `seed` | Any `u64`. Best effort: the same seed can still give different text. |
+| `thinking_budget` | Maximum reasoning tokens. It has no effect unless thinking is on. The model may continue its working in the answer, so also set `max_tokens` if length matters. |
+| `stop` | Nonempty strings that end the reply. The reply completes normally and leaves the matched string out. |
+
+If the server has `force_sampling` on, it ignores the requested `temperature`, `top_p`, and `top_k`, and alt-ai can't detect that.
 
 To load a model before the first prompt, send a warm-up:
 

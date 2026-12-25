@@ -92,6 +92,7 @@ These optional fields follow the same rule: sent only when set, and checked befo
 | `repetition_penalty` | `Option<f64>` | Finite, above 0; 1.0 turns it off |
 | `presence_penalty`, `frequency_penalty` | `Option<f64>` | Any finite value |
 | `seed` | `Option<u64>` | Any; best effort |
+| `thinking_budget` | `Option<u32>` | Any; no effect unless thinking is on |
 | `stop` | `Vec<String>` | No empty strings; an empty list isn't sent |
 
 `force_sampling` overrides only `temperature`, `top_p`, and `top_k`. The reference model's server settings are `top_p` 0.8, `top_k` 20, and `presence_penalty` 1.5, and an unset field keeps them. The ranges and precedence come from the installed 0.8.9 server source.
