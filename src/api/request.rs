@@ -187,7 +187,8 @@ pub enum ProviderOptions {
     /// oMLX chat settings.
     Omlx(OmlxOptions),
     /// Load an oMLX model without a prompt. Use an empty message list and text
-    /// output. Model aliases and IDs that contain `/` can't be loaded.
+    /// output. Aliases and IDs that contain `/` can't be loaded, and neither can
+    /// a model that the server lists only by an alias.
     OmlxWarmup,
     /// Generation settings for a local-only Ollama profile.
     OllamaLocal(OllamaLocalOptions),
@@ -328,7 +329,7 @@ pub struct OmlxOptions {
     pub frequency_penalty: Option<f64>,
     /// Best-effort sampling seed. The same seed can still give different text.
     pub seed: Option<u64>,
-    /// Maximum reasoning tokens. It has no effect unless thinking is on.
+    /// Maximum reasoning tokens. Sent only when the request turns thinking on.
     /// Omission uses the server's setting.
     pub thinking_budget: Option<u32>,
     /// Nonempty strings that end the reply. An empty list sets none.

@@ -92,7 +92,7 @@ These optional fields follow the same rule: sent only when set, and checked befo
 | `repetition_penalty` | `Option<f64>` | Finite, above 0; 1.0 turns it off |
 | `presence_penalty`, `frequency_penalty` | `Option<f64>` | Any finite value |
 | `seed` | `Option<u64>` | Any; best effort |
-| `thinking_budget` | `Option<u32>` | Any; no effect unless thinking is on |
+| `thinking_budget` | `Option<u32>` | Any; sent only when the request turns thinking on, because the server can otherwise cut into the answer on models such as Gemma 4 |
 | `stop` | `Vec<String>` | No empty strings; an empty list isn't sent |
 
 `force_sampling` overrides only `temperature`, `top_p`, and `top_k`. The reference model's server settings are `top_p` 0.8, `top_k` 20, and `presence_penalty` 1.5, and an unset field keeps them. The ranges and precedence come from the installed 0.8.9 server source.
@@ -116,7 +116,7 @@ The variant carries no data, because the load route takes no context or residenc
 | Server reply | Outcome |
 |---|---|
 | 401, 403 | `Rejected`, `AuthenticationFailed` |
-| 404 | `Rejected`, `HttpStatus(404)`. The catalog lists the ID but the load route doesn't know it, as happens with an alias. |
+| 404 | `Rejected`, `HttpStatus(404)`. The catalog lists the ID but the load route doesn't know it, as happens with an alias. A model's main alias replaces its own ID in the catalog, so the own ID then fails earlier with `ModelUnavailable`. |
 | 405 | `Rejected`, `HttpStatus(405)`. The ID contains `/`. The server decodes `%2F` before routing, and its load route accepts one path segment. |
 | 409 | `Rejected`, `HttpStatus(409)`. The model is loading, busy, or unavailable. |
 | 429 | `Failed`, `RateLimited` |

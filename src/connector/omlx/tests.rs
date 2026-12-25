@@ -950,7 +950,12 @@ async fn generation_settings_are_sent_only_when_set() {
         seed: Some(u64::MAX),
         thinking_budget: Some(0),
         stop: vec!["END".into(), "\n\n".into()],
+        enable_thinking: Some(true),
         ..OmlxOptions::default()
+    };
+    let thinking_off = OmlxOptions {
+        enable_thinking: None,
+        ..all.clone()
     };
     let expected = json!({
         "temperature": 0.0,
@@ -967,11 +972,12 @@ async fn generation_settings_are_sent_only_when_set() {
     });
     let (listener, profile) = fixture(false).await;
     let peer = tokio::spawn(async move {
-        for set in [false, true] {
+        for (set, thinking) in [(false, false), (true, true), (true, false)] {
             let connection = chat(&listener, false).await;
             let body: Value = serde_json::from_slice(&connection.body).unwrap();
             for (key, value) in expected.as_object().unwrap() {
-                assert_eq!(body.get(key), set.then_some(value), "{key}");
+                let sent = set && (thinking || key != "thinking_budget");
+                assert_eq!(body.get(key), sent.then_some(value), "{key}");
             }
             connection
                 .respond(
@@ -982,7 +988,7 @@ async fn generation_settings_are_sent_only_when_set() {
                 .await;
         }
     });
-    for options in [OmlxOptions::default(), all] {
+    for options in [OmlxOptions::default(), all, thinking_off] {
         let request = Request {
             options: ProviderOptions::Omlx(options),
             ..Request::text("fixture")

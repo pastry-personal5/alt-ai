@@ -76,7 +76,7 @@ Set `OmlxOptions::temperature` and `OmlxOptions::max_tokens` to override the ser
 | `repetition_penalty` | Finite, above 0; 1.0 turns it off |
 | `presence_penalty`, `frequency_penalty` | Any finite value |
 | `seed` | Any `u64`. Best effort: the same seed can still give different text. |
-| `thinking_budget` | Maximum reasoning tokens. It has no effect unless thinking is on. The model may continue its working in the answer, so also set `max_tokens` if length matters. |
+| `thinking_budget` | Maximum reasoning tokens. Sent only when the request turns thinking on. The model may continue its working in the answer, so also set `max_tokens` if length matters. |
 | `stop` | Nonempty strings that end the reply. The reply completes normally and leaves the matched string out. |
 
 If the server has `force_sampling` on, it ignores the requested `temperature`, `top_p`, and `top_k`, and alt-ai can't detect that.
@@ -92,7 +92,7 @@ let request = Request {
 };
 ```
 
-The operation completes when the server confirms the load. `Limits::no_progress`, 90 seconds by default, bounds the wait, so raise it for a slower load. Use the model's own ID, because an alias or an ID that contains `/` can't be loaded. The load route needs the server's API key even if the server allows inference without one. Cancelling leaves the outcome `Uncertain`, and the server may finish loading. Context length, pinning, and idle unloading are server settings.
+The operation completes when the server confirms the load. `Limits::no_progress`, 90 seconds by default, bounds the wait, so raise it for a slower load. Use the model's own ID, because the load route rejects aliases. If `Client::list_models` shows an alias in place of that ID, the model can't be warmed up. An ID that contains `/` can't be loaded either. The load route needs the server's API key even if the server allows inference without one. Cancelling leaves the outcome `Uncertain`, and the server may finish loading. Context length, pinning, and idle unloading are server settings.
 
 Health, version, model-list, and load replies have a fixed 1 MiB limit. `Limits::wire_bytes` bounds only the chat stream.
 

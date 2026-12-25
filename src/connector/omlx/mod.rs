@@ -458,6 +458,8 @@ fn chat_body(turn: &Turn, limit: usize) -> Result<String, Diagnostic> {
     }
     if let ProviderOptions::Omlx(options) = &turn.request.options {
         let stop = (!options.stop.is_empty()).then_some(&options.stop);
+        // For some models the server applies a budget to the answer when thinking is off.
+        let thinking_budget = options.thinking_budget.filter(|_| enable_thinking);
         for (key, value) in [
             ("temperature", options.temperature.map(Value::from)),
             ("max_tokens", options.max_tokens.map(Value::from)),
@@ -477,7 +479,7 @@ fn chat_body(turn: &Turn, limit: usize) -> Result<String, Diagnostic> {
                 options.frequency_penalty.map(Value::from),
             ),
             ("seed", options.seed.map(Value::from)),
-            ("thinking_budget", options.thinking_budget.map(Value::from)),
+            ("thinking_budget", thinking_budget.map(Value::from)),
             ("stop", stop.map(|stop| json!(stop))),
         ] {
             if let Some(value) = value {

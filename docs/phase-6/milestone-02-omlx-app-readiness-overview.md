@@ -1,6 +1,6 @@
 # P6-M2 oMLX application readiness
 
-Status: Done
+Status: Active
 
 Close the gaps that stop an application such as buddi from moving its local Ollama captions and scripts to oMLX. This milestone fixes connector faults and adds temperature, an output limit, and model warm-up.
 
@@ -64,13 +64,22 @@ Decided by the project owner on 2026-12-25.
 - [x] The user guide, troubleshooting guide, and offline fixture inventory match the code.
 - [x] The standard Cargo gate passes.
 
+Added when the milestone was reopened for review:
+
+- [x] `thinking_budget` is sent only when the request turns thinking on.
+- [x] The docs say that a model the server lists only by an alias can't be warmed up.
+- [x] The full Cargo gate passes on the final review changes.
+- [x] The live oMLX tests pass again after the review changes.
+- [ ] The project owner decides whether warm-up should support a model listed only by an alias.
+
 ## Verification record
 
-Recorded on 2026-12-25.
+Recorded on 2026-12-25, before the milestone was reopened.
 
 - **Offline.** `cargo fmt`, `cargo clippy`, `cargo doc`, and `cargo test` pass, with 281 tests passed. The [oMLX fixtures](../../src/connector/omlx/tests.rs) cover the control limit, diagnostics, generation settings, and warm-up.
 - **Timing flakes.** Across this milestone's full runs, two process-timing tests outside the oMLX connector failed once each: `cancel_reconciles_matching_results_and_times_out_without_one` and `drop_stops_known_helpers`. Each passed five of five alone, and the last four full runs were clean. The unmodified 6.1.0 code also failed one of four runs, on `cleanup_stops_helpers`.
 - **Live.** All nine oMLX tests have passed on 0.8.9. `reference_omlx_image_formats` is intermittent: it failed in two of eight runs, each time on the count in the last HEIF image. It sends no sampling settings, so the server samples at its own temperature. The [support matrix](../phase-1/evidence/README.md#omlx-reference-verification) has the results.
 - **Exempted.** The project owner exempted the live cold-load test on 2026-12-25. Loading an unloaded model through warm-up, and how long that takes, remain untested on a real server. Offline fixtures cover a load that outlasts `startup`.
+- **After reopening, 2026-12-25.** The full Cargo gate passes with 281 tests, and all nine live oMLX tests passed in one run on the reference model. The review findings themselves weren't reproduced live: no test uses a Gemma 4 model or a model with a server alias.
 
 See the [architecture](milestone-02-omlx-app-readiness-architecture.md) and [execution plan](milestone-02-omlx-app-readiness-execution-plan.md).
