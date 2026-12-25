@@ -41,10 +41,10 @@ if !qualifies(&version, QUALIFIED_VERSION) {
 
 Fixes findings 3, 4, and 8. Files: `src/connector/omlx/mod.rs`, `src/connector/omlx/stream.rs`, `src/api/outcome.rs`, `src/api/error.rs`, `src/client.rs`, `src/connector/omlx/tests.rs`.
 
-- [ ] Add failing tests: bind a listener, drop it, and expect `ConnectionFailed`. Then return HTML from the catalog, and a wrong OpenAPI title from the version route, and expect `InvalidProtocol`. Return 500 from the version route and expect `HttpStatus(500)`. Assert that no chat POST arrives.
-- [ ] Add failing `Client::list_models` tests. Expect `Error::ModelListFailed` with `ConnectionFailed`, `AuthenticationFailed` for 401, `InvalidProtocol` for HTML, `WireLimit` for an oversized reply, and `CredentialUnavailable` without a resolver.
-- [ ] Move the status mapping in `Chat::response` into `http_failure(StatusCode) -> (FinalStatus, Diagnostic)` in `mod.rs`. Use its diagnostic for every non-200 reply in `version` and `catalog`. The catalog's current results don't change.
-- [ ] Add two more helpers in `mod.rs`. Use them for every control request, and use `send_error` in the `Sending` state in `stream.rs`.
+- [x] Add failing tests: bind a listener, drop it, and expect `ConnectionFailed`. Then return HTML from the catalog, and a wrong OpenAPI title from the version route, and expect `InvalidProtocol`. Return 500 from the version route and expect `HttpStatus(500)`. Assert that no chat POST arrives.
+- [x] Add failing `Client::list_models` tests. Expect `Error::ModelListFailed` with `ConnectionFailed`, `AuthenticationFailed` for 401, `InvalidProtocol` for HTML, `WireLimit` for an oversized reply, and `CredentialUnavailable` without a resolver.
+- [x] Move the status mapping in `Chat::response` into `http_failure(StatusCode) -> (FinalStatus, Diagnostic)` in `mod.rs`. Use its diagnostic for every non-200 reply in `version` and `catalog`. The catalog's current results don't change.
+- [x] Add two more helpers in `mod.rs`. Use them for every control request, and use `send_error` in the `Sending` state in `stream.rs`.
 
 ```rust
 fn send_error(error: reqwest::Error) -> Diagnostic {
@@ -65,15 +65,15 @@ async fn control_json(reply: &mut reqwest::Response) -> Result<Value, Diagnostic
 }
 ```
 
-- [ ] Return `InvalidProtocol` from the shape checks in `health`, `version`, and `parse_catalog`. Leave the shared `http_json` and the stream parser unchanged.
-- [ ] Update the `ConnectionFailed` rustdoc to cover both local connectors.
-- [ ] Add `Error::ModelListFailed(Diagnostic)` with its `Display` arm, and update the `list_models` and `ModelListUnavailable` rustdoc. In the oMLX `models`, replace the `unavailable` closure with the variant itself:
+- [x] Return `InvalidProtocol` from the shape checks in `health`, `version`, and `parse_catalog`. Leave the shared `http_json` and the stream parser unchanged.
+- [x] Update the `ConnectionFailed` rustdoc to cover both local connectors.
+- [x] Add `Error::ModelListFailed(Diagnostic)` with its `Display` arm, and update the `list_models` and `ModelListUnavailable` rustdoc. In the oMLX `models`, replace the `unavailable` closure with the variant itself:
 
 ```rust
 let endpoint = self.endpoint(profile).map_err(Error::ModelListFailed)?;
 ```
 
-- [ ] Commit: `fix(omlx): distinguish connection and protocol failures`
+- [x] Commit: `fix(omlx): distinguish connection and protocol failures`
 
 ## Task 3: Add temperature and output limit
 

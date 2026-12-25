@@ -1,4 +1,4 @@
-use super::{Capability, CredentialRef};
+use super::{Capability, CredentialRef, Diagnostic};
 use std::{fmt, future::Future, pin::Pin};
 
 /// Resolves a caller-owned credential reference to its current secret.
@@ -106,6 +106,9 @@ pub enum Error {
     SessionUnavailable,
     /// The connector can't list models, or the provider didn't return a list.
     ModelListUnavailable,
+    /// The provider's model list could not be read, for this reason. Only oMLX
+    /// reports a reason.
+    ModelListFailed(Diagnostic),
 }
 
 impl fmt::Display for Error {
@@ -124,6 +127,7 @@ impl fmt::Display for Error {
             Self::SessionScopeMismatch => f.write_str("native session scope mismatch"),
             Self::SessionUnavailable => f.write_str("native session unavailable"),
             Self::ModelListUnavailable => f.write_str("model list unavailable"),
+            Self::ModelListFailed(diagnostic) => write!(f, "model list failed: {diagnostic:?}"),
         }
     }
 }

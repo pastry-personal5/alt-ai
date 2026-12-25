@@ -77,19 +77,9 @@ impl Chat {
     }
 
     fn response(&mut self, response: Response) -> Result<Kind, Diagnostic> {
-        use FinalStatus::{Failed, Rejected};
         let status = response.status();
         if status != StatusCode::OK {
-            let (outcome, diagnostic) = match status {
-                StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
-                    (Rejected, Diagnostic::AuthenticationFailed)
-                }
-                StatusCode::TOO_MANY_REQUESTS => (Failed, Diagnostic::RateLimited),
-                _ if status.is_client_error() => {
-                    (Rejected, Diagnostic::HttpStatus(status.as_u16()))
-                }
-                _ => (Failed, Diagnostic::HttpStatus(status.as_u16())),
-            };
+            let (outcome, diagnostic) = super::http_failure(status);
             self.state = State::Closed;
             return Ok(self.terminal(outcome, Some(diagnostic), None));
         }
@@ -118,7 +108,7 @@ impl Chat {
             if model != self.requested {
                 self.state = State::Closed;
                 return Ok(self.terminal(
-                    Failed,
+                    FinalStatus::Failed,
                     Some(Diagnostic::ModelMismatch),
                     Some(model.into()),
                 ));
@@ -285,7 +275,7 @@ impl Chat {
                     self.state = State::Sending(Box::pin(request.send()));
                 }
                 State::Sending(send) => {
-                    let reply = send.await.map_err(|_| Diagnostic::TransportFailed)?;
+                    let reply = send.await.map_err(super::send_error)?;
                     return self.response(reply).map(Some);
                 }
                 State::Reading(reply) => {

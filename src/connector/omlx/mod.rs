@@ -166,16 +166,15 @@ impl Connector for Omlx {
         profile: &'a ResolvedProfile,
     ) -> Task<'a, Result<Vec<ModelInfo>, Error>> {
         Box::pin(async move {
-            let unavailable = |_| Error::ModelListUnavailable;
-            let endpoint = self.endpoint(profile).map_err(unavailable)?;
+            let endpoint = self.endpoint(profile).map_err(Error::ModelListFailed)?;
             let authorization = self
                 .authorization(endpoint.config)
                 .await
-                .map_err(unavailable)?;
+                .map_err(Error::ModelListFailed)?;
             let catalog = endpoint
                 .catalog(authorization.as_ref())
                 .await
-                .map_err(unavailable)?;
+                .map_err(Error::ModelListFailed)?;
             Ok(catalog
                 .into_keys()
                 .map(|model| ModelInfo {
@@ -250,13 +249,13 @@ impl Endpoint<'_> {
             .get(self.url("/health"))
             .send()
             .await
-            .map_err(|_| Diagnostic::TransportFailed)?;
+            .map_err(send_error)?;
         let status = reply.status();
-        let body = http_json(&mut reply, CONTROL_REPLY_BYTES).await?;
+        let body = control_json(&mut reply).await?;
         match (status, body["status"].as_str()) {
             (StatusCode::OK, Some("healthy"))
             | (StatusCode::SERVICE_UNAVAILABLE, Some("loading")) => Ok(()),
-            _ => Err(Diagnostic::InvalidTerminal),
+            _ => Err(Diagnostic::InvalidProtocol),
         }
     }
 
@@ -266,14 +265,14 @@ impl Endpoint<'_> {
             .get(self.url("/openapi.json"))
             .send()
             .await
-            .map_err(|_| Diagnostic::TransportFailed)?;
+            .map_err(send_error)?;
         if reply.status() != StatusCode::OK {
-            return Err(Diagnostic::InvalidTerminal);
+            return Err(http_failure(reply.status()).1);
         }
-        let schema = http_json(&mut reply, CONTROL_REPLY_BYTES).await?;
+        let schema = control_json(&mut reply).await?;
         let info = &schema["info"];
         if info["title"] != "oMLX API" {
-            return Err(Diagnostic::InvalidTerminal);
+            return Err(Diagnostic::InvalidProtocol);
         }
         info["version"]
             .as_str()
@@ -283,7 +282,7 @@ impl Endpoint<'_> {
                     && version.bytes().all(|b| b.is_ascii_graphic())
             })
             .map(str::to_owned)
-            .ok_or(Diagnostic::InvalidTerminal)
+            .ok_or(Diagnostic::InvalidProtocol)
     }
 
     async fn catalog(
@@ -293,38 +292,62 @@ impl Endpoint<'_> {
         let mut reply = authorize(self.client.get(self.url("/v1/models")), authorization)
             .send()
             .await
-            .map_err(|_| Diagnostic::TransportFailed)?;
-        match reply.status() {
-            StatusCode::OK => {}
-            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
-                return Err(Diagnostic::AuthenticationFailed);
-            }
-            StatusCode::TOO_MANY_REQUESTS => return Err(Diagnostic::RateLimited),
-            status => return Err(Diagnostic::HttpStatus(status.as_u16())),
+            .map_err(send_error)?;
+        if reply.status() != StatusCode::OK {
+            return Err(http_failure(reply.status()).1);
         }
-        let body = http_json(&mut reply, CONTROL_REPLY_BYTES).await?;
+        let body = control_json(&mut reply).await?;
         parse_catalog(&body)
     }
 }
 
+fn send_error(error: reqwest::Error) -> Diagnostic {
+    if error.is_connect() {
+        Diagnostic::ConnectionFailed
+    } else {
+        Diagnostic::TransportFailed
+    }
+}
+
+fn http_failure(status: StatusCode) -> (FinalStatus, Diagnostic) {
+    use FinalStatus::{Failed, Rejected};
+    match status {
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
+            (Rejected, Diagnostic::AuthenticationFailed)
+        }
+        StatusCode::TOO_MANY_REQUESTS => (Failed, Diagnostic::RateLimited),
+        _ if status.is_client_error() => (Rejected, Diagnostic::HttpStatus(status.as_u16())),
+        _ => (Failed, Diagnostic::HttpStatus(status.as_u16())),
+    }
+}
+
+async fn control_json(reply: &mut reqwest::Response) -> Result<Value, Diagnostic> {
+    http_json(reply, CONTROL_REPLY_BYTES)
+        .await
+        .map_err(|diagnostic| match diagnostic {
+            Diagnostic::InvalidTerminal => Diagnostic::InvalidProtocol,
+            other => other,
+        })
+}
+
 fn parse_catalog(body: &Value) -> Result<BTreeMap<String, Option<String>>, Diagnostic> {
     if body["object"] != "list" {
-        return Err(Diagnostic::InvalidTerminal);
+        return Err(Diagnostic::InvalidProtocol);
     }
-    let entries = body["data"].as_array().ok_or(Diagnostic::InvalidTerminal)?;
+    let entries = body["data"].as_array().ok_or(Diagnostic::InvalidProtocol)?;
     let mut models = BTreeMap::new();
     for entry in entries {
         let id = entry["id"]
             .as_str()
             .filter(|id| valid_model_id(id))
-            .ok_or(Diagnostic::InvalidTerminal)?;
+            .ok_or(Diagnostic::InvalidProtocol)?;
         let kind = match &entry["model_type"] {
             Value::Null => None,
             Value::String(kind) => Some(kind.clone()),
-            _ => return Err(Diagnostic::InvalidTerminal),
+            _ => return Err(Diagnostic::InvalidProtocol),
         };
         if models.insert(id.to_owned(), kind).is_some() {
-            return Err(Diagnostic::InvalidTerminal);
+            return Err(Diagnostic::InvalidProtocol);
         }
     }
     models.retain(|_, kind| {

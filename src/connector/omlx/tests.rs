@@ -850,6 +850,90 @@ async fn oversized_control_replies_report_the_wire_limit() {
     }
 }
 
+#[tokio::test]
+async fn control_failures_report_their_cause_and_send_no_prompt() {
+    for (catalog_reply, version_reply, diagnostic) in [
+        ("<html></html>", None, Diagnostic::InvalidProtocol),
+        (r#"{"object":"other"}"#, None, Diagnostic::InvalidProtocol),
+        (
+            CATALOG,
+            Some((200, r#"{"info":{"title":"Other API","version":"0.8.5"}}"#)),
+            Diagnostic::InvalidProtocol,
+        ),
+        (CATALOG, Some((500, "")), Diagnostic::HttpStatus(500)),
+    ] {
+        let (listener, profile) = fixture(false).await;
+        let peer = tokio::spawn(async move {
+            catalog(&listener, false, catalog_reply).await;
+            if let Some((status, body)) = version_reply {
+                receive(&listener, "GET /openapi.json", false)
+                    .await
+                    .respond(status, "", body)
+                    .await;
+            }
+            assert!(
+                timeout(Duration::from_millis(100), listener.accept())
+                    .await
+                    .is_err()
+            );
+        });
+        let outcome = crate::Client::new()
+            .run(profile, Request::text("private"))
+            .await
+            .unwrap()
+            .result()
+            .await;
+        assert_eq!(outcome.diagnostics, [diagnostic], "{outcome:?}");
+        peer.await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn refused_connections_are_reported() {
+    let (listener, profile) = fixture(false).await;
+    drop(listener);
+    let client = crate::Client::new();
+    assert_eq!(
+        client.list_models(&profile).await,
+        Err(Error::ModelListFailed(Diagnostic::ConnectionFailed))
+    );
+    let outcome = client
+        .run(profile, Request::text("private"))
+        .await
+        .unwrap()
+        .result()
+        .await;
+    assert_eq!(outcome.diagnostics, [Diagnostic::ConnectionFailed]);
+}
+
+#[tokio::test]
+async fn model_listing_reports_the_cause() {
+    let oversized = " ".repeat(CONTROL_REPLY_BYTES + 1);
+    for (status, body, diagnostic) in [
+        (401, String::new(), Diagnostic::AuthenticationFailed),
+        (200, "<html></html>".into(), Diagnostic::InvalidProtocol),
+        (200, oversized, Diagnostic::WireLimit),
+    ] {
+        let (listener, profile) = fixture(false).await;
+        let peer = tokio::spawn(async move {
+            receive(&listener, "GET /v1/models", false)
+                .await
+                .respond(status, "", &body)
+                .await;
+        });
+        assert_eq!(
+            crate::Client::new().list_models(&profile).await,
+            Err(Error::ModelListFailed(diagnostic))
+        );
+        peer.await.unwrap();
+    }
+    let (_listener, profile) = fixture(true).await;
+    assert_eq!(
+        crate::Client::new().list_models(&profile).await,
+        Err(Error::ModelListFailed(Diagnostic::CredentialUnavailable))
+    );
+}
+
 #[test]
 fn ignores_environment_proxies() {
     let trap = std::net::TcpListener::bind("127.0.0.1:0").unwrap();

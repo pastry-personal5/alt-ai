@@ -147,9 +147,10 @@ impl Client {
     ///
     /// Like [`Client::check`], this skips admission and runs within the
     /// profile's startup limit. It sends no prompt. Returns
-    /// [`Error::InvalidProfile`] for an invalid profile and
-    /// [`Error::ModelListUnavailable`] when the connector can't list models or
-    /// the provider fails.
+    /// [`Error::InvalidProfile`] for an invalid profile,
+    /// [`Error::ModelListFailed`] with the reason when an oMLX lookup fails, and
+    /// [`Error::ModelListUnavailable`] when the connector can't list models,
+    /// the startup limit passes, or another provider fails.
     pub async fn list_models(&self, profile: &Profile) -> Result<Vec<ModelInfo>, Error> {
         let profile = ResolvedProfile::resolve(profile)?;
         let connector = self.connector(&profile)?;

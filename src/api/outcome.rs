@@ -110,7 +110,7 @@ pub enum Diagnostic {
     CleanupFailed,
     /// A supervised process or connection failed locally.
     TransportFailed,
-    /// The local Ollama connector could not open the connection.
+    /// The local Ollama or oMLX connector could not open the connection.
     ConnectionFailed,
     /// The endpoint did not speak the expected HTTP protocol.
     InvalidProtocol,
