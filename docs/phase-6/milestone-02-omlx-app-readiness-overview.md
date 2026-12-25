@@ -1,6 +1,6 @@
 # P6-M2 oMLX application readiness
 
-Status: Active
+Status: Done
 
 Close the gaps that stop an application such as buddi from moving its local Ollama captions and scripts to oMLX. This milestone fixes connector faults and adds temperature, an output limit, and model warm-up.
 
