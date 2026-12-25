@@ -64,7 +64,7 @@ let request = Request {
 };
 ```
 
-Set `OmlxOptions::temperature` and `OmlxOptions::max_tokens` to override the server's settings for one request. Invalid values return `Error::InvalidRequest`. Reaching `max_tokens` returns `FinalStatus::Incomplete` with the partial text. With thinking on, reasoning can use up the limit before any answer text arrives. 
+Set `OmlxOptions::temperature` and `OmlxOptions::max_tokens` to override the server's settings for one request. Invalid values return `Error::InvalidRequest`. Reaching `max_tokens` returns `FinalStatus::Incomplete` with the partial text. With thinking on, reasoning can use up the limit before any answer text arrives.
 
 `OmlxOptions` also takes these settings. An unset field keeps the server's value.
 

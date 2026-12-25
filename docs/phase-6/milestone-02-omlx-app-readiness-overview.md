@@ -69,8 +69,8 @@ Decided by the project owner on 2026-12-25.
 Recorded on 2026-12-25.
 
 - **Offline.** `cargo fmt`, `cargo clippy`, `cargo doc`, and `cargo test` pass, with 281 tests passed. The [oMLX fixtures](../../src/connector/omlx/tests.rs) cover the control limit, diagnostics, generation settings, and warm-up.
-- **Timing flake.** `cancel_reconciles_matching_results_and_times_out_without_one`, a Claude fixture test, failed in one of five full runs and passed five of five alone. This milestone doesn't change the Claude connector.
-- **Live.** All nine oMLX tests have passed on 0.8.9. `reference_omlx_image_formats` is intermittent: it failed in two of eight later runs, each time on the count in the last HEIF image. It sends no sampling settings, so the server samples at its own temperature. The [support matrix](../phase-1/evidence/README.md#omlx-reference-verification) has the results.
+- **Timing flakes.** Across this milestone's full runs, two process-timing tests outside the oMLX connector failed once each: `cancel_reconciles_matching_results_and_times_out_without_one` and `drop_stops_known_helpers`. Each passed five of five alone, and the last four full runs were clean. The unmodified 6.1.0 code also failed one of four runs, on `cleanup_stops_helpers`.
+- **Live.** All nine oMLX tests have passed on 0.8.9. `reference_omlx_image_formats` is intermittent: it failed in two of eight runs, each time on the count in the last HEIF image. It sends no sampling settings, so the server samples at its own temperature. The [support matrix](../phase-1/evidence/README.md#omlx-reference-verification) has the results.
 - **Open.** A cold load hasn't been tested. The owner must unload the pinned model first.
 
 See the [architecture](milestone-02-omlx-app-readiness-architecture.md) and [execution plan](milestone-02-omlx-app-readiness-execution-plan.md).
