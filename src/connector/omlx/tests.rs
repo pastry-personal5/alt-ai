@@ -1011,6 +1011,171 @@ async fn invalid_generation_settings_are_rejected_before_network() {
     );
 }
 
+fn warmup() -> Request {
+    Request {
+        options: ProviderOptions::OmlxWarmup,
+        ..Request::default()
+    }
+}
+
+/// Answers the prompt-free checks, then waits for the load request.
+async fn load(listener: &TcpListener, credentialed: bool) -> Connection {
+    catalog(listener, credentialed, CATALOG).await;
+    version(listener, VERSION).await;
+    receive(listener, "POST /v1/models/vision:alias/load", credentialed).await
+}
+
+async fn warm(status: u16, body: &'static str) -> Outcome {
+    let (listener, profile) = fixture(true).await;
+    let peer = tokio::spawn(async move {
+        let connection = load(&listener, true).await;
+        assert!(connection.body.is_empty());
+        connection.respond(status, "", body).await;
+        assert!(
+            timeout(Duration::from_millis(50), listener.accept())
+                .await
+                .is_err()
+        );
+    });
+    let client = crate::Client::with_credentials(Arc::new(Key(AtomicUsize::new(0))));
+    let outcome = client.run(profile, warmup()).await.unwrap().result().await;
+    peer.await.unwrap();
+    outcome
+}
+
+#[tokio::test]
+async fn warmup_loads_the_model_without_a_prompt() {
+    for body in [
+        r#"{"status":"ok","model_id":"vision:alias","message":"Loaded vision:alias"}"#,
+        r#"{"status":"ok","model_id":"vision:alias","message":"Already loaded: vision:alias"}"#,
+    ] {
+        let outcome = warm(200, body).await;
+        assert_eq!(outcome.status, FinalStatus::Completed, "{outcome:?}");
+        assert_eq!(outcome.effective_model.as_deref(), Some(MODEL));
+        assert!(outcome.text.is_empty());
+        assert_eq!(outcome.usage, Usage::default());
+    }
+}
+
+#[tokio::test]
+async fn warmup_failures_keep_their_cause() {
+    use FinalStatus::{Failed, Rejected};
+    for (code, status, diagnostic) in [
+        (401, Rejected, Diagnostic::AuthenticationFailed),
+        (404, Rejected, Diagnostic::HttpStatus(404)),
+        (405, Rejected, Diagnostic::HttpStatus(405)),
+        (409, Rejected, Diagnostic::HttpStatus(409)),
+        (429, Failed, Diagnostic::RateLimited),
+        (507, Failed, Diagnostic::HttpStatus(507)),
+    ] {
+        let outcome = warm(code, "").await;
+        assert_eq!(outcome.status, status, "{outcome:?}");
+        assert_eq!(outcome.diagnostics, [diagnostic]);
+    }
+    for body in [
+        r#"{"status":"ok","model_id":"other"}"#,
+        r#"{"status":"loading","model_id":"vision:alias"}"#,
+        "<html></html>",
+    ] {
+        let outcome = warm(200, body).await;
+        assert_ne!(outcome.status, FinalStatus::Completed, "{outcome:?}");
+        assert_eq!(outcome.diagnostics, [Diagnostic::InvalidProtocol]);
+    }
+}
+
+#[tokio::test]
+async fn warmup_encodes_the_model_as_one_path_segment() {
+    let (listener, mut profile) = fixture(false).await;
+    profile.model = "a/b?c#d".into();
+    let peer = tokio::spawn(async move {
+        catalog(
+            &listener,
+            false,
+            r#"{"object":"list","data":[{"id":"a/b?c#d"}]}"#,
+        )
+        .await;
+        version(&listener, VERSION).await;
+        receive(&listener, "POST /v1/models/a%2Fb%3Fc%23d/load", false)
+            .await
+            .respond(200, "", r#"{"status":"ok","model_id":"a/b?c#d"}"#)
+            .await;
+    });
+    let outcome = crate::Client::new()
+        .run(profile, warmup())
+        .await
+        .unwrap()
+        .result()
+        .await;
+    assert_eq!(outcome.status, FinalStatus::Completed, "{outcome:?}");
+    peer.await.unwrap();
+}
+
+#[tokio::test]
+async fn warmup_can_outlast_startup_and_cancel_leaves_it_uncertain() {
+    let (listener, mut profile) = fixture(false).await;
+    profile.limits.startup = Duration::from_millis(500);
+    let (arrived, waiting) = tokio::sync::oneshot::channel();
+    let peer = tokio::spawn(async move {
+        let connection = load(&listener, false).await;
+        tokio::time::sleep(Duration::from_millis(800)).await;
+        connection
+            .respond(200, "", r#"{"status":"ok","model_id":"vision:alias"}"#)
+            .await;
+        let mut connection = load(&listener, false).await;
+        arrived.send(()).unwrap();
+        let mut byte = [0];
+        assert_eq!(connection.socket.read(&mut byte).await.unwrap(), 0);
+    });
+    let client = crate::Client::new();
+    let outcome = client
+        .run(profile.clone(), warmup())
+        .await
+        .unwrap()
+        .result()
+        .await;
+    assert_eq!(outcome.status, FinalStatus::Completed, "{outcome:?}");
+    let operation = client.run(profile, warmup()).await.unwrap();
+    waiting.await.unwrap();
+    assert_eq!(operation.cancel().await.status, FinalStatus::Uncertain);
+    peer.await.unwrap();
+}
+
+#[tokio::test]
+async fn warmup_accepts_only_an_empty_text_request_on_omlx() {
+    let (listener, profile) = fixture(false).await;
+    let mut ollama = profile.clone();
+    ollama.config = ConnectorConfig::Ollama(OllamaConfig {
+        endpoint: "http://127.0.0.1:11434".into(),
+        credential: None,
+    });
+    let with_message = Request {
+        options: ProviderOptions::OmlxWarmup,
+        ..Request::text("private")
+    };
+    let with_schema = Request {
+        output: OutputMode::JsonSchema(json!({"type":"object"})),
+        ..warmup()
+    };
+    let without_warmup = Request {
+        options: ProviderOptions::Omlx(OmlxOptions::default()),
+        ..Request::default()
+    };
+    for (profile, request) in [
+        (profile.clone(), with_message),
+        (profile.clone(), with_schema),
+        (profile, without_warmup),
+        (ollama, warmup()),
+    ] {
+        let result = crate::Client::new().run(profile, request).await;
+        assert!(matches!(result, Err(Error::InvalidRequest)));
+    }
+    assert!(
+        timeout(Duration::from_millis(50), listener.accept())
+            .await
+            .is_err()
+    );
+}
+
 #[test]
 fn ignores_environment_proxies() {
     let trap = std::net::TcpListener::bind("127.0.0.1:0").unwrap();

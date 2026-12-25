@@ -186,6 +186,9 @@ pub enum ProviderOptions {
     Ollama(OllamaOptions),
     /// oMLX chat settings.
     Omlx(OmlxOptions),
+    /// Load an oMLX model without a prompt. Use an empty message list and text
+    /// output. Model aliases and IDs that contain `/` can't be loaded.
+    OmlxWarmup,
     /// Generation settings for a local-only Ollama profile.
     OllamaLocal(OllamaLocalOptions),
     /// Warm up a local-only Ollama model. Use an empty message list and text output.
@@ -199,7 +202,7 @@ impl ProviderOptions {
             Self::Qwen(_) => Some(Provider::Qwen),
             Self::Claude(_) => Some(Provider::Claude),
             Self::Codex(_) => Some(Provider::Codex),
-            Self::Omlx(_) => Some(Provider::Omlx),
+            Self::Omlx(_) | Self::OmlxWarmup => Some(Provider::Omlx),
             Self::Ollama(_) | Self::OllamaLocal(_) | Self::OllamaWarmup(_) => {
                 Some(Provider::Ollama)
             }

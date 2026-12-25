@@ -115,7 +115,7 @@ if let ProviderOptions::Omlx(options) = &request.options
 
 Covers finding 7. Files: `src/api/request.rs`, `src/runtime/request.rs`, `src/connector/omlx/mod.rs`, `src/connector/omlx/stream.rs`, `src/connector/omlx/load.rs`, `src/connector/omlx/tests.rs`.
 
-- [ ] Add failing tests:
+- [x] Add failing tests:
   - A loaded and a newly loaded model both return `Completed`, with empty text, no usage, and the effective model set.
   - The credential is sent, the POST body is empty, and no chat request arrives.
   - A model ID containing `/`, `?`, and `#` is percent-encoded into one path segment.
@@ -123,11 +123,11 @@ Covers finding 7. Files: `src/api/request.rs`, `src/runtime/request.rs`, `src/co
   - A different `model_id`, or a `status` other than `ok`, returns `InvalidProtocol` and never `Completed`.
   - Messages or a JSON Schema on a warm-up return `Error::InvalidRequest`. So does `OmlxWarmup` on an Ollama profile, and an empty message list with ordinary oMLX options.
   - A reply slower than `startup` still completes within `no_progress`. Cancelling an unanswered load returns `Uncertain`.
-- [ ] Add `ProviderOptions::OmlxWarmup` with `Provider::Omlx`.
-- [ ] In `runtime/request.rs`, map it to `OperationKind::Warmup` and allow its empty message list. Keep it out of `local_options`, which must stay Ollama-only.
-- [ ] In `validate_request`, require no messages and `OutputMode::Text` for the variant.
-- [ ] Add `load.rs` with an exchange that sends on first poll, maps HTTP errors with `http_failure`, reads the reply with `control_json`, and emits `Accepted` then the terminal. Follow the shape of `LocalExchange` in `src/connector/ollama/local.rs`.
-- [ ] In `open`, skip `chat_body` for a warm-up. After the shared catalog and version checks, build the URL and return the new exchange:
+- [x] Add `ProviderOptions::OmlxWarmup` with `Provider::Omlx`.
+- [x] In `runtime/request.rs`, map it to `OperationKind::Warmup` and allow its empty message list. Keep it out of `local_options`, which must stay Ollama-only.
+- [x] In `validate_request`, require no messages and `OutputMode::Text` for the variant.
+- [x] Add `load.rs` with an exchange that sends on first poll, maps HTTP errors with `http_failure`, reads the reply with `control_json`, and emits `Accepted` then the terminal. Follow the shape of `LocalExchange` in `src/connector/ollama/local.rs`.
+- [x] In `open`, skip `chat_body` for a warm-up. After the shared catalog and version checks, build the URL and return the new exchange:
 
 ```rust
 let mut url = reqwest::Url::parse(&endpoint.config.endpoint)
@@ -137,7 +137,7 @@ url.path_segments_mut()
     .extend(["v1", "models", turn.model.as_str(), "load"]);
 ```
 
-- [ ] Commit: `feat(omlx): add model warm-up`
+- [x] Commit: `feat(omlx): add model warm-up`
 
 ## Task 5: Verify on the installed server
 

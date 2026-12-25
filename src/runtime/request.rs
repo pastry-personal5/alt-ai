@@ -31,7 +31,10 @@ impl TurnShape {
     pub(crate) fn new(request: &Request, mode: Mode, compact: bool) -> Self {
         let operation = if compact {
             OperationKind::Compact
-        } else if matches!(request.options, ProviderOptions::OllamaWarmup(_)) {
+        } else if matches!(
+            request.options,
+            ProviderOptions::OllamaWarmup(_) | ProviderOptions::OmlxWarmup
+        ) {
             OperationKind::Warmup
         } else {
             OperationKind::Generate
@@ -131,8 +134,14 @@ impl Prepared {
         }
         let model = request.model.as_deref().unwrap_or(&profile.model);
         let local = matches!(profile.config, ConnectorConfig::OllamaLocal { .. });
-        let warmup = matches!(request.options, ProviderOptions::OllamaWarmup(_));
-        let local_options = warmup || matches!(request.options, ProviderOptions::OllamaLocal(_));
+        let local_options = matches!(
+            request.options,
+            ProviderOptions::OllamaLocal(_) | ProviderOptions::OllamaWarmup(_)
+        );
+        let warmup = matches!(
+            request.options,
+            ProviderOptions::OllamaWarmup(_) | ProviderOptions::OmlxWarmup
+        );
         if !valid_model_id(model)
             || local != local_options
             || (local && request.model.is_some())

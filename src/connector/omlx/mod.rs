@@ -14,13 +14,14 @@ use serde_json::{Value, json};
 use std::{collections::BTreeMap, net::IpAddr, sync::Arc};
 use tokio::time::timeout;
 
+mod load;
 mod stream;
 
 /// The first qualified version; later versions with the same major version also qualify.
 const QUALIFIED_VERSION: &str = "0.8.5";
 /// The model whose image input and schema output were probed on the qualified version.
 const QUALIFIED_MODEL: &str = "Qwen4-35B-A3B-oQ6e-mtp";
-/// Bounds health, catalog, and version replies. The chat stream uses `Limits::wire_bytes`.
+/// Bounds health, catalog, version, and load replies. The chat stream uses `Limits::wire_bytes`.
 const CONTROL_REPLY_BYTES: usize = 1024 * 1024;
 const IMAGE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/webp", "image/heif"];
 
@@ -189,7 +190,11 @@ impl Connector for Omlx {
     fn open(&self, turn: Turn) -> Task<'_, Result<Box<dyn Exchange>, Diagnostic>> {
         Box::pin(async move {
             let limits = &turn.profile.profile.limits;
-            let body = chat_body(&turn, limits.request_bytes)?;
+            // A warm-up has no chat body.
+            let body = match turn.request.options {
+                ProviderOptions::OmlxWarmup => None,
+                _ => Some(chat_body(&turn, limits.request_bytes)?),
+            };
             let endpoint = self.endpoint(&turn.profile)?;
             let authorization = self.authorization(endpoint.config).await?;
             let catalog = endpoint.catalog(authorization.as_ref()).await?;
@@ -212,6 +217,18 @@ impl Connector for Omlx {
             if !qualifies(&version, QUALIFIED_VERSION) {
                 return Err(Diagnostic::ToolUnavailable);
             }
+            let Some(body) = body else {
+                let mut url = reqwest::Url::parse(&endpoint.config.endpoint)
+                    .map_err(|_| Diagnostic::TransportFailed)?;
+                url.path_segments_mut()
+                    .map_err(|()| Diagnostic::TransportFailed)?
+                    .extend(["v1", "models", turn.model.as_str(), "load"]);
+                let request = authorize(endpoint.client.post(url), authorization.as_ref());
+                return Ok(
+                    Box::new(load::Load::new(request, turn.model, turn.operation_id))
+                        as Box<dyn Exchange>,
+                );
+            };
             let request = authorize(
                 endpoint.client.post(endpoint.url("/v1/chat/completions")),
                 authorization.as_ref(),
@@ -519,9 +536,14 @@ fn image_evidence(profile: &ResolvedProfile, version: &str) -> Vec<CapabilityEvi
         .collect()
 }
 
-/// Rejects invalid generation settings and image parts whose container doesn't
-/// match a qualified format.
+/// Rejects invalid generation settings, warm-ups with content, and image parts
+/// whose container doesn't match a qualified format.
 pub(super) fn validate_request(request: &Request) -> Result<(), Error> {
+    if request.options == ProviderOptions::OmlxWarmup
+        && (!request.messages.is_empty() || request.output != OutputMode::Text)
+    {
+        return Err(Error::InvalidRequest);
+    }
     if let ProviderOptions::Omlx(options) = &request.options
         && (options.max_tokens == Some(0)
             || options
