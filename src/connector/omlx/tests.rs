@@ -938,20 +938,39 @@ async fn model_listing_reports_the_cause() {
 
 #[tokio::test]
 async fn generation_settings_are_sent_only_when_set() {
-    let cases = [(None, None), (Some(0.0), Some(300))];
+    let all = OmlxOptions {
+        temperature: Some(0.0),
+        max_tokens: Some(300),
+        top_p: Some(1.0),
+        top_k: Some(0),
+        min_p: Some(0.0),
+        repetition_penalty: Some(1.1),
+        presence_penalty: Some(-0.5),
+        frequency_penalty: Some(0.25),
+        seed: Some(u64::MAX),
+        stop: vec!["END".into(), "\n\n".into()],
+        ..OmlxOptions::default()
+    };
+    let expected = json!({
+        "temperature": 0.0,
+        "max_tokens": 300,
+        "top_p": 1.0,
+        "top_k": 0,
+        "min_p": 0.0,
+        "repetition_penalty": 1.1,
+        "presence_penalty": -0.5,
+        "frequency_penalty": 0.25,
+        "seed": u64::MAX,
+        "stop": ["END", "\n\n"]
+    });
     let (listener, profile) = fixture(false).await;
     let peer = tokio::spawn(async move {
-        for (temperature, max_tokens) in cases {
+        for set in [false, true] {
             let connection = chat(&listener, false).await;
             let body: Value = serde_json::from_slice(&connection.body).unwrap();
-            assert_eq!(
-                body.get("temperature").cloned(),
-                temperature.map(|value| json!(value))
-            );
-            assert_eq!(
-                body.get("max_tokens").cloned(),
-                max_tokens.map(|value| json!(value))
-            );
+            for (key, value) in expected.as_object().unwrap() {
+                assert_eq!(body.get(key), set.then_some(value), "{key}");
+            }
             connection
                 .respond(
                     200,
@@ -961,13 +980,9 @@ async fn generation_settings_are_sent_only_when_set() {
                 .await;
         }
     });
-    for (temperature, max_tokens) in cases {
+    for options in [OmlxOptions::default(), all] {
         let request = Request {
-            options: ProviderOptions::Omlx(OmlxOptions {
-                temperature,
-                max_tokens,
-                ..OmlxOptions::default()
-            }),
+            options: ProviderOptions::Omlx(options),
             ..Request::text("fixture")
         };
         let outcome = crate::Client::new()
@@ -983,25 +998,39 @@ async fn generation_settings_are_sent_only_when_set() {
 
 #[tokio::test]
 async fn invalid_generation_settings_are_rejected_before_network() {
+    type Set = fn(&mut OmlxOptions);
+    let cases: [Set; 18] = [
+        |options| options.temperature = Some(f64::NAN),
+        |options| options.temperature = Some(f64::INFINITY),
+        |options| options.temperature = Some(-0.1),
+        |options| options.max_tokens = Some(0),
+        |options| options.top_p = Some(f64::NAN),
+        |options| options.top_p = Some(0.0),
+        |options| options.top_p = Some(1.1),
+        |options| options.min_p = Some(f64::NAN),
+        |options| options.min_p = Some(-0.1),
+        |options| options.min_p = Some(1.1),
+        |options| options.repetition_penalty = Some(f64::NAN),
+        |options| options.repetition_penalty = Some(f64::INFINITY),
+        |options| options.repetition_penalty = Some(0.0),
+        |options| options.presence_penalty = Some(f64::NAN),
+        |options| options.presence_penalty = Some(f64::INFINITY),
+        |options| options.frequency_penalty = Some(f64::NAN),
+        |options| options.frequency_penalty = Some(f64::INFINITY),
+        |options| options.stop = vec!["END".into(), String::new()],
+    ];
     let (listener, profile) = fixture(false).await;
-    for (temperature, max_tokens) in [
-        (Some(f64::NAN), None),
-        (Some(f64::INFINITY), None),
-        (Some(-0.1), None),
-        (None, Some(0)),
-    ] {
+    for set in cases {
+        let mut options = OmlxOptions::default();
+        set(&mut options);
         let request = Request {
-            options: ProviderOptions::Omlx(OmlxOptions {
-                temperature,
-                max_tokens,
-                ..OmlxOptions::default()
-            }),
+            options: ProviderOptions::Omlx(options.clone()),
             ..Request::text("private")
         };
         let result = crate::Client::new().run(profile.clone(), request).await;
         assert!(
             matches!(result, Err(Error::InvalidRequest)),
-            "accepted {temperature:?} {max_tokens:?}"
+            "accepted {options:?}"
         );
     }
     assert!(

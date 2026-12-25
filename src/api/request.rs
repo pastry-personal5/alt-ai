@@ -307,6 +307,29 @@ pub struct OmlxOptions {
     /// Maximum generated tokens, at least one. Omission uses the server's
     /// setting. Reaching it returns [`FinalStatus::Incomplete`](super::FinalStatus::Incomplete).
     pub max_tokens: Option<u32>,
+    /// Nucleus sampling, above 0 and up to 1. Omission uses the server's
+    /// setting. A server with `force_sampling` on ignores this value.
+    pub top_p: Option<f64>,
+    /// Number of most likely tokens to sample from. 0 turns it off. Omission
+    /// uses the server's setting. A server with `force_sampling` on ignores
+    /// this value.
+    pub top_k: Option<u32>,
+    /// Minimum probability relative to the most likely token, from 0 to 1.
+    /// Omission uses the server's setting.
+    pub min_p: Option<f64>,
+    /// Finite penalty above 0 for repeated tokens. 1.0 turns it off. Omission
+    /// uses the server's setting.
+    pub repetition_penalty: Option<f64>,
+    /// Finite penalty for tokens that already appeared. Omission uses the
+    /// server's setting.
+    pub presence_penalty: Option<f64>,
+    /// Finite penalty that grows with each appearance of a token. Omission uses
+    /// the server's setting.
+    pub frequency_penalty: Option<f64>,
+    /// Best-effort sampling seed. The same seed can still give different text.
+    pub seed: Option<u64>,
+    /// Nonempty strings that end the reply. An empty list sets none.
+    pub stop: Vec<String>,
 }
 
 /// Generation settings for a local-only Ollama profile.

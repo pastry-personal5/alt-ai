@@ -457,11 +457,31 @@ fn chat_body(turn: &Turn, limit: usize) -> Result<String, Diagnostic> {
         });
     }
     if let ProviderOptions::Omlx(options) = &turn.request.options {
-        if let Some(temperature) = options.temperature {
-            body["temperature"] = json!(temperature);
-        }
-        if let Some(max_tokens) = options.max_tokens {
-            body["max_tokens"] = json!(max_tokens);
+        let stop = (!options.stop.is_empty()).then_some(&options.stop);
+        for (key, value) in [
+            ("temperature", options.temperature.map(Value::from)),
+            ("max_tokens", options.max_tokens.map(Value::from)),
+            ("top_p", options.top_p.map(Value::from)),
+            ("top_k", options.top_k.map(Value::from)),
+            ("min_p", options.min_p.map(Value::from)),
+            (
+                "repetition_penalty",
+                options.repetition_penalty.map(Value::from),
+            ),
+            (
+                "presence_penalty",
+                options.presence_penalty.map(Value::from),
+            ),
+            (
+                "frequency_penalty",
+                options.frequency_penalty.map(Value::from),
+            ),
+            ("seed", options.seed.map(Value::from)),
+            ("stop", stop.map(|stop| json!(stop))),
+        ] {
+            if let Some(value) = value {
+                body[key] = value;
+            }
         }
     }
     if let OutputMode::JsonSchema(schema) = &turn.request.output {
@@ -536,6 +556,25 @@ fn image_evidence(profile: &ResolvedProfile, version: &str) -> Vec<CapabilityEvi
         .collect()
 }
 
+fn valid_settings(options: &OmlxOptions) -> bool {
+    options.max_tokens != Some(0)
+        && options
+            .temperature
+            .is_none_or(|value| value.is_finite() && value >= 0.0)
+        && options
+            .top_p
+            .is_none_or(|value| value > 0.0 && value <= 1.0)
+        && options
+            .min_p
+            .is_none_or(|value| (0.0..=1.0).contains(&value))
+        && options
+            .repetition_penalty
+            .is_none_or(|value| value.is_finite() && value > 0.0)
+        && options.presence_penalty.is_none_or(f64::is_finite)
+        && options.frequency_penalty.is_none_or(f64::is_finite)
+        && !options.stop.iter().any(String::is_empty)
+}
+
 /// Rejects invalid generation settings, warm-ups with content, and image parts
 /// whose container doesn't match a qualified format.
 pub(super) fn validate_request(request: &Request) -> Result<(), Error> {
@@ -545,10 +584,7 @@ pub(super) fn validate_request(request: &Request) -> Result<(), Error> {
         return Err(Error::InvalidRequest);
     }
     if let ProviderOptions::Omlx(options) = &request.options
-        && (options.max_tokens == Some(0)
-            || options
-                .temperature
-                .is_some_and(|value| !value.is_finite() || value < 0.0))
+        && !valid_settings(options)
     {
         return Err(Error::InvalidRequest);
     }
