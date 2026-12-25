@@ -434,3 +434,60 @@ async fn reference_omlx_app_workload() {
         );
     }
 }
+
+#[tokio::test]
+#[ignore = "requires the reference oMLX Qwen model"]
+async fn reference_omlx_sampling_settings() {
+    let profile = reference_profile("Qwen4-35B-A3B-oQ6e-mtp".into());
+    let client = Client::with_credentials(Arc::new(InferenceKey));
+    let mut all = OmlxOptions::default();
+    all.temperature = Some(0.8);
+    all.max_tokens = Some(200);
+    all.top_p = Some(0.9);
+    all.top_k = Some(40);
+    all.min_p = Some(0.05);
+    all.repetition_penalty = Some(1.05);
+    all.presence_penalty = Some(0.2);
+    all.frequency_penalty = Some(0.1);
+    all.seed = Some(42);
+    all.stop = vec!["<unused-stop>".into()];
+    let mut stop = OmlxOptions::default();
+    stop.temperature = Some(0.0);
+    stop.max_tokens = Some(200);
+    stop.stop = vec!["5".into()];
+    // The same seed is best effort, so the two replies are only recorded.
+    for (label, options, prompt) in [
+        (
+            "seed 42 first",
+            all.clone(),
+            "Name an imaginary island and describe it in one sentence.",
+        ),
+        (
+            "seed 42 second",
+            all,
+            "Name an imaginary island and describe it in one sentence.",
+        ),
+        (
+            "stop",
+            stop,
+            "Count from 1 to 9 in digits, separated by spaces. Give only the digits.",
+        ),
+    ] {
+        let request = Request {
+            options: ProviderOptions::Omlx(options),
+            ..Request::text(prompt)
+        };
+        let outcome = client
+            .run(profile.clone(), request)
+            .await
+            .unwrap()
+            .result()
+            .await;
+        assert_eq!(outcome.status, FinalStatus::Completed, "{outcome:?}");
+        println!("{label} usage {:?}: {}", outcome.usage, outcome.text);
+        if label == "stop" {
+            assert!(outcome.text.contains('4'), "{outcome:?}");
+            assert!(!outcome.text.contains('6'), "{outcome:?}");
+        }
+    }
+}
