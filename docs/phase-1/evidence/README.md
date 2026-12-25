@@ -69,6 +69,12 @@ On 2026-12-17 the same command also ran `reference_omlx_image_formats` through t
 
 On 2026-12-18 the same command ran `reference_omlx_structured_output`. Inspection reported structured output as `Verified`. A prose prompt with a nested claim schema completed with a locally validated object, with thinking off and on. [Schema test](../../../tests/omlx_live.rs) · [P5-M12](../../archive/phases/phase-5/milestone-12-structured-output-overview.md)
 
+On 2026-12-25 all seven live tests passed on oMLX `0.8.9` with `Qwen4-35B-A3B-oQ6e-mtp`. [Live test](../../../tests/omlx_live.rs) · [P6-M2](../../phase-6/milestone-02-omlx-app-readiness-overview.md)
+
+- **Output limit.** `max_tokens` of 8 returned `Incomplete` with 8 output tokens at temperatures 0.0 and 0.8. With thinking on, the same limit returned no answer text.
+- **Warm-up.** An already loaded model completed in 9 ms. A cold load hasn't been tested.
+- **Application workload.** With `wire_bytes` of 1 MiB, a JPEG caption took 0.36 seconds (4 output tokens) and a Korean two-speaker script with a JSON Schema took 0.83 seconds (82 output tokens). The caption prompt asked for Korean, but the model answered in Chinese and called the red circle the Japanese flag. The test checks completion, not language or accuracy.
+
 On 2026-12-17 the reference oMLX server had these custom size settings: `max_image_upload_size` 50MB, `max_image_side_length` 8192, `max_request_body_size` 512MB, and `max_audio_upload_size` 100MB. These are server settings and alt-ai did not test them at their limits. At the default 4 MiB `Limits::request_bytes`, alt-ai rejects any image above about 3 MiB before oMLX can apply its own limits. With these settings, a 5712×3213 lossy WebP photo (873 KB, converted from an iPhone HEIC without resizing) was accepted and described correctly through the public client. Images above 8192 pixels on a side are not covered by tests. [Image size](../../user-guide.md#optional-capabilities)
 
 ## Direct image format probes

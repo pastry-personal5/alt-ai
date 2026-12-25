@@ -143,30 +143,30 @@ url.path_segments_mut()
 
 Fixes finding 9. File: `tests/omlx_live.rs`. The owner supplies `OMLX_API_KEY` in the shell. Don't read it from oMLX's settings files or print it.
 
-- [ ] Replace the exact `0.8.5` assertion with a check for a reported version, and print it.
-- [ ] Add `reference_omlx_generation_settings`. Set `max_tokens` to 8 on a long-answer prompt, then expect `Incomplete` and at most 8 output tokens. Send the same prompt at temperature 0.0 and 0.8, and record the replies without asserting that they differ.
-- [ ] Remove `0.8.5` from the `#[ignore]` reasons, which name it as the required version.
-- [ ] Add `reference_omlx_warmup`. Expect `Completed`, and print the elapsed time.
-- [ ] Add `reference_omlx_app_workload`, with `wire_bytes` of 1 MiB, `result_bytes` of 64 KiB, and thinking off:
+- [x] Replace the exact `0.8.5` assertion with a check for a reported version, and print it.
+- [x] Add `reference_omlx_generation_settings`. Set `max_tokens` to 8 on a long-answer prompt, then expect `Incomplete` and at most 8 output tokens. Send the same prompt at temperature 0.0 and 0.8, and record the replies without asserting that they differ.
+- [x] Remove `0.8.5` from the `#[ignore]` reasons, which name it as the required version.
+- [x] Add `reference_omlx_warmup`. Expect `Completed`, and print the elapsed time.
+- [x] Add `reference_omlx_app_workload`, with `wire_bytes` of 1 MiB, `result_bytes` of 64 KiB, and thinking off:
   - A synthetic JPEG with a caption prompt, temperature 0.2, and `max_tokens` 300.
   - A Korean two-speaker script with a JSON Schema, temperature 0.5, and `max_tokens` 300.
   - Print token counts and timings. Assert completion and valid JSON.
-- [ ] Run every live oMLX test:
+- [x] Run every live oMLX test:
 
 ```sh
 ALT_AI_OMLX_MODEL=Qwen4-35B-A3B-oQ6e-mtp cargo test --locked --offline --test omlx_live -- --ignored --nocapture
 ```
 
 - [ ] Ask the owner to unload the model, then run `reference_omlx_warmup` alone to record a cold load.
-- [ ] If the server ignores the temperature, check its `force_sampling` setting before changing the connector.
-- [ ] Commit: `test(omlx): cover application settings on the live server`
+- [x] If the server ignores the temperature, check its `force_sampling` setting before changing the connector.
+- [x] Commit: `test(omlx): cover application settings on the live server`
 
 ## Task 6: Document and close
 
-- [ ] [User guide](../user-guide.md#configure-omlx): the new options, the `force_sampling` and thinking caveats, a warm-up example, the alias and `/` limits, the API key rule for warm-up, and server-owned context and residency. Update [model listing](../user-guide.md#list-and-choose-models) for `Error::ModelListFailed`. Add an API migration entry for the changed diagnostics and the new variant.
-- [ ] [Troubleshooting guide](../troubleshooting-guide.md): remove the advice to check the wire limit for a large OpenAPI reply. Add the new diagnostics, `Error::ModelListFailed`, and the 404, 405, 409, and 507 load failures.
-- [ ] [Support matrix](../phase-1/evidence/README.md): the tested version, model, settings, and results, with sanitized evidence.
-- [ ] [Offline fixture inventory](../phase-1/evidence/offline-fixtures.md) and [architecture](../architecture.md): control-reply limit and warm-up.
+- [x] [User guide](../user-guide.md#configure-omlx): the new options, the `force_sampling` and thinking caveats, a warm-up example, the alias and `/` limits, the API key rule for warm-up, and server-owned context and residency. Update [model listing](../user-guide.md#list-and-choose-models) for `Error::ModelListFailed`. Add an API migration entry for the changed diagnostics and the new variant.
+- [x] [Troubleshooting guide](../troubleshooting-guide.md): remove the advice to check the wire limit for a large OpenAPI reply. Add the new diagnostics, `Error::ModelListFailed`, and the 404, 405, 409, and 507 load failures.
+- [x] [Support matrix](../phase-1/evidence/README.md): the tested version, model, settings, and results, with sanitized evidence.
+- [x] [Offline fixture inventory](../phase-1/evidence/offline-fixtures.md) and [architecture](../architecture.md): control-reply limit and warm-up.
 - [ ] Run the full gate:
 
 ```sh

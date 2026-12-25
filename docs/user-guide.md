@@ -64,6 +64,23 @@ let request = Request {
 };
 ```
 
+Set `OmlxOptions::temperature` and `OmlxOptions::max_tokens` to override the server's settings for one request. Invalid values return `Error::InvalidRequest`. Reaching `max_tokens` returns `FinalStatus::Incomplete` with the partial text. With thinking on, reasoning can use up the limit before any answer text arrives. If the server has `force_sampling` on, it ignores the requested temperature, and alt-ai can't detect that.
+
+To load a model before the first prompt, send a warm-up:
+
+```rust
+use alt_ai::{ProviderOptions, Request};
+
+let request = Request {
+    options: ProviderOptions::OmlxWarmup,
+    ..Request::default()
+};
+```
+
+The operation completes when the server confirms the load. `Limits::no_progress`, 90 seconds by default, bounds the wait, so raise it for a slower load. Use the model's own ID, because an alias or an ID that contains `/` can't be loaded. The load route needs the server's API key even if the server allows inference without one. Cancelling leaves the outcome `Uncertain`, and the server may finish loading. Context length, pinning, and idle unloading are server settings.
+
+Health, version, model-list, and load replies have a fixed 1 MiB limit. `Limits::wire_bytes` bounds only the chat stream.
+
 The public connector qualifies text on oMLX 0.8.5 and later `0.x` releases. It checks the serving version and selected model and disables tool use before sending chat. Image input is qualified from oMLX 0.8.5 within the same major version, with `Qwen4-35B-A3B-oQ6e-mtp` listed as `vlm`. Send one user message with a text part followed by one image built with `Part::png`, `Part::jpeg`, `Part::webp`, or `Part::heif`. `Part::heif` accepts only AV1 files with the `avif` brand; HEVC HEIC is rejected. Other models, versions, and layouts return `Error::CapabilityUnavailable`. One-shot `OutputMode::JsonSchema` is qualified on the same version and model, text only. The server constrains the reply to the schema, and alt-ai still validates it into `Outcome::structured`. A schema with an image returns `Error::CapabilityCombinationUnavailable`. A cancelled HTTP exchange can leave the provider outcome uncertain. [oMLX evidence and opt-in command](phase-1/evidence/README.md#omlx-reference-verification)
 
 ## Run an Ollama request
@@ -269,7 +286,7 @@ async fn claude_request(
 | oMLX | `/v1/models` | `Unreported`. Use `OmlxOptions` to opt in or set a Qwen4 effort. | oMLX 0.8.5, and later `0.x` |
 | Ollama | `/api/tags` | `Unreported`. See the selected model’s `/api/show` thinking metadata. | Ollama 0.40.3, and later `0.x` |
 
-Qwen headless and local-only Ollama profiles return `Error::ModelListUnavailable`. A failed discovery call or startup timeout can also return that error. See [troubleshooting](troubleshooting-guide.md#readiness-and-configuration).
+Qwen headless and local-only Ollama profiles return `Error::ModelListUnavailable`. A startup timeout, or a failed discovery call on a connector other than oMLX, can also return that error. A failed oMLX lookup returns `Error::ModelListFailed` with the `Diagnostic` that explains it. See [troubleshooting](troubleshooting-guide.md#readiness-and-configuration).
 
 ## Inspect before sending
 
@@ -336,6 +353,16 @@ Use `Client::check`, [`Client::capabilities`](#inspect-before-sending) and the [
 - The caller handles rate-limit retry scheduling. Check for provider work or side effects before retrying an `Uncertain` outcome. Inspect diagnostics even on `Completed`, since a denied tool can leave the answer missing information.
 
 ## API migration
+
+### To 6.2.0
+
+Existing Rust code remains source-compatible. These oMLX results changed:
+
+- A failed `Client::list_models` lookup returns `Error::ModelListFailed(Diagnostic)`. Code that matches `Error::ModelListUnavailable` to catch oMLX failures must match both.
+- A refused connection reports `ConnectionFailed` instead of `TransportFailed`.
+- A malformed health, version, or model-list reply reports `InvalidProtocol` instead of `InvalidTerminal` or `ToolUnavailable`.
+- A failed version check reports its cause. `ToolUnavailable` now means that the server's version is unqualified.
+- Those replies have a fixed 1 MiB limit instead of `Limits::wire_bytes`.
 
 ### To 6.0.0
 
