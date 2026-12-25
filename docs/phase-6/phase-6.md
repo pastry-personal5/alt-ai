@@ -22,6 +22,6 @@ Expose per-request reasoning controls across backends. See the [overview](milest
 
 ### P6-M2 oMLX application readiness
 
-Status: Active
+Status: Done
 
-Prepare the oMLX connector for applications moving from local Ollama. The [owner decisions](milestone-02-omlx-app-readiness-overview.md#owner-decisions) are recorded, and implementation is in progress. See the [overview](milestone-02-omlx-app-readiness-overview.md), [architecture](milestone-02-omlx-app-readiness-architecture.md), and [execution plan](milestone-02-omlx-app-readiness-execution-plan.md).
+Prepare the oMLX connector for applications moving from local Ollama. The [owner decisions](milestone-02-omlx-app-readiness-overview.md#owner-decisions) are recorded, and the live cold-load test is exempted. See the [overview](milestone-02-omlx-app-readiness-overview.md), [architecture](milestone-02-omlx-app-readiness-architecture.md), and [execution plan](milestone-02-omlx-app-readiness-execution-plan.md).

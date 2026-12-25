@@ -157,7 +157,7 @@ Fixes finding 9. File: `tests/omlx_live.rs`. The owner supplies `OMLX_API_KEY` i
 ALT_AI_OMLX_MODEL=Qwen4-35B-A3B-oQ6e-mtp cargo test --locked --offline --test omlx_live -- --ignored --nocapture
 ```
 
-- [ ] Ask the owner to unload the model, then run `reference_omlx_warmup` alone to record a cold load.
+- [x] Cold load: exempted by the project owner on 2026-12-25 and not run.
 - [x] If the server ignores the temperature, check its `force_sampling` setting before changing the connector.
 - [x] Commit: `test(omlx): cover application settings on the live server`
 
@@ -176,8 +176,8 @@ cargo test
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps
 ```
 
-- [ ] Check the overview items against evidence, add a verification record there, and set P6-M2 to `Done`. Leave Phase 6 `Active`.
-- [ ] Commit: `docs(omlx): record application readiness`
+- [x] Check the overview items against evidence, add a verification record there, and set P6-M2 to `Done`. Leave Phase 6 `Active`.
+- [x] Commit: `docs(omlx): record application readiness`
 
 ## Task 7: Plan the sampling settings
 

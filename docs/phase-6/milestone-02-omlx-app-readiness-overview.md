@@ -58,7 +58,7 @@ Decided by the project owner on 2026-12-25.
 - [x] `temperature` and `max_tokens` reach the request body when set and are absent when unset. Invalid values return `Error::InvalidRequest` before any network traffic.
 - [x] The added sampling settings, seed, stop strings, and thinking budget follow the same rules. Live, one request accepts all the sampling settings, a stop string ends the reply, and a budget shortens reasoning.
 - [x] Reaching `max_tokens` returns `FinalStatus::Incomplete`.
-- [ ] Warm-up completes for unloaded and loaded models, sends no prompt, and reports load failures and cancellation correctly.
+- [x] Warm-up completes for a loaded model, sends no prompt, and reports load failures and cancellation correctly. The owner exempted the live cold-load test.
 - [x] Existing requests that omit the new options send the same body as in 6.1.0.
 - [x] Live tests pass on the installed oMLX version, including a JPEG caption and a Korean script under buddi's settings. The [support matrix](../phase-1/evidence/README.md) records the result.
 - [x] The user guide, troubleshooting guide, and offline fixture inventory match the code.
@@ -71,6 +71,6 @@ Recorded on 2026-12-25.
 - **Offline.** `cargo fmt`, `cargo clippy`, `cargo doc`, and `cargo test` pass, with 281 tests passed. The [oMLX fixtures](../../src/connector/omlx/tests.rs) cover the control limit, diagnostics, generation settings, and warm-up.
 - **Timing flakes.** Across this milestone's full runs, two process-timing tests outside the oMLX connector failed once each: `cancel_reconciles_matching_results_and_times_out_without_one` and `drop_stops_known_helpers`. Each passed five of five alone, and the last four full runs were clean. The unmodified 6.1.0 code also failed one of four runs, on `cleanup_stops_helpers`.
 - **Live.** All nine oMLX tests have passed on 0.8.9. `reference_omlx_image_formats` is intermittent: it failed in two of eight runs, each time on the count in the last HEIF image. It sends no sampling settings, so the server samples at its own temperature. The [support matrix](../phase-1/evidence/README.md#omlx-reference-verification) has the results.
-- **Open.** A cold load hasn't been tested. The owner must unload the pinned model first.
+- **Exempted.** The project owner exempted the live cold-load test on 2026-12-25. Loading an unloaded model through warm-up, and how long that takes, remain untested on a real server. Offline fixtures cover a load that outlasts `startup`.
 
 See the [architecture](milestone-02-omlx-app-readiness-architecture.md) and [execution plan](milestone-02-omlx-app-readiness-execution-plan.md).
