@@ -948,6 +948,7 @@ async fn generation_settings_are_sent_only_when_set() {
         presence_penalty: Some(-0.5),
         frequency_penalty: Some(0.25),
         seed: Some(u64::MAX),
+        thinking_budget: Some(0),
         stop: vec!["END".into(), "\n\n".into()],
         ..OmlxOptions::default()
     };
@@ -961,6 +962,7 @@ async fn generation_settings_are_sent_only_when_set() {
         "presence_penalty": -0.5,
         "frequency_penalty": 0.25,
         "seed": u64::MAX,
+        "thinking_budget": 0,
         "stop": ["END", "\n\n"]
     });
     let (listener, profile) = fixture(false).await;

@@ -477,6 +477,7 @@ fn chat_body(turn: &Turn, limit: usize) -> Result<String, Diagnostic> {
                 options.frequency_penalty.map(Value::from),
             ),
             ("seed", options.seed.map(Value::from)),
+            ("thinking_budget", options.thinking_budget.map(Value::from)),
             ("stop", stop.map(|stop| json!(stop))),
         ] {
             if let Some(value) = value {

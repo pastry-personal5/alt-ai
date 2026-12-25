@@ -491,3 +491,40 @@ async fn reference_omlx_sampling_settings() {
         }
     }
 }
+
+#[tokio::test]
+#[ignore = "requires the reference oMLX Qwen model"]
+async fn reference_omlx_thinking_budget() {
+    let profile = reference_profile("Qwen4-35B-A3B-oQ6e-mtp".into());
+    let client = Client::with_credentials(Arc::new(InferenceKey));
+    let mut reasoning = Vec::new();
+    for budget in [None, Some(32)] {
+        let mut options = OmlxOptions::default();
+        options.reasoning_effort = Some(OmlxReasoningEffort::ExtraHigh);
+        options.temperature = Some(0.0);
+        options.max_tokens = Some(8192);
+        options.thinking_budget = budget;
+        let request = Request {
+            options: ProviderOptions::Omlx(options),
+            ..Request::text(
+                "How many positive integers below 200 are divisible by 3 or 7 but not by both? Give only the number.",
+            )
+        };
+        let operation = client.run(profile.clone(), request).await.unwrap();
+        let mut events = operation.events().unwrap();
+        // Reasoning arrives as progress events, separate from the answer's text.
+        let mut progress = 0;
+        while let Some(event) = events.recv().await {
+            progress += usize::from(matches!(event, Event::Progress));
+        }
+        let outcome = operation.result().await;
+        assert_eq!(outcome.status, FinalStatus::Completed, "{outcome:?}");
+        assert!(!outcome.text.trim().is_empty(), "{outcome:?}");
+        println!(
+            "budget {budget:?} progress {progress} usage {:?}: {}",
+            outcome.usage, outcome.text
+        );
+        reasoning.push(progress);
+    }
+    assert!(reasoning[1] < reasoning[0], "{reasoning:?}");
+}

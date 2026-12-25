@@ -328,6 +328,9 @@ pub struct OmlxOptions {
     pub frequency_penalty: Option<f64>,
     /// Best-effort sampling seed. The same seed can still give different text.
     pub seed: Option<u64>,
+    /// Maximum reasoning tokens. It has no effect unless thinking is on.
+    /// Omission uses the server's setting.
+    pub thinking_budget: Option<u32>,
     /// Nonempty strings that end the reply. An empty list sets none.
     pub stop: Vec<String>,
 }
