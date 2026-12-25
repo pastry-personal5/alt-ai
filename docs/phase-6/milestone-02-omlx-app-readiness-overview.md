@@ -50,16 +50,25 @@ Decided by the project owner on 2026-12-25.
 ## Completion checklist
 
 - [x] The owner decisions above are recorded in the [changelog](changelog.md).
-- [ ] A profile with `wire_bytes` of 16 KiB completes a short chat when `/openapi.json` is larger than that limit. The chat stream still obeys the caller's limit.
-- [ ] A version or model-list reply over 1 MiB reports `WireLimit`, whatever the profile's `wire_bytes`.
-- [ ] Before chat, a refused connection reports `ConnectionFailed`, a malformed control reply `InvalidProtocol`, an HTTP error its own status, and an unsupported version `ToolUnavailable`. No prompt is sent in any of these cases.
-- [ ] `Client::list_models` on oMLX returns `Error::ModelListFailed` with the same diagnostics. Other connectors are unchanged.
-- [ ] `temperature` and `max_tokens` reach the request body when set and are absent when unset. Invalid values return `Error::InvalidRequest` before any network traffic.
-- [ ] Reaching `max_tokens` returns `FinalStatus::Incomplete`.
+- [x] A profile with `wire_bytes` of 16 KiB completes a short chat when `/openapi.json` is larger than that limit. The chat stream still obeys the caller's limit.
+- [x] A version or model-list reply over 1 MiB reports `WireLimit`, whatever the profile's `wire_bytes`.
+- [x] Before chat, a refused connection reports `ConnectionFailed`, a malformed control reply `InvalidProtocol`, an HTTP error its own status, and an unsupported version `ToolUnavailable`. No prompt is sent in any of these cases.
+- [x] `Client::list_models` on oMLX returns `Error::ModelListFailed` with the same diagnostics. Other connectors are unchanged.
+- [x] `temperature` and `max_tokens` reach the request body when set and are absent when unset. Invalid values return `Error::InvalidRequest` before any network traffic.
+- [x] Reaching `max_tokens` returns `FinalStatus::Incomplete`.
 - [ ] Warm-up completes for unloaded and loaded models, sends no prompt, and reports load failures and cancellation correctly.
-- [ ] Existing requests that omit the new options send the same body as in 6.1.0.
-- [ ] Live tests pass on the installed oMLX version, including a JPEG caption and a Korean script under buddi's settings. The [support matrix](../phase-1/evidence/README.md) records the result.
-- [ ] The user guide, troubleshooting guide, and offline fixture inventory match the code.
-- [ ] The standard Cargo gate passes.
+- [x] Existing requests that omit the new options send the same body as in 6.1.0.
+- [x] Live tests pass on the installed oMLX version, including a JPEG caption and a Korean script under buddi's settings. The [support matrix](../phase-1/evidence/README.md) records the result.
+- [x] The user guide, troubleshooting guide, and offline fixture inventory match the code.
+- [x] The standard Cargo gate passes.
+
+## Verification record
+
+Recorded on 2026-12-25.
+
+- **Offline.** `cargo fmt`, `cargo clippy`, `cargo doc`, and `cargo test` pass, with 281 tests passed. The [oMLX fixtures](../../src/connector/omlx/tests.rs) cover the control limit, diagnostics, generation settings, and warm-up.
+- **Timing flake.** `cancel_reconciles_matching_results_and_times_out_without_one`, a Claude fixture test, failed in one of five full runs and passed five of five alone. This milestone doesn't change the Claude connector.
+- **Live.** All seven oMLX tests pass on 0.8.9. The [support matrix](../phase-1/evidence/README.md#omlx-reference-verification) has the results.
+- **Open.** A cold load hasn't been tested. The owner must unload the pinned model first.
 
 See the [architecture](milestone-02-omlx-app-readiness-architecture.md) and [execution plan](milestone-02-omlx-app-readiness-execution-plan.md).

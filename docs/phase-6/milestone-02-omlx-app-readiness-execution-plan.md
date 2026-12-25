@@ -167,7 +167,7 @@ ALT_AI_OMLX_MODEL=Qwen4-35B-A3B-oQ6e-mtp cargo test --locked --offline --test om
 - [x] [Troubleshooting guide](../troubleshooting-guide.md): remove the advice to check the wire limit for a large OpenAPI reply. Add the new diagnostics, `Error::ModelListFailed`, and the 404, 405, 409, and 507 load failures.
 - [x] [Support matrix](../phase-1/evidence/README.md): the tested version, model, settings, and results, with sanitized evidence.
 - [x] [Offline fixture inventory](../phase-1/evidence/offline-fixtures.md) and [architecture](../architecture.md): control-reply limit and warm-up.
-- [ ] Run the full gate:
+- [x] Run the full gate:
 
 ```sh
 cargo fmt --all -- --check
