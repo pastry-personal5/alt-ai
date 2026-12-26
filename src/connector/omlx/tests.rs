@@ -9,6 +9,8 @@ use tokio::{
     net::{TcpListener, TcpStream},
 };
 
+mod live;
+
 const CATALOG: &str = r#"{"object":"list","data":[{"id":"vision:alias","model_type":"vlm"},{"id":"embed","model_type":"embedding"},{"id":"audio","model_type":"audio_stt"}]}"#;
 const VERSION: &str = r#"{"info":{"title":"oMLX API","version":"0.8.5"}}"#;
 const DONE: &str = "data: [DONE]\r\n\r\n";

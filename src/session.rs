@@ -111,7 +111,14 @@ impl Session {
     pub async fn run(&self, request: Request) -> Result<Operation, Error> {
         let received = Instant::now();
         self.client
-            .submit(self.profile.clone(), request, Some(self), false, received)
+            .submit(
+                self.profile.clone(),
+                request,
+                Some(self),
+                false,
+                None,
+                received,
+            )
             .await
     }
 
@@ -122,7 +129,14 @@ impl Session {
         request.limits.wall_time = options.wall_time;
         let operation = self
             .client
-            .submit(self.profile.clone(), request, Some(self), true, received)
+            .submit(
+                self.profile.clone(),
+                request,
+                Some(self),
+                true,
+                None,
+                received,
+            )
             .await?;
         Ok(CompactOutcome {
             outcome: operation.result().await,

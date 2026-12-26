@@ -899,6 +899,7 @@ async fn unpolled_and_dropped_reads_resume_the_same_http_exchange() {
             operation_id: 37,
             native_session: None,
             compact: false,
+            live: None,
         };
         let mut exchange = connector.open(work).await.unwrap();
         drop(exchange.next());
@@ -1668,6 +1669,7 @@ async fn handles_client_construction_failure_without_dispatch() {
         operation_id: 0,
         native_session: None,
         compact: false,
+        live: None,
     };
     assert!(matches!(
         connector.open(work).await,
@@ -1797,6 +1799,7 @@ fn validates_ollama_image_layout_and_encoded_body() {
         operation_id: 1,
         native_session: None,
         compact: false,
+        live: None,
     };
     let image = image_input(&work.request).unwrap().unwrap();
     let body = chat_body(&work, Some(image)).unwrap();
@@ -2211,6 +2214,7 @@ async fn local_jpeg_rejects_wrong_media_truncation_and_oversized_encoded_request
         operation_id: 1,
         native_session: None,
         compact: false,
+        live: None,
     };
     let exact = local::local_body(&turn, LOCAL_MODEL, Some(LOCAL_JPEG)).len();
     profile.limits.request_bytes = exact - 1;

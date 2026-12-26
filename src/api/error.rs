@@ -109,6 +109,8 @@ pub enum Error {
     /// The provider's model list could not be read, for this reason. Only oMLX
     /// reports a reason.
     ModelListFailed(Diagnostic),
+    /// The operation ended, so it accepts no more audio.
+    AudioInputClosed,
 }
 
 impl fmt::Display for Error {
@@ -128,6 +130,7 @@ impl fmt::Display for Error {
             Self::SessionUnavailable => f.write_str("native session unavailable"),
             Self::ModelListUnavailable => f.write_str("model list unavailable"),
             Self::ModelListFailed(diagnostic) => write!(f, "model list failed: {diagnostic:?}"),
+            Self::AudioInputClosed => f.write_str("audio input is closed"),
         }
     }
 }

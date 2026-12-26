@@ -121,7 +121,7 @@ impl Prepared {
     pub(crate) fn new(
         profile: &ResolvedProfile,
         request: &Request,
-        compact: bool,
+        allow_empty: bool,
     ) -> Result<Self, Error> {
         let profile = &profile.profile;
         let limits = &profile.limits;
@@ -145,7 +145,7 @@ impl Prepared {
         if !valid_model_id(model)
             || local != local_options
             || (local && request.model.is_some())
-            || (request.messages.is_empty() && !compact && !warmup)
+            || (request.messages.is_empty() && !allow_empty && !warmup)
         {
             return Err(Error::InvalidRequest);
         }

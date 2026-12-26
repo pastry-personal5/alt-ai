@@ -667,6 +667,7 @@ fn work(profile: &Profile, request: Request) -> Turn {
         operation_id: 42,
         native_session: None,
         compact: false,
+        live: None,
     }
 }
 

@@ -1,4 +1,5 @@
 mod inspect;
+mod live;
 mod measure_live;
 mod optional_live;
 
@@ -37,6 +38,7 @@ enum Frame {
     Violation,
     ReadError(Diagnostic),
     Ignored,
+    AudioSent,
     Wait(Duration),
     WaitForStop,
     Notify(Arc<Notify>),
@@ -130,7 +132,7 @@ impl Connector for Peer {
     fn open(&self, work: Turn) -> Task<'_, Result<Box<dyn Exchange>, Diagnostic>> {
         Box::pin(async move {
             assert_eq!(work.profile.profile.config.connector(), self.id());
-            assert!(work.compact || !work.request.messages.is_empty());
+            assert!(work.compact || work.live.is_some() || !work.request.messages.is_empty());
             if let Some(id) = &work.native_session {
                 assert!(id.provider_id().is_some_and(|id| !id.is_empty()));
             }
@@ -258,6 +260,7 @@ impl Exchange for Scripted {
                         return Err(error);
                     }
                     Frame::Ignored => ConnectorEventKind::Other,
+                    Frame::AudioSent => ConnectorEventKind::AudioSent,
                     Frame::ConnectorEvent(bytes, event) => {
                         let bytes = *bytes;
                         let kind = match event {

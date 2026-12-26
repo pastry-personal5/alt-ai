@@ -4,6 +4,7 @@ use crate::{
     connector::{
         Connector, ConnectorCheck, Inspection, SessionSetup, access, built_ins, conditions,
     },
+    live::{AudioInput, BUFFERED_CHUNKS, LiveAudio, LiveTranscriptionOptions},
     operation::Operation,
     profile::ResolvedProfile,
     runtime::{
@@ -12,7 +13,10 @@ use crate::{
     session::{Session, SessionHandle, SessionIdentity, SessionOptions},
 };
 use std::sync::{Arc, atomic::Ordering};
-use tokio::time::{Instant, timeout};
+use tokio::{
+    sync::mpsc,
+    time::{Instant, timeout},
+};
 
 /// Application entry point for readiness checks, one-shot requests, and sessions.
 ///
@@ -164,8 +168,57 @@ impl Client {
     /// Submits a one-shot request and returns its single operation handle.
     pub async fn run(&self, profile: Profile, request: Request) -> Result<Operation, Error> {
         let received = Instant::now();
-        self.submit(self.resolve(&profile)?, request, None, false, received)
-            .await
+        self.submit(
+            self.resolve(&profile)?,
+            request,
+            None,
+            false,
+            None,
+            received,
+        )
+        .await
+    }
+
+    /// Transcribes microphone audio on oMLX while it's being recorded.
+    ///
+    /// Send audio through the returned [`AudioInput`] and read text from the
+    /// [`Operation`]. The only [`Event::Progress`] means that the server has
+    /// loaded the model and is ready for speech. Text arrives as
+    /// [`Event::Text`], and with Qwen3-ASR after each pause in speech.
+    ///
+    /// The profile must use [`ConnectorConfig::Omlx`] and a speech model.
+    /// Returns [`Error::QueueFull`] when the profile or endpoint has no free
+    /// slot, because live audio can't wait. [`Limits::wall_time`] stops a
+    /// session after 5 minutes by default.
+    pub async fn transcribe_live(
+        &self,
+        profile: Profile,
+        options: LiveTranscriptionOptions,
+    ) -> Result<(AudioInput, Operation), Error> {
+        let received = Instant::now();
+        let profile = self.resolve(&profile)?;
+        if !matches!(profile.profile.config, ConnectorConfig::Omlx(_)) || !options.valid() {
+            return Err(Error::InvalidRequest);
+        }
+        let (samples, receiver) = mpsc::channel(BUFFERED_CHUNKS);
+        let live = LiveAudio {
+            samples: receiver,
+            language: options.language,
+        };
+        let request = Request {
+            model: options.model,
+            limits: options.limits,
+            ..Request::default()
+        };
+        let operation = self
+            .submit(profile, request, None, false, Some(live), received)
+            .await?;
+        let audio = AudioInput {
+            samples,
+            stop: operation.stop.clone(),
+            finished: false,
+        };
+        Ok((audio, operation))
     }
 
     /// Opens a fresh native session where the profile has qualifying evidence.

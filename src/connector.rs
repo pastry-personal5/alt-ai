@@ -1,5 +1,6 @@
 use crate::{
     api::*,
+    live::LiveAudio,
     profile::{ResolvedProfile, Scope},
     runtime::{CapabilityEvidence, TurnShape},
     session::SessionIdentity,
@@ -90,6 +91,8 @@ pub(crate) struct Turn {
     pub(crate) operation_id: u64,
     pub(crate) native_session: Option<SessionIdentity>,
     pub(crate) compact: bool,
+    /// Set only for a live transcription, which has no messages.
+    pub(crate) live: Option<LiveAudio>,
 }
 
 /// Reuse identity for connector-owned workers.
@@ -130,6 +133,9 @@ pub(crate) enum ConnectorEventKind {
     /// Model reported for the current turn before its terminal.
     Model(String),
     Progress,
+    /// Caller audio reached the provider. It resets the progress deadline
+    /// without a public event.
+    AudioSent,
     Text(String),
     Structured(Value),
     Usage(Usage),

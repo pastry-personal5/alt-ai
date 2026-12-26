@@ -2,6 +2,7 @@ use super::{Connector, ConnectorCheck, Exchange, Inspection, SessionSetup, Task,
 use crate::{
     api::*,
     connector::cli::qualifies,
+    live::LiveAudio,
     profile::ResolvedProfile,
     runtime::{CapabilityEvidence, Mode, TurnShape},
     transport::http_json,
@@ -14,11 +15,14 @@ use serde_json::{Value, json};
 use std::{collections::BTreeMap, net::IpAddr, sync::Arc};
 use tokio::time::timeout;
 
+mod live;
 mod load;
 mod stream;
 
 /// The first qualified version; later versions with the same major version also qualify.
 const QUALIFIED_VERSION: &str = "0.8.5";
+/// The first version checked for the live transcription route.
+const LIVE_VERSION: &str = "0.8.9";
 /// The model whose image input and schema output were probed on the qualified version.
 const QUALIFIED_MODEL: &str = "Qwen4-35B-A3B-oQ6e-mtp";
 /// Bounds health, catalog, version, and load replies. The chat stream uses `Limits::wire_bytes`.
@@ -53,7 +57,7 @@ impl Omlx {
         })
     }
 
-    async fn authorization(&self, config: &OmlxConfig) -> Result<Option<HeaderValue>, Diagnostic> {
+    async fn secret(&self, config: &OmlxConfig) -> Result<Option<Secret>, Diagnostic> {
         let Some(reference) = &config.credential else {
             return Ok(None);
         };
@@ -68,10 +72,25 @@ impl Omlx {
         if secret.0.trim().is_empty() {
             return Err(unavailable);
         }
-        let mut header =
-            HeaderValue::from_str(&format!("Bearer {}", secret.0)).map_err(|_| unavailable)?;
-        header.set_sensitive(true);
-        Ok(Some(header))
+        Ok(Some(secret))
+    }
+
+    async fn authorization(&self, config: &OmlxConfig) -> Result<Option<HeaderValue>, Diagnostic> {
+        self.secret(config).await?.as_ref().map(bearer).transpose()
+    }
+
+    async fn open_live(&self, turn: &Turn, live: LiveAudio) -> Result<live::Live, Diagnostic> {
+        let endpoint = self.endpoint(&turn.profile)?;
+        let secret = self.secret(endpoint.config).await?;
+        let authorization = secret.as_ref().map(bearer).transpose()?;
+        let catalog = endpoint.catalog(authorization.as_ref()).await?;
+        if catalog.get(&turn.model).and_then(Option::as_deref) != Some("audio_stt") {
+            return Err(Diagnostic::ModelUnavailable);
+        }
+        if !qualifies(&endpoint.version().await?, LIVE_VERSION) {
+            return Err(Diagnostic::ToolUnavailable);
+        }
+        live::Live::new(&endpoint.config.endpoint, secret, turn, live)
     }
 
     async fn observe(&self, profile: &ResolvedProfile) -> Inspection {
@@ -100,7 +119,10 @@ impl Omlx {
                     report.authentication = Passed;
                     report.transport = Passed;
                     report.model = Failed;
-                    if let Some(kind) = catalog.get(&profile.profile.model) {
+                    if let Some(kind) = catalog
+                        .get(&profile.profile.model)
+                        .filter(|kind| is_chat(kind))
+                    {
                         report.model = Passed;
                         image_input = match kind.as_deref() {
                             Some("vlm") => Some(true),
@@ -177,8 +199,9 @@ impl Connector for Omlx {
                 .await
                 .map_err(Error::ModelListFailed)?;
             Ok(catalog
-                .into_keys()
-                .map(|model| ModelInfo {
+                .into_iter()
+                .filter(|(_, kind)| is_chat(kind))
+                .map(|(model, _)| ModelInfo {
                     model,
                     display_name: None,
                     reasoning: ModelReasoning::Unreported,
@@ -187,8 +210,12 @@ impl Connector for Omlx {
         })
     }
 
-    fn open(&self, turn: Turn) -> Task<'_, Result<Box<dyn Exchange>, Diagnostic>> {
+    fn open(&self, mut turn: Turn) -> Task<'_, Result<Box<dyn Exchange>, Diagnostic>> {
         Box::pin(async move {
+            if let Some(live) = turn.live.take() {
+                let exchange = self.open_live(&turn, live).await?;
+                return Ok(Box::new(exchange) as Box<dyn Exchange>);
+            }
             let limits = &turn.profile.profile.limits;
             // A warm-up has no chat body.
             let body = match turn.request.options {
@@ -198,7 +225,7 @@ impl Connector for Omlx {
             let endpoint = self.endpoint(&turn.profile)?;
             let authorization = self.authorization(endpoint.config).await?;
             let catalog = endpoint.catalog(authorization.as_ref()).await?;
-            let Some(kind) = catalog.get(&turn.model) else {
+            let Some(kind) = catalog.get(&turn.model).filter(|kind| is_chat(kind)) else {
                 return Err(Diagnostic::ModelUnavailable);
             };
             // Recheck the qualified model just before dispatch.
@@ -367,21 +394,29 @@ fn parse_catalog(body: &Value) -> Result<BTreeMap<String, Option<String>>, Diagn
             return Err(Diagnostic::InvalidProtocol);
         }
     }
-    models.retain(|_, kind| {
-        !matches!(
-            kind.as_deref(),
-            Some(
-                "embedding"
-                    | "reranker"
-                    | "decision"
-                    | "audio_stt"
-                    | "audio_tts"
-                    | "audio_sts"
-                    | "markitdown"
-            )
-        )
-    });
     Ok(models)
+}
+
+fn is_chat(kind: &Option<String>) -> bool {
+    !matches!(
+        kind.as_deref(),
+        Some(
+            "embedding"
+                | "reranker"
+                | "decision"
+                | "audio_stt"
+                | "audio_tts"
+                | "audio_sts"
+                | "markitdown"
+        )
+    )
+}
+
+fn bearer(secret: &Secret) -> Result<HeaderValue, Diagnostic> {
+    let mut header = HeaderValue::from_str(&format!("Bearer {}", secret.0))
+        .map_err(|_| Diagnostic::CredentialUnavailable)?;
+    header.set_sensitive(true);
+    Ok(header)
 }
 
 fn authorize(request: RequestBuilder, authorization: Option<&HeaderValue>) -> RequestBuilder {

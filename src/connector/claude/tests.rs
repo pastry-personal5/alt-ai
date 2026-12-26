@@ -810,6 +810,7 @@ async fn correlates_results_and_requires_clean_exit() {
             operation_id: 42,
             native_session: None,
             compact: false,
+            live: None,
         };
         let mut exchange =
             ClaudeExchange::new(pipe, work, "fixture".into(), Duration::from_secs(1));
@@ -1422,6 +1423,7 @@ async fn waits_for_first_poll_before_sending_prompt() {
         operation_id: 42,
         native_session: None,
         compact: false,
+        live: None,
     };
     let mut exchange = Claude.open(work).await.unwrap();
     tokio::time::timeout(Duration::from_secs(2), async {

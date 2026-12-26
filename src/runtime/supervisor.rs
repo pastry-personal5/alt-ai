@@ -336,6 +336,9 @@ impl Supervisor {
                 self.event(Event::Progress);
                 Flow::Progress(TurnStage::Protocol)
             }
+            ConnectorEventKind::AudioSent if !self.terminal_seen => {
+                Flow::Progress(TurnStage::Protocol)
+            }
             ConnectorEventKind::Text(text) if !self.terminal_seen => {
                 if self.outcome.diagnostics.contains(&Diagnostic::ResultLimit) {
                     return Flow::Continue;

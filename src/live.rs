@@ -1,0 +1,91 @@
+use crate::{Error, RequestLimits};
+use std::fmt;
+use tokio::sync::{mpsc, watch};
+
+/// Sample rate of live audio, which is also the longest chunk of one second.
+const SAMPLE_RATE: usize = 16_000;
+/// Chunks accepted before `AudioInput::send` waits.
+pub(crate) const BUFFERED_CHUNKS: usize = 16;
+
+/// Settings for one live transcription.
+#[derive(Clone, Debug, Default, PartialEq)]
+#[non_exhaustive]
+pub struct LiveTranscriptionOptions {
+    /// Exact speech model ID from oMLX's `/v1/models`. Omission uses the
+    /// profile's model.
+    pub model: Option<String>,
+    /// ISO code or English name of the spoken language, in ASCII letters and
+    /// hyphens. Omission lets the model detect it. The server doesn't reject an
+    /// unknown language, which can spoil the transcript.
+    pub language: Option<String>,
+    /// Per-session limits. Raise `wall_time` for a recording longer than the
+    /// profile's default.
+    pub limits: RequestLimits,
+}
+
+impl LiveTranscriptionOptions {
+    pub(crate) fn valid(&self) -> bool {
+        self.language.as_ref().is_none_or(|language| {
+            language.starts_with(|first: char| first.is_ascii_alphabetic())
+                && language
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphabetic() || byte == b'-')
+                && !language.eq_ignore_ascii_case("auto")
+        })
+    }
+}
+
+/// Audio side of a live transcription.
+///
+/// Dropping it without [`finish`](Self::finish) cancels the operation, so an
+/// interrupted recording never looks like a complete one.
+pub struct AudioInput {
+    pub(crate) samples: mpsc::Sender<Vec<i16>>,
+    pub(crate) stop: watch::Sender<bool>,
+    pub(crate) finished: bool,
+}
+
+impl AudioInput {
+    /// Sends 1 to 16,000 samples of 16 kHz mono audio, up to one second.
+    ///
+    /// Waits while 16 chunks are buffered. Keep sending silence while nobody
+    /// speaks: the server ends a phrase only after it hears a pause, and the
+    /// operation stops after `Limits::no_progress` without audio. Returns
+    /// [`Error::AudioInputClosed`] once the operation has ended.
+    pub async fn send(&self, samples: Vec<i16>) -> Result<(), Error> {
+        if samples.is_empty() || samples.len() > SAMPLE_RATE {
+            return Err(Error::InvalidRequest);
+        }
+        self.samples
+            .send(samples)
+            .await
+            .map_err(|_| Error::AudioInputClosed)
+    }
+
+    /// Ends the recording. The operation completes after the remaining audio is
+    /// transcribed.
+    pub fn finish(mut self) {
+        self.finished = true;
+    }
+}
+
+impl Drop for AudioInput {
+    fn drop(&mut self) {
+        // Closing the channel means a finished recording, so cancel first.
+        if !self.finished {
+            self.stop.send_replace(true);
+        }
+    }
+}
+
+impl fmt::Debug for AudioInput {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AudioInput").finish_non_exhaustive()
+    }
+}
+
+/// Audio delivered to a connector. A closed channel ends the recording.
+pub(crate) struct LiveAudio {
+    pub(crate) samples: mpsc::Receiver<Vec<i16>>,
+    pub(crate) language: Option<String>,
+}

@@ -2,6 +2,7 @@ use crate::{
     Client,
     api::*,
     connector::Turn,
+    live::LiveAudio,
     operation::{Delivery, Operation},
     profile::ResolvedProfile,
     session::Session,
@@ -37,10 +38,11 @@ impl Client {
         request: Request,
         session: Option<&Session>,
         compact: bool,
+        live: Option<LiveAudio>,
         received: Instant,
     ) -> Result<Operation, Error> {
         let mode = session.map_or(Mode::OneShot, |session| Mode::session(&session.options));
-        let prepared = Prepared::new(&profile, &request, compact)?;
+        let prepared = Prepared::new(&profile, &request, compact || live.is_some())?;
         if session.is_some() {
             validate_session_request(&profile, &request)?;
         }
@@ -50,6 +52,10 @@ impl Client {
         let gates =
             self.admission_gates(&profile, session.map(|session| Arc::clone(&session.gate)));
         let reservation = gates.reserve()?;
+        // Live audio would be stale by the time a queued request starts.
+        if live.is_some() && matches!(reservation, Reservation::Queued(_)) {
+            return Err(Error::QueueFull);
+        }
         let mut admitted_evidence = None;
         if needs_evidence(&shape, &profile.profile.config) {
             let checked = check_connector(Some(Arc::clone(&connector)), &profile).await;
@@ -72,6 +78,7 @@ impl Client {
             operation_id,
             native_session: session.map(|session| session.identity.clone()),
             compact,
+            live,
         };
         let mut supervisor = Supervisor::new(
             self.inner.handle_owner,
