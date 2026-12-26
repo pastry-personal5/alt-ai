@@ -60,5 +60,7 @@ The formatting check, Clippy across all targets with warnings denied, `cargo tes
 
 ## v6.4.0 release
 
-- [ ] Verify formatting, Clippy, offline tests and the packaged crate.
-- [ ] Verify the GitHub tag, release and downloadable crate against the release commit.
+- [x] Verify formatting, Clippy, offline tests and the packaged crate.
+- [x] Verify the GitHub tag, release and downloadable crate against the release commit.
+
+The [v6.4.0 release](https://github.com/pastry-personal5/alt-ai/releases/tag/v6.4.0) tag and packaged Git metadata match `9ca08575c2be23acb3c5be864977682e2174a5ec`. Formatting, Clippy, 332 Rust tests and four script tests passed. Cargo verified 230 packaged files by compiling the crate. The local and downloaded archives share SHA-256 `953b7fc7a4dd95765b159043fcf3cb52bda29d40a8de5f4ad752568407b5e399`.
