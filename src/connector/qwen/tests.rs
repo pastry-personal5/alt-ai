@@ -397,7 +397,9 @@ async fn rejects_session_result_read_during_initialize() {
     let script = format!(
         r#"
         IFS= read -r initialize
-        printf '%s\n%s\n' '{init}' '{SESSION}'
+        # The shell writes each line separately. `cat` sends them in one write.
+        printf '%s\n%s\n' '{init}' '{SESSION}' > batch
+        cat batch
         cat > requests
         "#
     );
@@ -429,7 +431,9 @@ async fn ignores_turn_records_read_ahead_during_session_creation() {
         IFS= read -r initialize
         printf '%s\n' '{init}'
         IFS= read -r session
-        printf '%s\n%s\n%s\n%s' '{SESSION}' '{early_text}' '{early_result}' '{prefix}'
+        # The shell writes each line separately. `cat` sends them in one write.
+        printf '%s\n%s\n%s\n%s' '{SESSION}' '{early_text}' '{early_result}' '{prefix}' > batch
+        cat batch
         IFS= read -r prompt
         printf '%s\n%s\n' '{suffix}' '{result}'
         "#
@@ -760,7 +764,9 @@ async fn rejects_a_buffered_duplicate_prompt_response() {
     let dirs = FixtureDirs::new();
     let script = turn_peer(
         r#"
-        printf '%s\n%s\n' '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}' '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
+        # The shell writes each line separately. `cat` sends them in one write.
+        printf '%s\n%s\n' '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}' '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}' > batch
+        cat batch
         cat >/dev/null
     "#,
     );
