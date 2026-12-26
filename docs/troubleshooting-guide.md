@@ -31,6 +31,7 @@ Start with `client.check(&profile).await`. Read the stages separately. `Unknown`
 - For [live transcription](user-guide.md#transcribe-live-audio-with-omlx), check these first:
   - `ModelUnavailable` means that `/v1/models` doesn't list the exact ID as `audio_stt`. `ToolUnavailable` means that the server is older than 0.8.9.
   - `Rejected` with `ProviderReplyError` usually means that the model already has a live session or couldn't be loaded. After a cancel, wait briefly and retry. The server log has the cause.
+  - `HttpStatus(403)` means that the server has no live transcription route, for example because it runs without `mlx-audio`. It isn't about the key.
   - `NoProgressDeadline` means that the model took too long to load, the application stopped sending audio, or the last decode was too slow. `WallDeadline` means that the session reached its time limit, 5 minutes by default.
   - `Completed` with missing or empty text usually means that the input level is too low.
   - `Uncertain` without a diagnostic means that the operation was cancelled or the `AudioInput` was dropped without `finish`.

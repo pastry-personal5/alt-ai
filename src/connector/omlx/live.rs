@@ -1,4 +1,3 @@
-use super::http_failure;
 use crate::{
     api::*,
     connector::{ConnectorEvent, ConnectorEventKind as Kind, Exchange, Task, Turn},
@@ -70,7 +69,8 @@ impl Live {
             .ok_or(Diagnostic::TransportFailed)?;
         let mut start = json!({"type": "start", "model": turn.model});
         if let Some(secret) = secret {
-            start["api_key"] = secret.0.into();
+            // The server strips padding from the header, but not from this field.
+            start["api_key"] = secret.0.trim().into();
         }
         if let Some(language) = live.language {
             start["language"] = language.into();
@@ -163,8 +163,14 @@ impl Live {
                 State::Connecting(connecting) => {
                     match std::task::ready!(connecting.as_mut().poll(cx))? {
                         Connected::Open(socket) => self.state = State::Open(socket),
-                        Connected::Refused(status) => {
-                            let (status, diagnostic) = http_failure(status);
+                        Connected::Refused(code) => {
+                            // This request carries no key, so 403 isn't a rejected key.
+                            let status = if code.is_client_error() {
+                                FinalStatus::Rejected
+                            } else {
+                                FinalStatus::Failed
+                            };
+                            let diagnostic = Diagnostic::HttpStatus(code.as_u16());
                             self.terminate(0, status, Some(diagnostic));
                         }
                     }

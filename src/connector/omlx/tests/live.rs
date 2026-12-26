@@ -126,6 +126,31 @@ async fn streams_text_before_the_recording_ends() {
 }
 
 #[tokio::test]
+async fn padding_around_the_key_is_not_sent() {
+    struct PaddedKey;
+    impl CredentialResolver for PaddedKey {
+        fn resolve<'a>(
+            &'a self,
+            _: &'a CredentialRef,
+        ) -> Task<'a, Result<Secret, CredentialError>> {
+            Box::pin(async { Ok(Secret::new(format!(" {TOKEN} "))) })
+        }
+    }
+    let (listener, profile) = live_fixture(true).await;
+    let (_audio, _operation) = Client::with_credentials(Arc::new(PaddedKey))
+        .transcribe_live(profile, LiveTranscriptionOptions::default())
+        .await
+        .unwrap();
+    // The server strips the header itself, but compares this field exactly.
+    for body in [CATALOG, LIVE_VERSION] {
+        let (_, request) = receive_request(&listener).await;
+        request.respond(200, "", body).await;
+    }
+    let mut peer = accept(&listener).await;
+    assert_eq!(receive_json(&mut peer).await["api_key"], TOKEN);
+}
+
+#[tokio::test]
 async fn failures_before_dispatch_send_no_audio() {
     use Diagnostic::*;
     let (listener, profile) = live_fixture(false).await;
@@ -230,7 +255,13 @@ async fn a_server_that_stops_after_the_checks_is_uncertain() {
 
 #[tokio::test]
 async fn refused_upgrades_report_their_status() {
-    for (code, status) in [(404, FinalStatus::Rejected), (503, FinalStatus::Failed)] {
+    // oMLX answers 403 when it has no such route, whatever the key is.
+    for (code, status) in [
+        (403, FinalStatus::Rejected),
+        (404, FinalStatus::Rejected),
+        (429, FinalStatus::Rejected),
+        (503, FinalStatus::Failed),
+    ] {
         let (listener, profile) = live_fixture(false).await;
         let server = async {
             admit(&listener, false).await;
