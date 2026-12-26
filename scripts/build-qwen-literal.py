@@ -45,6 +45,7 @@ REASONING_OVERRIDE = b'''return promptIdContext.run(prompt_id,async()=>{
     }
     let adapter;'''
 LAUNCHER = Path("bin/qwen")
+BUILD_RECORD = Path("alt-ai-build.json")
 EXEC = b'QWEN_CODE_LAUNCHER_PATH="$ROOT/bin/qwen" exec '
 
 
@@ -88,6 +89,14 @@ fi
     with tempfile.TemporaryDirectory(prefix="qwen-literal-", dir=output.parent) as staging:
         staged = Path(staging) / "distribution"
         shutil.copytree(source, staged, symlinks=True)
+        # Check the private copy before writing. A preserved link in a parent
+        # directory can redirect a patch just as a linked file can.
+        for relative in (CHUNK, LAUNCHER, BUILD_RECORD):
+            path = staged
+            for part in relative.parts:
+                path /= part
+                if path.is_symlink():
+                    raise ValueError(f"symlink in Qwen build destination: {relative}")
         (staged / CHUNK).write_bytes(patched_chunk)
         (staged / LAUNCHER).write_bytes(patched_launcher)
         record = {
@@ -98,7 +107,7 @@ fi
             "literal_chunk_sha256": chunk_hash,
             "launcher_sha256": sha256(patched_launcher),
         }
-        (staged / "alt-ai-build.json").write_text(json.dumps(record, indent=2) + "\n")
+        (staged / BUILD_RECORD).write_text(json.dumps(record, indent=2) + "\n")
         staged.rename(output)
     print(json.dumps(record, indent=2))
 

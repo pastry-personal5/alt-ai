@@ -1,6 +1,6 @@
 use crate::{
     api::*,
-    live::LiveAudio,
+    live::Audio,
     profile::{ResolvedProfile, Scope},
     runtime::{CapabilityEvidence, TurnShape},
     session::SessionIdentity,
@@ -91,8 +91,8 @@ pub(crate) struct Turn {
     pub(crate) operation_id: u64,
     pub(crate) native_session: Option<SessionIdentity>,
     pub(crate) compact: bool,
-    /// Set only for a live transcription, which has no messages.
-    pub(crate) live: Option<LiveAudio>,
+    /// Set only for a transcription, which has no messages.
+    pub(crate) audio: Option<Audio>,
 }
 
 /// Reuse identity for connector-owned workers.
@@ -126,6 +126,17 @@ pub(crate) struct SessionSetup {
 pub(crate) struct ConnectorEvent {
     pub(crate) bytes: usize,
     pub(crate) kind: ConnectorEventKind,
+}
+
+impl ConnectorEvent {
+    /// These two JSONL connectors report the full wire length. The decoder
+    /// counts the terminating LF only against the cumulative wire budget.
+    pub(crate) fn record_bytes(&self, connector: ConnectorId) -> usize {
+        match connector {
+            ConnectorId::CodexAppServer | ConnectorId::QwenAcp => self.bytes.saturating_sub(1),
+            _ => self.bytes,
+        }
+    }
 }
 
 pub(crate) enum ConnectorEventKind {

@@ -638,7 +638,12 @@ impl QwenExchange {
         };
         while let Some(bytes) = self.pipe.buffered()? {
             let buffered = decode(&bytes).ok_or(Diagnostic::InvalidTerminal)?;
-            if is_prompt_result(&buffered) {
+            if is_prompt_result(&buffered)
+                || self.session_update(&buffered).is_some_and(|update| {
+                    update["sessionUpdate"] == "agent_message_chunk"
+                        && update["content"]["type"] == "text"
+                })
+            {
                 return Err(Diagnostic::InvalidTerminal);
             }
         }
@@ -649,6 +654,14 @@ impl QwenExchange {
             effective_model: Some(self.model.clone()),
             diagnostic: None,
         })
+    }
+
+    fn session_update<'a>(&self, frame: &'a Value) -> Option<&'a Value> {
+        let params = &frame["params"];
+        (frame["method"] == "session/update"
+            && frame.get("id").is_none()
+            && params["sessionId"] == self.session_id)
+            .then_some(&params["update"])
     }
 
     fn decode_event(&mut self, frame: &Value) -> Result<ConnectorEventKind, Diagnostic> {
@@ -667,13 +680,9 @@ impl QwenExchange {
         if is_prompt_result(frame) {
             return self.terminal(frame);
         }
-        if method != Some("session/update")
-            || frame.get("id").is_some()
-            || params["sessionId"] != self.session_id
-        {
+        let Some(update) = self.session_update(frame) else {
             return Ok(ConnectorEventKind::Other);
-        }
-        let update = &params["update"];
+        };
         match update["sessionUpdate"].as_str() {
             Some("agent_message_chunk") if update["content"]["type"] == "text" => {
                 let text = update["content"]["text"]

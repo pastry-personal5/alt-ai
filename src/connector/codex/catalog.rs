@@ -101,7 +101,10 @@ fn entry_from(bytes: &[u8], model: &str) -> Result<Value, Diagnostic> {
         return Err(unreadable);
     }
     let mut catalog: Value = serde_json::from_slice(bytes).map_err(|_| unreadable)?;
-    let models = catalog["models"].as_array_mut().ok_or(unreadable)?;
+    let models = catalog
+        .get_mut("models")
+        .and_then(Value::as_array_mut)
+        .ok_or(unreadable)?;
     let mut matches = models.iter_mut().filter(|entry| entry["slug"] == model);
     let entry = matches.next().ok_or(Diagnostic::ModelUnavailable)?.take();
     match matches.next() {
@@ -149,6 +152,9 @@ mod tests {
             br#"{"models":[{"slug":"test"},{"slug":"test"}]}"#.as_slice(),
             b"{",
             b"{}",
+            b"[]",
+            b"true",
+            br#"{"models":false}"#,
         ] {
             assert_eq!(
                 entry_from(unreadable, "test"),

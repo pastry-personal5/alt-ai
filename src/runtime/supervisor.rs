@@ -77,7 +77,10 @@ impl Supervisor {
         let profile = &work.profile.profile;
         Self {
             runtime_id,
-            transport: transport_name(profile.config.connector(), work.live.is_some()),
+            transport: transport_name(
+                profile.config.connector(),
+                matches!(work.audio, Some(crate::live::Audio::Live(_))),
+            ),
             delivery,
             profile: work.profile.clone(),
             prepared,
@@ -294,7 +297,7 @@ impl Supervisor {
 
     fn consume(&mut self, record: ConnectorEvent, stopping: bool) -> Flow {
         let limits = &self.profile.profile.limits;
-        if record.bytes > limits.record_bytes {
+        if record.record_bytes(self.outcome.connector) > limits.record_bytes {
             self.diagnostic(Diagnostic::RecordLimit);
             return Flow::Stop;
         }
@@ -361,7 +364,11 @@ impl Supervisor {
                 Flow::Continue
             }
             ConnectorEventKind::Structured(value) if !self.terminal_seen => {
-                if self.structured.is_some() || value.to_string().len() > limits.result_bytes {
+                if value.to_string().len() > limits.result_bytes {
+                    self.diagnostic(Diagnostic::ResultLimit);
+                    return Flow::Stop;
+                }
+                if self.structured.is_some() {
                     self.invalid_structured = true;
                 } else {
                     self.structured = Some(value);

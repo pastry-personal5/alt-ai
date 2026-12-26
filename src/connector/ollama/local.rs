@@ -318,8 +318,15 @@ pub(super) async fn open(
     let model = model.to_owned();
     let operation_id = turn.operation_id;
     let reply_limit = limits.record_bytes.min(limits.wire_bytes);
+    let record_is_tighter = limits.record_bytes < limits.wire_bytes;
     let response = Box::pin(async move {
-        let (reply, bytes) = response_json(request, reply_limit, Some(&model)).await?;
+        // The whole JSON response is one record. Control probes have only a wire limit.
+        let (reply, bytes) = response_json(request, reply_limit, Some(&model))
+            .await
+            .map_err(|error| match error {
+                Diagnostic::WireLimit if record_is_tighter => Diagnostic::RecordLimit,
+                other => other,
+            })?;
         let mut events = parse_chat(&reply, &model, operation_id, warming, qualified_image)?;
         events.front_mut().expect("chat emits a terminal").bytes = bytes;
         Ok(events)
@@ -457,6 +464,7 @@ fn parse_chat(
     qualified_image: bool,
 ) -> Result<VecDeque<ConnectorEvent>, Diagnostic> {
     validate_local_fields(reply)?;
+    validate_reply_message(&reply["message"])?;
     if reply["done"].as_bool() != Some(true) {
         return Err(Diagnostic::InvalidTerminal);
     }
@@ -477,11 +485,12 @@ fn parse_chat(
         (false, Some("length")) => FinalStatus::Incomplete,
         _ => return Err(Diagnostic::InvalidTerminal),
     };
-    if !warming && model_matches && status == FinalStatus::Completed {
-        let text = reply["message"]["content"]
-            .as_str()
-            .ok_or(Diagnostic::InvalidTerminal)?;
-        if !text.is_empty() {
+    if !warming && model_matches {
+        let text = field(&reply["message"]["content"], Value::as_str)?;
+        if status == FinalStatus::Completed && text.is_none() {
+            return Err(Diagnostic::InvalidTerminal);
+        }
+        if let Some(text) = text.filter(|text| !text.is_empty()) {
             emit(ConnectorEventKind::Text(text.to_owned()));
         }
     }

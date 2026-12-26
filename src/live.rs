@@ -23,6 +23,68 @@ pub struct LiveTranscriptionOptions {
     pub limits: RequestLimits,
 }
 
+/// Settings for one WAV upload. See [`crate::Client::transcribe_file`].
+#[derive(Clone, Debug, Default, PartialEq)]
+#[non_exhaustive]
+pub struct FileTranscriptionOptions {
+    /// Speech model ID. Defaults to the profile model.
+    pub model: Option<String>,
+    /// Language code or English name using ASCII letters and hyphens.
+    /// Omit for automatic detection.
+    pub language: Option<String>,
+    /// Per-operation limits after admission. The profile sets the queue wait.
+    pub limits: RequestLimits,
+}
+
+pub(crate) enum Audio {
+    Live(LiveAudio),
+    File {
+        wav: Box<[u8]>,
+        language: Option<String>,
+    },
+}
+
+impl Audio {
+    pub(crate) fn file(wav: Vec<u8>, language: Option<String>) -> Self {
+        // The admission queue owns only the file, even for a preallocated buffer.
+        Self::File {
+            wav: wav.into_boxed_slice(),
+            language,
+        }
+    }
+}
+
+pub(crate) fn validate_wav(wav: &[u8]) -> Result<(), Error> {
+    let invalid = Error::InvalidRequest;
+    if wav.len() < 12
+        || &wav[..4] != b"RIFF"
+        || &wav[8..12] != b"WAVE"
+        || u32::from_le_bytes(wav[4..8].try_into().unwrap()) as usize != wav.len() - 8
+    {
+        return Err(invalid);
+    }
+    let mut chunks = &wav[12..];
+    let mut format = false;
+    let mut data = false;
+    while !chunks.is_empty() {
+        let Some((header, rest)) = chunks.split_at_checked(8) else {
+            return Err(invalid);
+        };
+        let size = u32::from_le_bytes(header[4..].try_into().unwrap()) as usize;
+        match &header[..4] {
+            b"fmt " if size < 16 => return Err(invalid),
+            b"fmt " => format = true,
+            b"data" => data = true,
+            _ => {}
+        }
+        let Some(next) = size.checked_add(size % 2).and_then(|end| rest.get(end..)) else {
+            return Err(invalid);
+        };
+        chunks = next;
+    }
+    if format && data { Ok(()) } else { Err(invalid) }
+}
+
 impl LiveTranscriptionOptions {
     pub(crate) fn valid(&self, request_bytes: usize) -> bool {
         self.language.as_ref().is_none_or(|language| {

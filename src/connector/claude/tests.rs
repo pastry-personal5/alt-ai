@@ -704,6 +704,12 @@ async fn correlates_results_and_requires_clean_exit() {
             Err(Diagnostic::InvalidTerminal),
         ),
         (
+            format!("{INIT}\n{}", SUCCESS.replace("\"answer\"", "42")),
+            0,
+            false,
+            Err(Diagnostic::InvalidTerminal),
+        ),
+        (
             format!(
                 "{INIT}\n{}",
                 SUCCESS.replace("\"session\"", "\"different\"")
@@ -810,7 +816,7 @@ async fn correlates_results_and_requires_clean_exit() {
             operation_id: 42,
             native_session: None,
             compact: false,
-            live: None,
+            audio: None,
         };
         let mut exchange =
             ClaudeExchange::new(pipe, work, "fixture".into(), Duration::from_secs(1));
@@ -840,6 +846,22 @@ async fn correlates_results_and_requires_clean_exit() {
         };
         assert_eq!(actual, expected, "{response}");
     }
+}
+
+#[tokio::test]
+async fn claude_rejects_success_before_the_prompt_is_written() {
+    let dirs = FixtureDirs::new();
+    let script = format!("exec 0<&-\nprintf '%s\\n' '{INIT}' '{SUCCESS}'");
+    let profile = profile(&dirs, crate::testing::claude, &executable(&dirs, &script));
+    let outcome = Client::new()
+        .run(profile, Request::text("x".repeat(1024 * 1024)))
+        .await
+        .unwrap()
+        .result()
+        .await;
+    assert_eq!(outcome.status, FinalStatus::Uncertain, "{outcome:?}");
+    assert!(outcome.diagnostics.contains(&Diagnostic::TransportFailed));
+    assert!(outcome.text.is_empty());
 }
 
 #[tokio::test]
@@ -943,8 +965,11 @@ async fn cancel_reconciles_matching_results_and_times_out_without_one() {
             "#
         );
         let mut profile = profile(&dirs, crate::testing::claude, &executable(&dirs, &script));
-        profile.limits.stop_wait.default = Duration::from_millis(250);
-        profile.limits.cleanup.default = Duration::from_millis(500);
+        // Only the silent peer exercises a short deadline. Give the other
+        // processes the normal budget to handle SIGINT and exit under load.
+        if terminal.is_empty() {
+            profile.limits.stop_wait.default = Duration::from_millis(250);
+        }
         let operation = Client::new()
             .run(profile, Request::text("fixture"))
             .await
@@ -956,8 +981,9 @@ async fn cancel_reconciles_matching_results_and_times_out_without_one() {
                 .unwrap(),
             Some(Event::Text("답변".into()))
         );
-        assert_eq!(operation.cancel().await.status, status);
+        let cancelled = operation.cancel().await;
         let outcome = operation.result().await;
+        assert_eq!(cancelled.status, status, "{outcome:?}");
         assert_eq!(outcome.provider_status, provider_status);
         assert_eq!(outcome.diagnostics, diagnostics);
     }
@@ -1423,7 +1449,7 @@ async fn waits_for_first_poll_before_sending_prompt() {
         operation_id: 42,
         native_session: None,
         compact: false,
-        live: None,
+        audio: None,
     };
     let mut exchange = Claude.open(work).await.unwrap();
     tokio::time::timeout(Duration::from_secs(2), async {

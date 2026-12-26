@@ -760,6 +760,59 @@ async fn qwen_terminal_outcomes() {
 }
 
 #[tokio::test]
+async fn acp_newline_counts_only_toward_wire_bytes() {
+    let dirs = FixtureDirs::new();
+    let frame =
+        json!({"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn","extra":"x".repeat(512)}})
+            .to_string();
+    let script = turn_peer(&format!("printf '%s\\n' '{frame}'"));
+    let mut profile = profile(&dirs, ConnectorConfig::Qwen, &executable(&dirs, &script));
+    for excess in [false, true] {
+        profile.limits.record_bytes = frame.len() - usize::from(excess);
+        let outcome = Client::new()
+            .run(profile.clone(), Request::text("fixture"))
+            .await
+            .unwrap()
+            .result()
+            .await;
+        if excess {
+            assert!(outcome.diagnostics.contains(&Diagnostic::RecordLimit));
+        } else {
+            assert_eq!(outcome.status, FinalStatus::Completed, "{outcome:?}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn acp_rejects_buffered_answer_text_after_completion_only_for_this_session() {
+    for (session, status) in [
+        ("session", FinalStatus::Uncertain),
+        ("other", FinalStatus::Completed),
+    ] {
+        let dirs = FixtureDirs::new();
+        let done = json!({"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}});
+        let late = json!({"jsonrpc":"2.0","method":"session/update","params":{
+            "sessionId":session,"update":{"sessionUpdate":"agent_message_chunk",
+            "content":{"type":"text","text":"late"}}}});
+        fs::write(dirs.second.join("batch"), format!("{done}\n{late}\n")).unwrap();
+        let script = turn_peer("cat batch");
+        let profile = profile(&dirs, ConnectorConfig::Qwen, &executable(&dirs, &script));
+        let outcome = Client::new()
+            .run(profile, Request::text("fixture"))
+            .await
+            .unwrap()
+            .result()
+            .await;
+        assert_eq!(outcome.status, status, "{outcome:?}");
+        assert!(outcome.text.is_empty());
+        assert_eq!(
+            outcome.diagnostics.contains(&Diagnostic::InvalidTerminal),
+            session == "session"
+        );
+    }
+}
+
+#[tokio::test]
 async fn rejects_a_buffered_duplicate_prompt_response() {
     let dirs = FixtureDirs::new();
     let script = turn_peer(

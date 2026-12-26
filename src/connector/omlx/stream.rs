@@ -14,7 +14,7 @@ enum State {
     Closed,
 }
 
-pub(super) struct Chat {
+pub(super) struct Stream {
     state: State,
     lines: WireRecordDecoder,
     record_limit: usize,
@@ -24,6 +24,8 @@ pub(super) struct Chat {
     pending: Vec<u8>,
     offset: usize,
     records: VecDeque<Kind>,
+    /// File streams repeat every accepted delta in the terminal event.
+    transcript: Option<String>,
     requested: String,
     response_id: Option<String>,
     operation: u64,
@@ -34,8 +36,8 @@ pub(super) struct Chat {
     schema_text: Option<String>,
 }
 
-impl Chat {
-    pub(super) fn new(
+impl Stream {
+    pub(super) fn chat(
         request: RequestBuilder,
         requested: String,
         operation: u64,
@@ -52,6 +54,7 @@ impl Chat {
             pending: Vec::new(),
             offset: 0,
             records: VecDeque::new(),
+            transcript: None,
             requested,
             response_id: None,
             operation,
@@ -60,6 +63,81 @@ impl Chat {
             done: false,
             schema_text: schema.then(String::new),
         }
+    }
+
+    pub(super) fn file(
+        request: RequestBuilder,
+        model: String,
+        operation: u64,
+        limits: &Limits,
+        wav: Box<[u8]>,
+        language: Option<String>,
+    ) -> Result<Self, Diagnostic> {
+        use reqwest::multipart::{Form, Part};
+        let file = Part::bytes(wav.into_vec())
+            .file_name("audio.wav")
+            .mime_str("audio/wav")
+            .map_err(super::send_error)?;
+        let mut form = Form::new()
+            .part("file", file)
+            .text("model", model.clone())
+            .text("stream", "true");
+        if let Some(language) = language {
+            form = form.text("language", language);
+        }
+        let (client, request) = request.multipart(form).build_split();
+        let request = request.map_err(super::send_error)?;
+        let length = request
+            .headers()
+            .get(reqwest::header::CONTENT_LENGTH)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.parse::<usize>().ok())
+            .ok_or(Diagnostic::RequestLimit)?;
+        if length > limits.request_bytes {
+            return Err(Diagnostic::RequestLimit);
+        }
+        let mut stream = Self::chat(
+            RequestBuilder::from_parts(client, request),
+            model,
+            operation,
+            limits,
+            false,
+        );
+        stream.transcript = Some(String::new());
+        Ok(stream)
+    }
+
+    fn transcript_event(&mut self, frame: Value) -> Result<(), Diagnostic> {
+        use Diagnostic::InvalidTerminal;
+        let text = self.transcript.as_mut().ok_or(InvalidTerminal)?;
+        match frame["type"].as_str() {
+            Some("transcript.text.delta") => {
+                let delta = frame["delta"].as_str().ok_or(InvalidTerminal)?;
+                if !delta.is_empty() {
+                    text.push_str(delta);
+                    self.records.push_back(Kind::Text(delta.to_owned()));
+                }
+            }
+            Some("transcript.text.done") => {
+                if frame["text"].as_str() != Some(text.as_str()) {
+                    return Err(InvalidTerminal);
+                }
+                if !frame["usage"].is_null() {
+                    let usage = frame["usage"].as_object().ok_or(InvalidTerminal)?;
+                    if frame["usage"]["type"] != "tokens" {
+                        return Err(InvalidTerminal);
+                    }
+                    self.records.push_back(Kind::UsageSnapshot(Usage {
+                        input_tokens: optional_u64(usage.get("input_tokens"))?,
+                        output_tokens: optional_u64(usage.get("output_tokens"))?,
+                    }));
+                }
+                self.finish = Some(FinalStatus::Completed);
+                self.done = true;
+            }
+            _ => return Err(InvalidTerminal),
+        }
+        Ok(())
     }
 
     fn terminal(
@@ -84,16 +162,19 @@ impl Chat {
             return Ok(self.terminal(outcome, Some(diagnostic), None));
         }
         let headers = response.headers();
-        let content_type = headers
-            .get(CONTENT_TYPE)
-            .and_then(|value| value.to_str().ok());
-        if !content_type.is_some_and(|value| {
-            value
-                .split(';')
-                .next()
-                .is_some_and(|mime| mime.trim().eq_ignore_ascii_case("text/event-stream"))
-        }) {
+        let mut types = headers.get_all(CONTENT_TYPE).iter();
+        let mime = types
+            .next()
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.split(';').next());
+        if types.next().is_some()
+            || !mime.is_some_and(|mime| mime.trim().eq_ignore_ascii_case("text/event-stream"))
+        {
             return Err(Diagnostic::InvalidProtocol);
+        }
+        if self.transcript.is_some() {
+            self.state = State::Reading(response);
+            return Ok(Kind::Accepted);
         }
         let mut attribution = headers.get_all("x-omlx-serving-model").iter();
         if let Some(value) = attribution.next() {
@@ -131,7 +212,10 @@ impl Chat {
         if self.event_size > self.record_limit {
             return Err(Diagnostic::RecordLimit);
         }
-        if let Some(data) = line.strip_prefix(b"data:") {
+        if let Some(data) = line
+            .strip_prefix(b"data:")
+            .or_else(|| (line == b"data").then_some(&[][..]))
+        {
             if self.has_data {
                 self.data.push(b'\n');
             }
@@ -144,7 +228,7 @@ impl Chat {
 
     fn event(&mut self, data: &[u8]) -> Result<(), Diagnostic> {
         use Diagnostic::InvalidTerminal;
-        if data.iter().all(u8::is_ascii_whitespace) {
+        if self.transcript.is_none() && data.iter().all(u8::is_ascii_whitespace) {
             return Ok(());
         }
         if self.done {
@@ -156,6 +240,12 @@ impl Chat {
             return Ok(());
         }
         let frame: Value = serde_json::from_slice(data).map_err(|_| InvalidTerminal)?;
+        if self.transcript.is_some() {
+            if !frame["error"].is_null() {
+                return Err(InvalidTerminal);
+            }
+            return self.transcript_event(frame);
+        }
         if !frame["error"].is_null() {
             self.terminate(self.terminal(
                 FinalStatus::Failed,
@@ -295,7 +385,11 @@ impl Chat {
                         }
                         // The HTTP body can still fail or carry extra data after [DONE].
                         let finish = self.finish.ok_or(Diagnostic::InvalidTerminal)?;
-                        let terminal = self.terminal(finish, None, Some(self.requested.clone()));
+                        let terminal = self.terminal(
+                            finish,
+                            None,
+                            self.transcript.is_none().then(|| self.requested.clone()),
+                        );
                         // An unparsable reply sends no value, so the runtime reports SchemaInvalid.
                         if finish == FinalStatus::Completed
                             && let Some(value) = self
@@ -340,7 +434,7 @@ fn optional_text(value: &Value) -> Result<Option<&str>, Diagnostic> {
     }
 }
 
-impl Exchange for Chat {
+impl Exchange for Stream {
     fn next(&mut self) -> Task<'_, Result<Option<ConnectorEvent>, Diagnostic>> {
         Box::pin(async {
             let result = self.read().await;

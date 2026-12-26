@@ -156,6 +156,23 @@ mod tests {
     }
 
     #[test]
+    fn rejects_unrepresentable_cli_environment_and_search_paths() {
+        let dirs = FixtureDirs::new();
+        for provider in [Provider::Claude, Provider::Qwen, Provider::Codex] {
+            assert!(matches!(
+                resolve_cli_profile(&dirs, provider, with_env("LANG", "en\0US")),
+                Err(Error::InvalidProfile)
+            ));
+            for path in ["/bin:/usr/bin", "/usr/\0bin"] {
+                assert!(matches!(
+                    resolve_cli_profile(&dirs, provider, |cli| cli.search_path.push(path.into())),
+                    Err(Error::InvalidProfile)
+                ));
+            }
+        }
+    }
+
+    #[test]
     fn rejects_cli_secrets_and_reserved_environment() {
         let dirs = FixtureDirs::new();
         let credential = |cli: &mut CliConfig| {

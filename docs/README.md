@@ -78,6 +78,8 @@ Find current support, architecture, and implementation plans here. See [AGENTS.m
 | [P6-M3 oMLX live transcription overview](phase-6/milestone-03-omlx-live-transcription-overview.md) | Scope, owner decisions, and completion checklist. |
 | [P6-M3 oMLX live transcription architecture](phase-6/milestone-03-omlx-live-transcription-architecture.md) | Public API, WebSocket exchange, long sessions, and outcomes. |
 | [P6-M3 oMLX live transcription execution plan](phase-6/milestone-03-omlx-live-transcription-execution-plan.md) | Server probe, ordered test-first tasks, and live checks. |
+| [P6-M4 oMLX file transcription overview](phase-6/milestone-04-omlx-file-transcription-overview.md) | Scope, proposed decisions, and completion checklist. |
+| [P6-M4 oMLX file transcription architecture](phase-6/milestone-04-omlx-file-transcription-architecture.md) | File API, multipart upload, streamed outcomes, and execution sequence. |
 | [Development process](development-process.md) | Phase and milestone status, plan formats, and completion criteria. |
 | [Contribution guide](contribution-guide.md) | Rust setup, Cargo validation, and commit conventions. |
 

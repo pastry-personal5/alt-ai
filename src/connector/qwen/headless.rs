@@ -205,7 +205,7 @@ impl Connector for Headless {
                 stream: String::new(),
                 session: None,
                 schema_call: None,
-                schema_result: false,
+                schema_result: None,
                 terminal: None,
                 pending: VecDeque::new(),
                 ended: false,
@@ -228,7 +228,8 @@ struct HeadlessExchange {
     stream: String,
     session: Option<String>,
     schema_call: Option<String>,
-    schema_result: bool,
+    /// Success of the single correlated schema result, once received.
+    schema_result: Option<bool>,
     terminal: Option<FinalStatus>,
     pending: VecDeque<ConnectorEventKind>,
     ended: bool,
@@ -308,6 +309,7 @@ impl HeadlessExchange {
                 match block["type"].as_str() {
                     Some("tool_use") => {
                         if !self.schema
+                            || frame["type"] != "assistant"
                             || block["name"] != SCHEMA_TOOL
                             || self.schema_call.is_some()
                             || self.session.is_none()
@@ -322,13 +324,15 @@ impl HeadlessExchange {
                     }
                     Some("tool_result") => {
                         if !self.schema
+                            || frame["type"] != "user"
                             || block["tool_use_id"].as_str() != self.schema_call.as_deref()
                             || self.schema_call.is_none()
-                            || self.schema_result
+                            || self.schema_result.is_some()
                         {
+                            self.schema_result = Some(false);
                             return Ok(ConnectorEventKind::Violation);
                         }
-                        self.schema_result = block["is_error"] == false;
+                        self.schema_result = Some(block["is_error"] == false);
                     }
                     _ => {}
                 }
@@ -344,8 +348,12 @@ impl HeadlessExchange {
             _ => return Err(Diagnostic::InvalidTerminal),
         };
         if status == FinalStatus::Completed {
+            // Headless mode receives the entire prompt in one frame.
+            if self.pipe.last_record_checkpoint() == 0 {
+                return Err(Diagnostic::TransportFailed);
+            }
             if self.schema {
-                if self.schema_result
+                if self.schema_result == Some(true)
                     && let Some(value) = frame.get("structured_result")
                 {
                     self.pending

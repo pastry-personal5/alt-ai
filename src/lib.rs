@@ -16,6 +16,6 @@ mod testing;
 
 pub use api::*;
 pub use client::Client;
-pub use live::{AudioInput, LiveTranscriptionOptions};
+pub use live::{AudioInput, FileTranscriptionOptions, LiveTranscriptionOptions};
 pub use operation::{EventStream, Operation};
 pub use session::{CompactOptions, CompactOutcome, Session, SessionHandle, SessionOptions};

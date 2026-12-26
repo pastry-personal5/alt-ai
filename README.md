@@ -16,10 +16,11 @@ if outcome.status == alt_ai::FinalStatus::Completed {
 
 ## Why alt-ai
 
-- **Streaming and final results.** Stream provisional text where supported. Use the final status, observed timings, and typed diagnostics to determine how the request ended.
+- **Streaming and final results.** Stream provisional text where supported. Check the final status before using an answer. For example, local Ollama can return partial text with `FinalStatus::Incomplete` when it reaches the prediction limit.
 - **Cancellation.** `operation.cancel()` requests a stop and waits for reconciliation. The outcome can remain `Uncertain` if the provider gives no conclusive result.
 - **Profile controls.** Requests have size and time limits. Ollama and oMLX credentials go only to literal loopback IPs. Tool access depends on the connector and profile, and stock Qwen ACP applies its own tool policy. See the [security warnings](docs/user-guide.md#security-warnings).
 - **More than text, where proven.** Qualified profiles can use JSON Schema (Claude Code, Codex, Qwen headless, and oMLX), image input, retained Codex and Qwen ACP sessions, Codex compaction, and Codex web search. The [support matrix](docs/phase-1/evidence/README.md#optional-capability-evidence) gives the tested scopes, including PNG or still WebP and combined PNG and schema output on Codex 0.178.0, JPEG, PNG, and still WebP with local Ollama, PNG and still WebP on the reference Ollama profile, and PNG, JPEG, WebP, and AV1 HEIF with oMLX.
+- **File transcription.** Submit a complete WAV to oMLX and read provisional text as the model decodes it. [WAV example](docs/user-guide.md#transcribe-a-wav-with-omlx)
 - **Live transcription.** Stream microphone audio to oMLX and read provisional text while the person is speaking. Check the final outcome for completion even if the event stream ends early. [Live transcription and byte limits](docs/user-guide.md#transcribe-live-audio-with-omlx)
 - **Set reasoning effort per request.** Choose the model's supported levels and explicitly disable thinking where supported. [Reasoning controls](docs/user-guide.md#set-reasoning-effort)
 - **Pick a model at run time.** Use `Client::list_models` to build a model picker where the connector supports discovery. See the [user guide](docs/user-guide.md#list-and-choose-models).

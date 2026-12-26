@@ -2,13 +2,14 @@
 
 Status: Active
 
-Phase 6 adds per-request controls across backends and prepares connectors for the applications that use them. P6-M1 shipped in `6.1.0`, and P6-M2 in `6.2.0`. P6-M3 is complete and awaits release. The phase stays open.
+Phase 6 adds per-request controls across backends and prepares connectors for the applications that use them. P6-M1 shipped in `6.1.0`, and P6-M2 in `6.2.0`. P6-M3 and P6-M4 are complete and await release. The phase stays open.
 
 ## Exit criteria
 
 - Applications can select a model's supported reasoning settings per request, including Off where supported.
 - Applications can move local Ollama caption and script requests to oMLX with their temperature, output limit, warm-up, and error reporting intact.
 - Applications can stream microphone audio to an oMLX speech model and receive its text during the session.
+- Applications can upload a WAV to oMLX and receive provisional text during transcription and a final outcome after it ends.
 - Complete the approved milestones and meet the defined exit criteria under the [definition of done](../development-process.md#definition-of-done).
 - Keep Phase 6 `Active` when P6-M1 and P6-M2 are both done. Finishing every listed milestone doesn't close the phase.
 - Obtain explicit project owner approval to close Phase 6 and record that decision in the [Phase 6 changelog](changelog.md) before marking the phase `Done` here or in the [roadmap](../roadmap.md).
@@ -35,6 +36,6 @@ Stream microphone audio to oMLX and receive text while the person is speaking. S
 
 ### P6-M4 oMLX file transcription
 
-Status: Planned
+Status: Done
 
-Transcribe a complete audio file through oMLX, with streamed text. This is a note only: plan it after P6-M3. Start from the [file streaming findings](../research/omlx-speech-transcription.md#file-streaming).
+Transcribe a complete WAV through oMLX and stream the resulting text. See the [overview](milestone-04-omlx-file-transcription-overview.md) and [architecture](milestone-04-omlx-file-transcription-architecture.md).

@@ -18,7 +18,8 @@ pub struct CliConfig {
     /// The resolved file, or a symlink's target, must not be writable by group
     /// or other users. A binary name resolves to the first executable match.
     pub executable: PathBuf,
-    /// Captured executable search directories, in order.
+    /// Absolute executable search directories in order. Each must fit a single
+    /// PATH entry, so it cannot contain a colon or NUL.
     pub search_path: Vec<PathBuf>,
     /// Working directory for child processes.
     pub workspace: PathBuf,
@@ -31,9 +32,9 @@ pub struct CliConfig {
     /// these additions are applied. For Qwen Code, `QWEN_HOME` names the
     /// configuration directory itself and defaults to `login_home/.qwen`.
     ///
-    /// Names must be nonempty and can't contain `=` or NUL. Known credential,
-    /// policy, and code-loading names are rejected, but that check is a
-    /// blocklist, not an allowlist. See the user guide's security warnings.
+    /// Names must be nonempty and can't contain `=`. Neither names nor values
+    /// can contain NUL. The connector blocks known credential, policy, and
+    /// code-loading names. See the user guide's security warnings.
     pub environment: BTreeMap<OsString, OsString>,
     /// Optional stable credential source reference.
     pub credential: Option<CredentialRef>,
@@ -223,7 +224,8 @@ impl TimeBudget {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Limits {
     /// Maximum request content bytes, including the full encoded payload for optional modes.
-    /// Includes oMLX stop strings or the live start message. Excludes audio chunks.
+    /// Includes oMLX stop strings, the live start message or the full multipart
+    /// file upload. Excludes live audio chunks.
     pub request_bytes: usize,
     /// Maximum bytes in one wire record.
     pub record_bytes: usize,

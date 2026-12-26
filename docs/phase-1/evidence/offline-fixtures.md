@@ -128,6 +128,10 @@ The loopback fixtures exercise the built-in connector through the public client.
 
 Readiness fixtures exercise a stalled health route, an unavailable inference credential, and an empty version. Stream fixtures verify that trailing data or a response left open after `[DONE]` keeps the outcome uncertain. Record and wire limits count raw CRLF bytes in SSE events. Schema fixtures check the `response_format` body and validate the reply. A split valid object returns `structured`, and plain text or schema-breaking JSON returns `SchemaInvalid`. An unqualified model or version, or an image with a schema, is refused before chat. Control fixtures check the fixed 1 MiB reply limit against smaller and larger profile limits, and the reported cause of refused connections, HTTP errors, and malformed replies. Generation fixtures check that each generation setting is sent only when set, that a thinking budget is left out when thinking is off, and that invalid values are rejected before any request. Warm-up fixtures check the encoded load URL, the reply shape, HTTP failures, a load longer than startup, and cancellation. [oMLX fixtures](../../../src/connector/omlx/tests.rs)
 
+### oMLX WAV transcription
+
+The file cases in `src/connector/omlx/tests/live.rs` exercise RIFF validation, admission, encoded limits, authenticated upload, cancellation, HTTP failures, split UTF-8, transcript consistency, usage and event overflow. [Verification](../../phase-6/milestone-04-omlx-file-transcription-overview.md#verification)
+
 ### oMLX live transcription
 
 The fixtures check start message size, fresh client masks, ping and pong payload accounting, and the capacity of queued sample vectors. [Supervisor tests](../../../src/runtime/supervisor.rs) distinguish the WebSocket transport from HTTP in operation traces.
@@ -137,6 +141,14 @@ A loopback WebSocket peer exercises `Client::transcribe_live`. The fixtures cove
 ### Local Ollama images
 
 The local Ollama fixtures verify literal loopback address validation, separate warm-up and caption requests, exact JPEG, PNG, and WebP bytes on both digests and the reference profile, generation settings, format-specific digest checks, typed HTTP and terminal failures, and cumulative non-streaming reply limits. [Ollama tests](../../../src/connector/ollama/tests.rs) · [WebP framing tests](../../../src/media.rs)
+
+## P6-M4 review cases
+
+- [Profile validation](../../../src/profile.rs), [image parsing](../../../src/media.rs) and [Codex catalog parsing](../../../src/connector/codex/catalog.rs) reject unrepresentable CLI settings, inconsistent HEIF item tables and malformed model catalogs.
+- [Runtime tests](../../../src/runtime/tests.rs) check the serialized UTF-8 size of structured results. [Codex](../../../src/connector/codex/tests.rs) and [Qwen ACP](../../../src/connector/qwen/tests.rs) check line-feed accounting and buffered records after completion.
+- [Claude](../../../src/connector/claude/tests.rs), [Qwen headless](../../../src/connector/qwen/headless/tests.rs) and Codex exercise responses before a complete request write. Other cases cover Claude cancellation, conflicting Qwen schema results and [oMLX response headers](../../../src/connector/omlx/tests/live.rs).
+- [Ollama tests](../../../src/connector/ollama/tests.rs) check unexpected tool calls on both chat routes, the local reply size limit and retention of text and usage after a length stop.
+- The [Qwen builder tests](../../../scripts/test-build-qwen-literal.py) use a synthetic distribution to check ordinary builds and symlinks at the bundle, launcher directory and build record.
 
 ## Model discovery cases
 

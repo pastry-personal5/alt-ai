@@ -6,6 +6,14 @@ Records owner decisions and plan changes for Phase 6.
 
 ## Entries
 
+- 2026-12-27 — The owner approved fixing the Qwen literal build script and testing it with an isolated fixture.
+
+- 2026-12-27 — Reopened P6-M4 for the requested [code review and fixes](milestone-04-omlx-file-transcription-overview.md#code-review-follow-up) and returned it to `Done` after the offline checks passed. Phase 6 stays `Active`.
+
+- 2026-12-27 — P6-M4 is `Done`. Phase 6 stays `Active`. [File transcription evidence](milestone-04-omlx-file-transcription-overview.md#verification)
+
+- 2026-12-27 — The owner approved the [P6-M4 API](milestone-04-omlx-file-transcription-overview.md), reqwest multipart subject to license review, and the 6.4.0 target.
+
 - 2026-12-26 — Reopened P6-M3 for the requested code review and returned it to `Done` after correcting live limits, request validation, capability reports and transport traces. Phase 6 stays `Active`. [Review verification](milestone-03-omlx-live-transcription-overview.md#phase-6-review-follow-up)
 
 - 2026-12-26 — P6-M3 is `Done`. Phase 6 stays `Active`, and releasing `6.3.0` awaits the owner's direction. [Verification record](milestone-03-omlx-live-transcription-overview.md#verification-record)

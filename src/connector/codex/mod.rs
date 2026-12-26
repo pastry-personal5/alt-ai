@@ -513,9 +513,14 @@ impl CodexExchange {
     }
 
     fn buffered_tail(&mut self) -> Result<Option<ConnectorEvent>, Diagnostic> {
-        let worker = self.worker.as_mut().expect("active worker");
-        let Some(message) = worker.buffered()? else {
-            return Ok(None);
+        // Notifications can precede the start reply, including a complete turn
+        // and any contradictory records that followed it.
+        let message = match self.early.pop_front() {
+            Some(message) => message,
+            None => match self.worker.as_mut().expect("active worker").buffered()? {
+                Some(message) => message,
+                None => return Ok(None),
+            },
         };
         if let Message::Response { id, bytes, .. } = &message
             && Some(*id) == self.interrupt
@@ -567,9 +572,7 @@ impl CodexExchange {
             return Ok(Some(ConnectorEvent { bytes: 0, kind }));
         }
         if self.terminal.is_some() || (self.stopping && self.start.is_none()) {
-            if self.qualified_mode
-                && let Some(record) = self.buffered_tail()?
-            {
+            if let Some(record) = self.buffered_tail()? {
                 return Ok(Some(record));
             }
             self.ended = true;

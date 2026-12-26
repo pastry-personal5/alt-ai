@@ -667,7 +667,7 @@ fn work(profile: &Profile, request: Request) -> Turn {
         operation_id: 42,
         native_session: None,
         compact: false,
-        live: None,
+        audio: None,
     }
 }
 
@@ -802,6 +802,25 @@ async fn codex_sends_turn_once_on_first_poll() {
     assert!(exchange.next().await.unwrap().is_none());
     assert!(exchange.cleanup().await);
     provider.await.unwrap();
+}
+
+#[tokio::test]
+async fn worker_rejects_reply_before_request_is_written() {
+    let dirs = FixtureDirs::new();
+    let (connector, mut launches) = fixture();
+    let profile = ResolvedProfile::resolve(&profile(&dirs)).unwrap();
+    let mut worker = (connector.launch)(&profile, None).await.unwrap();
+    let mut peer = launches.recv().await.unwrap();
+    // The peer never reads from the 1024-byte pipe.
+    let id = worker
+        .request("turn/start", json!({"input":"x".repeat(4096)}))
+        .unwrap();
+    peer.send(json!({"id":id,"result":{"turn":{"id":"turn"}}}))
+        .await;
+    assert!(matches!(
+        worker.recv().await,
+        Err(Diagnostic::InvalidTerminal)
+    ));
 }
 
 #[tokio::test]
@@ -1324,6 +1343,60 @@ async fn codex_maps_rpc_rejection_and_missing_terminal() {
             _ => assert!(outcome.diagnostics.contains(&Diagnostic::TransportFailed)),
         }
         provider.await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn codex_record_limit_excludes_the_line_feed() {
+    let dirs = FixtureDirs::new();
+    let (connector, mut launches) = fixture();
+    let client = Client::test_connector(connector);
+    let mut profile = profile(&dirs);
+    let done = json!({"method":"turn/completed","params":{"threadId":"thread",
+        "turn":{"id":"turn","status":"completed","extra":"x".repeat(512)}}})
+    .to_string();
+    profile.limits.record_bytes = done.len();
+    let operation = client.run(profile, Request::text("fixture")).await.unwrap();
+    let mut peer = launches.recv().await.unwrap();
+    peer.initialize("alt-ai/0.172.0").await;
+    peer.prepare("fixture-model", "thread").await;
+    let start = peer.expect("turn/start").await;
+    peer.accept(&start, "turn").await;
+    peer.outgoing
+        .write_all(format!("{done}\n").as_bytes())
+        .await
+        .unwrap();
+    peer.unsubscribe("thread").await;
+    assert_eq!(operation.result().await.status, FinalStatus::Completed);
+}
+
+#[tokio::test]
+async fn codex_rejects_duplicate_terminals_on_either_side_of_acceptance() {
+    for early in [true, false] {
+        let dirs = FixtureDirs::new();
+        let (connector, mut launches) = fixture();
+        let client = Client::test_connector(connector);
+        let operation = client
+            .run(profile(&dirs), Request::text("fixture"))
+            .await
+            .unwrap();
+        let mut peer = launches.recv().await.unwrap();
+        peer.initialize("alt-ai/0.172.0").await;
+        peer.prepare("fixture-model", "thread").await;
+        let start = peer.expect("turn/start").await;
+        let accepted = json!({"id":start["id"],"result":{"turn":{"id":"turn"}}});
+        let done = json!({"method":"turn/completed","params":{"threadId":"thread","turn":{"id":"turn","status":"completed"}}});
+        let batch = if early {
+            format!("{done}\n{done}\n{accepted}\n")
+        } else {
+            format!("{accepted}\n{done}\n{done}\n")
+        };
+        peer.outgoing.write_all(batch.as_bytes()).await.unwrap();
+        drop(peer);
+        let outcome = operation.result().await;
+        assert_eq!(outcome.status, FinalStatus::Uncertain, "{outcome:?}");
+        assert_eq!(outcome.provider_status, Some(FinalStatus::Completed));
+        assert!(outcome.diagnostics.contains(&Diagnostic::InvalidTerminal));
     }
 }
 

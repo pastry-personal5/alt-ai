@@ -4,7 +4,10 @@ use crate::{
     connector::{
         Connector, ConnectorCheck, Inspection, SessionSetup, access, built_ins, conditions,
     },
-    live::{AudioInput, BUFFERED_CHUNKS, LiveAudio, LiveTranscriptionOptions},
+    live::{
+        Audio, AudioInput, BUFFERED_CHUNKS, FileTranscriptionOptions, LiveAudio,
+        LiveTranscriptionOptions, validate_wav,
+    },
     operation::Operation,
     profile::ResolvedProfile,
     runtime::{
@@ -179,6 +182,48 @@ impl Client {
         .await
     }
 
+    /// Uploads a complete WAV to a loopback oMLX speech model.
+    ///
+    /// The file waits for ordinary admission. Both the WAV and the encoded
+    /// multipart body must fit [`Limits::request_bytes`]. The server decodes
+    /// audio after upload. Model loading can delay the first event through
+    /// the entire decode. Completion verifies the stream, while server-side
+    /// truncation remains undetectable.
+    ///
+    /// Returns [`Error::InvalidRequest`] for a non-oMLX profile, malformed
+    /// RIFF framing, invalid language syntax, or oversized WAV. Multipart
+    /// overhead can cause [`crate::Diagnostic::RequestLimit`] after admission.
+    pub async fn transcribe_file(
+        &self,
+        profile: Profile,
+        wav: Vec<u8>,
+        options: FileTranscriptionOptions,
+    ) -> Result<Operation, Error> {
+        let received = Instant::now();
+        let profile = self.resolve(&profile)?;
+        let budget = profile.profile.limits.request_bytes;
+        let settings = LiveTranscriptionOptions {
+            model: options.model,
+            language: options.language,
+            limits: options.limits,
+        };
+        if !matches!(profile.profile.config, ConnectorConfig::Omlx(_))
+            || wav.len() > budget
+            || !settings.valid(budget)
+        {
+            return Err(Error::InvalidRequest);
+        }
+        validate_wav(&wav)?;
+        let audio = Audio::file(wav, settings.language);
+        let request = Request {
+            model: settings.model,
+            limits: settings.limits,
+            ..Request::default()
+        };
+        self.submit(profile, request, None, false, Some(audio), received)
+            .await
+    }
+
     /// Transcribes microphone audio on oMLX while it's being recorded.
     ///
     /// Send audio through the returned [`AudioInput`] and read text from the
@@ -213,7 +258,14 @@ impl Client {
             ..Request::default()
         };
         let operation = self
-            .submit(profile, request, None, false, Some(live), received)
+            .submit(
+                profile,
+                request,
+                None,
+                false,
+                Some(Audio::Live(live)),
+                received,
+            )
             .await?;
         let audio = AudioInput {
             samples,

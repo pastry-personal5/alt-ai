@@ -2,7 +2,7 @@ use super::{Connector, ConnectorCheck, Exchange, Inspection, SessionSetup, Task,
 use crate::{
     api::*,
     connector::cli::qualifies,
-    live::LiveAudio,
+    live::Audio,
     profile::ResolvedProfile,
     runtime::{CapabilityEvidence, Mode, TurnShape},
     transport::http_json,
@@ -21,7 +21,8 @@ mod stream;
 
 /// The first qualified version; later versions with the same major version also qualify.
 const QUALIFIED_VERSION: &str = "0.8.5";
-/// The first version checked for the live transcription route.
+/// Independently qualified file and microphone routes.
+const FILE_VERSION: &str = "0.8.9";
 const LIVE_VERSION: &str = "0.8.9";
 /// The model whose image input and schema output were probed on the qualified version.
 const QUALIFIED_MODEL: &str = "Qwen4-35B-A3B-oQ6e-mtp";
@@ -79,7 +80,7 @@ impl Omlx {
         self.secret(config).await?.as_ref().map(bearer).transpose()
     }
 
-    async fn open_live(&self, turn: &Turn, live: LiveAudio) -> Result<live::Live, Diagnostic> {
+    async fn open_audio(&self, turn: &Turn, audio: Audio) -> Result<Box<dyn Exchange>, Diagnostic> {
         let endpoint = self.endpoint(&turn.profile)?;
         let secret = self.secret(endpoint.config).await?;
         let authorization = secret.as_ref().map(bearer).transpose()?;
@@ -87,10 +88,37 @@ impl Omlx {
         if catalog.get(&turn.model).and_then(Option::as_deref) != Some("audio_stt") {
             return Err(Diagnostic::ModelUnavailable);
         }
-        if !qualifies(&endpoint.version().await?, LIVE_VERSION) {
+        let floor = match audio {
+            Audio::Live(_) => LIVE_VERSION,
+            Audio::File { .. } => FILE_VERSION,
+        };
+        if !qualifies(&endpoint.version().await?, floor) {
             return Err(Diagnostic::ToolUnavailable);
         }
-        live::Live::new(&endpoint.config.endpoint, secret, turn, live)
+        match audio {
+            Audio::Live(live) => Ok(Box::new(live::Live::new(
+                &endpoint.config.endpoint,
+                secret,
+                turn,
+                live,
+            )?)),
+            Audio::File { wav, language } => {
+                let request = authorize(
+                    endpoint
+                        .client
+                        .post(endpoint.url("/v1/audio/transcriptions")),
+                    authorization.as_ref(),
+                );
+                Ok(Box::new(stream::Stream::file(
+                    request,
+                    turn.model.clone(),
+                    turn.operation_id,
+                    &turn.profile.profile.limits,
+                    wav,
+                    language,
+                )?))
+            }
+        }
     }
 
     async fn observe(&self, profile: &ResolvedProfile) -> Inspection {
@@ -212,11 +240,10 @@ impl Connector for Omlx {
 
     fn open(&self, mut turn: Turn) -> Task<'_, Result<Box<dyn Exchange>, Diagnostic>> {
         Box::pin(async move {
-            if let Some(live) = turn.live.take() {
-                let exchange = self.open_live(&turn, live).await?;
-                return Ok(Box::new(exchange) as Box<dyn Exchange>);
-            }
             let limits = &turn.profile.profile.limits;
+            if let Some(audio) = turn.audio.take() {
+                return self.open_audio(&turn, audio).await;
+            }
             // A warm-up has no chat body.
             let body = match turn.request.options {
                 ProviderOptions::OmlxWarmup => None,
@@ -262,7 +289,7 @@ impl Connector for Omlx {
             )
             .header(CONTENT_TYPE, "application/json")
             .body(body);
-            Ok(Box::new(stream::Chat::new(
+            Ok(Box::new(stream::Stream::chat(
                 request,
                 turn.model,
                 turn.operation_id,

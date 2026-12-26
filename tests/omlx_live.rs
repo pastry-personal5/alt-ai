@@ -535,7 +535,7 @@ const MEETING: &str = "Please schedule the meeting for Thursday afternoon.";
 const SAMPLE_RATE: usize = 16_000;
 
 /// Speaks a sentence with the macOS synthesizer as 16 kHz mono PCM.
-fn speech(name: &str, text: &str) -> Vec<i16> {
+fn speech_wav(name: &str, text: &str) -> Vec<u8> {
     let path = std::env::temp_dir().join(format!("alt-ai-{}-{name}.wav", std::process::id()));
     let status = std::process::Command::new("/usr/bin/say")
         .args(["-v", "Samantha", "--data-format=LEI16@16000", "-o"])
@@ -546,6 +546,11 @@ fn speech(name: &str, text: &str) -> Vec<i16> {
     assert!(status.success());
     let wav = std::fs::read(&path).unwrap();
     std::fs::remove_file(&path).unwrap();
+    wav
+}
+
+fn speech(name: &str, text: &str) -> Vec<i16> {
+    let wav = speech_wav(name, text);
     let data = wav.windows(4).position(|tag| tag == b"data").unwrap() + 8;
     wav[data..]
         .as_chunks()
@@ -682,4 +687,33 @@ async fn reference_omlx_long_live_transcription() {
     let heard = [FOX, MEETING].map(|phrase| outcome.text.matches(phrase).count());
     println!("exact phrases heard: {heard:?} of {rounds}");
     assert!(heard.iter().all(|heard| heard * 10 >= rounds * 9));
+}
+
+#[tokio::test]
+#[ignore = "requires loopback oMLX with Qwen3-ASR and macOS speech"]
+async fn reference_omlx_file_transcription() {
+    let client = Client::with_credentials(Arc::new(InferenceKey));
+    let profile = reference_profile(SPEECH_MODEL.into());
+    let wav = speech_wav("file", FOX);
+    let start = std::time::Instant::now();
+    let operation = client
+        .transcribe_file(profile, wav, Default::default())
+        .await
+        .unwrap();
+    let mut events = operation.events().unwrap();
+    let mut text = String::new();
+    while let Some(event) = events.recv().await {
+        if let Event::Text(delta) = event {
+            if text.is_empty() {
+                eprintln!("first delta {:?}", start.elapsed());
+            }
+            text.push_str(&delta);
+        }
+    }
+    let outcome = operation.result().await;
+    eprintln!("completion {:?}", start.elapsed());
+    assert_eq!(outcome.status, FinalStatus::Completed, "{outcome:?}");
+    assert_eq!(text, FOX);
+    assert_eq!(outcome.text, FOX);
+    assert!(outcome.effective_model.is_none());
 }

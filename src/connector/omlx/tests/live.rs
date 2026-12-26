@@ -425,7 +425,7 @@ async fn blocked_writes_keep_reading_and_lose_no_audio() {
         operation_id: 1,
         native_session: None,
         compact: false,
-        live: None,
+        audio: None,
     };
     let audio = LiveAudio {
         samples,
@@ -574,4 +574,388 @@ async fn key_logging_peer() {
     assert!(records.contains("Sending frame"));
     let hex: String = TOKEN.bytes().map(|byte| format!("{byte:02x}")).collect();
     assert!(!records.contains(TOKEN) && !records.to_lowercase().contains(&hex));
+}
+
+fn wav() -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(128 * 1024);
+    bytes.extend_from_slice(b"RIFF&\0\0\0WAVEfmt \x10\0\0\0");
+    bytes.extend_from_slice(&[0; 16]);
+    bytes.extend_from_slice(b"data\x02\0\0\0ab");
+    bytes
+}
+
+const DELTA: &str = "data: {\"type\":\"transcript.text.delta\",\"delta\":\"café\"}\n\n";
+const DONE: &str = "data: {\"type\":\"transcript.text.done\",\"text\":\"café\"}\n\n";
+
+async fn upload(listener: &TcpListener) -> Connection {
+    admit(listener, false).await;
+    receive(listener, "POST /v1/audio/transcriptions", false).await
+}
+
+#[tokio::test]
+async fn file_rejects_conflicting_response_types() {
+    let (listener, profile) = live_fixture(false).await;
+    let op = Client::new()
+        .transcribe_file(profile, wav(), Default::default())
+        .await
+        .unwrap();
+    upload(&listener)
+        .await
+        .respond(
+            200,
+            "Content-Type: text/event-stream\r\nContent-Type: application/json\r\n",
+            &format!("{DELTA}{DONE}"),
+        )
+        .await;
+    let outcome = op.result().await;
+    assert_eq!(outcome.status, FinalStatus::Uncertain);
+    assert_eq!(outcome.diagnostics, [Diagnostic::InvalidProtocol]);
+    assert!(outcome.text.is_empty());
+}
+
+#[tokio::test]
+async fn file_transcript_requires_a_matching_terminal_and_clean_end() {
+    for (suffix, status) in [
+        (DONE.to_owned(), FinalStatus::Completed),
+        (String::new(), FinalStatus::Uncertain),
+        (DONE.repeat(2), FinalStatus::Uncertain),
+        (format!("data\n\n{DONE}"), FinalStatus::Uncertain),
+        (format!("data:   \n\n{DONE}"), FinalStatus::Uncertain),
+        (DONE.replace("café", "other"), FinalStatus::Uncertain),
+        (format!("{DONE}{DELTA}"), FinalStatus::Uncertain),
+        ("data: {\n\n".into(), FinalStatus::Uncertain),
+    ] {
+        let (listener, mut profile) = live_fixture(false).await;
+        profile.limits.request_bytes = 2048;
+        let operation = Client::new()
+            .transcribe_file(profile, wav(), Default::default())
+            .await
+            .unwrap();
+        let mut response = upload(&listener).await;
+        assert!(
+            response
+                .body
+                .windows(wav().len())
+                .any(|bytes| bytes == wav())
+        );
+        let body = String::from_utf8(response.body.clone()).unwrap();
+        for field in [
+            "audio.wav",
+            "audio/wav",
+            "name=\"model\"\r\n\r\naudio",
+            "name=\"stream\"\r\n\r\ntrue",
+        ] {
+            assert!(body.contains(field));
+        }
+        response.start_chunks().await;
+        for byte in format!("{DELTA}{suffix}").bytes() {
+            response.chunk(&[byte]).await;
+        }
+        response
+            .socket
+            .get_mut()
+            .write_all(b"0\r\n\r\n")
+            .await
+            .unwrap();
+        let outcome = operation.result().await;
+        assert_eq!(outcome.text, "café");
+        assert_eq!(outcome.status, status, "{outcome:?}");
+        assert!(outcome.effective_model.is_none());
+    }
+}
+
+#[tokio::test]
+async fn wav_structure_and_encoded_budget_precede_upload() {
+    let (listener, mut profile) = live_fixture(false).await;
+    profile.limits.request_bytes = 128;
+    for index in [0, 4, 8, 12, 16, 36, 40] {
+        let mut bytes = wav();
+        bytes[index] = 0;
+        assert!(matches!(
+            Client::new()
+                .transcribe_file(profile.clone(), bytes, Default::default())
+                .await,
+            Err(Error::InvalidRequest)
+        ));
+    }
+    let op = Client::new()
+        .transcribe_file(profile, wav(), Default::default())
+        .await
+        .unwrap();
+    admit(&listener, false).await;
+    assert_eq!(op.result().await.diagnostics, [Diagnostic::RequestLimit]);
+    refuse(listener).await;
+}
+
+#[tokio::test]
+async fn file_silence_usage_and_event_overflow() {
+    for text in ["", "café"] {
+        let (listener, mut profile) = live_fixture(true).await;
+        profile.limits.event_bytes = 1;
+        let options = crate::FileTranscriptionOptions {
+            language: Some("en".into()),
+            ..Default::default()
+        };
+        let op = Client::with_credentials(Arc::new(Key(AtomicUsize::new(0))))
+            .transcribe_file(profile, wav(), options)
+            .await
+            .unwrap();
+        admit(&listener, true).await;
+        let response = receive(&listener, "POST /v1/audio/transcriptions", true).await;
+        assert!(String::from_utf8_lossy(&response.body).contains("name=\"language\"\r\n\r\nen"));
+        let terminal = json!({"type":"transcript.text.done","text":text,"usage":{"type":"tokens","input_tokens":0,"output_tokens":6}});
+        let delta = if text.is_empty() { "" } else { DELTA };
+        response
+            .respond(
+                200,
+                "Content-Type: text/event-stream\r\n",
+                &format!(": comment\n\n{delta}data: {terminal}\n\n"),
+            )
+            .await;
+        let result = op.result().await;
+        assert_eq!(result.status, FinalStatus::Completed, "{result:?}");
+        assert_eq!(result.text, text);
+        assert_eq!(result.usage.output_tokens, Some(6));
+        if !text.is_empty() {
+            assert!(result.diagnostics.contains(&Diagnostic::EventOverflow));
+        }
+    }
+}
+
+#[tokio::test]
+async fn file_queue_expiry_and_cancellation_send_no_request() {
+    let (listener, mut profile) = live_fixture(false).await;
+    profile.limits.active = 1;
+    profile.limits.queue_wait = Duration::from_millis(150);
+    let client = Client::new();
+    let start = || client.transcribe_file(profile.clone(), wav(), Default::default());
+    let active = start().await.unwrap();
+    let pending = upload(&listener).await;
+    let cancelled = start().await.unwrap();
+    assert_eq!(cancelled.cancel().await.status, FinalStatus::Cancelled);
+    assert!(
+        start()
+            .await
+            .unwrap()
+            .result()
+            .await
+            .diagnostics
+            .contains(&Diagnostic::QueueDeadline)
+    );
+    assert_eq!(active.cancel().await.status, FinalStatus::Uncertain);
+    drop(pending);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(30), listener.accept())
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn file_decode_error_and_stalled_headers() {
+    for stalled in [false, true] {
+        let (listener, mut profile) = live_fixture(false).await;
+        profile.limits.no_progress = Duration::from_millis(250);
+        let op = Client::new()
+            .transcribe_file(profile, wav(), Default::default())
+            .await
+            .unwrap();
+        let reply = upload(&listener).await;
+        if stalled {
+            assert!(
+                op.result()
+                    .await
+                    .diagnostics
+                    .contains(&Diagnostic::NoProgressDeadline)
+            );
+        } else {
+            reply.respond(400, "", "private decode message").await;
+            let outcome = op.result().await;
+            assert_eq!(outcome.diagnostics, [Diagnostic::HttpStatus(400)]);
+            assert!(!format!("{outcome:?}").contains("private decode message"));
+        }
+    }
+}
+
+#[tokio::test]
+async fn file_exact_encoded_limit_and_queued_bytes() {
+    let (listener, mut profile) = live_fixture(false).await;
+    profile.limits.active = 1;
+    profile.limits.request_bytes = 2048;
+    let client = Client::new();
+    let first = client
+        .transcribe_file(profile.clone(), wav(), Default::default())
+        .await
+        .unwrap();
+    let response = upload(&listener).await;
+    let length = response.body.len();
+    profile.limits.request_bytes = length;
+    let queued = client
+        .transcribe_file(profile.clone(), wav(), Default::default())
+        .await
+        .unwrap();
+    assert_eq!(first.cancel().await.status, FinalStatus::Uncertain);
+    let second = upload(&listener).await;
+    assert_eq!(second.body.len(), length);
+    assert!(second.body.windows(wav().len()).any(|bytes| bytes == wav()));
+    drop(response);
+    second
+        .respond(
+            200,
+            "Content-Type: text/event-stream\r\n",
+            &format!("{DELTA}{DONE}"),
+        )
+        .await;
+    assert_eq!(queued.result().await.status, FinalStatus::Completed);
+    profile.limits.request_bytes -= 1;
+    let large = client
+        .transcribe_file(profile.clone(), wav(), Default::default())
+        .await
+        .unwrap();
+    admit(&listener, false).await;
+    assert_eq!(large.result().await.diagnostics, [Diagnostic::RequestLimit]);
+    profile.limits.request_bytes = wav().len() - 1;
+    assert!(matches!(
+        client
+            .transcribe_file(profile, wav(), Default::default())
+            .await,
+        Err(Error::InvalidRequest)
+    ));
+}
+
+#[tokio::test]
+async fn file_catalog_and_version_reject_before_upload() {
+    for model in [MODEL, SPEECH] {
+        let (listener, mut profile) = live_fixture(false).await;
+        profile.model = model.into();
+        let op = Client::new()
+            .transcribe_file(profile, wav(), Default::default())
+            .await
+            .unwrap();
+        catalog(&listener, false, CATALOG).await;
+        if model == SPEECH {
+            version(&listener, VERSION).await;
+        }
+        assert_eq!(op.result().await.status, FinalStatus::Rejected);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(30), listener.accept())
+                .await
+                .is_err()
+        );
+    }
+}
+
+#[tokio::test]
+async fn interrupted_file_keeps_the_last_delta() {
+    let (listener, profile) = live_fixture(false).await;
+    let op = Client::new()
+        .transcribe_file(profile, wav(), Default::default())
+        .await
+        .unwrap();
+    let mut reply = upload(&listener).await;
+    reply.start_chunks().await;
+    reply.chunk(DELTA.as_bytes()).await;
+    drop(reply);
+    let outcome = op.result().await;
+    assert_eq!(outcome.text, "café");
+    assert_eq!(outcome.status, FinalStatus::Uncertain);
+}
+
+#[tokio::test]
+async fn stop_file_while_the_peer_is_not_reading_the_upload() {
+    let (listener, mut profile) = live_fixture(false).await;
+    let mut bytes = wav();
+    let size = 16 * 1024 * 1024u32;
+    bytes[4..8].copy_from_slice(&(size + 36).to_le_bytes());
+    bytes[40..44].copy_from_slice(&size.to_le_bytes());
+    bytes.resize(size as usize + 44, 0);
+    profile.limits.request_bytes = bytes.len() + 2048;
+    let op = Client::new()
+        .transcribe_file(profile, bytes, Default::default())
+        .await
+        .unwrap();
+    admit(&listener, false).await;
+    let (mut socket, _) = listener.accept().await.unwrap();
+    let mut first = [0; 4];
+    socket.read_exact(&mut first).await.unwrap();
+    assert_eq!(&first, b"POST");
+    assert_eq!(op.cancel().await.status, FinalStatus::Uncertain);
+}
+
+#[test]
+fn wav_odd_chunks_need_padding() {
+    let mut bytes = wav();
+    bytes[40] = 1;
+    assert!(crate::live::validate_wav(&bytes).is_ok());
+    bytes.pop();
+    bytes[4] -= 1;
+    assert!(crate::live::validate_wav(&bytes).is_err());
+}
+
+#[tokio::test]
+async fn file_stream_limits_are_independent() {
+    for diagnostic in [
+        Diagnostic::WireLimit,
+        Diagnostic::RecordLimit,
+        Diagnostic::ResultLimit,
+    ] {
+        let (listener, mut profile) = live_fixture(false).await;
+        match diagnostic {
+            Diagnostic::WireLimit => profile.limits.wire_bytes = 24,
+            Diagnostic::RecordLimit => profile.limits.record_bytes = 24,
+            Diagnostic::ResultLimit => profile.limits.result_bytes = 2,
+            _ => unreachable!(),
+        }
+        let op = Client::new()
+            .transcribe_file(profile, wav(), Default::default())
+            .await
+            .unwrap();
+        upload(&listener)
+            .await
+            .respond(
+                200,
+                "Content-Type: text/event-stream\r\n",
+                &format!("{DELTA}{DONE}"),
+            )
+            .await;
+        let result = op.result().await;
+        assert!(result.diagnostics.contains(&diagnostic), "{result:?}");
+    }
+}
+
+#[test]
+fn retained_upload_discards_spare_capacity() {
+    let original = wav();
+    assert!(original.capacity() > 2048);
+    let expected = original.len();
+    let crate::live::Audio::File { wav, .. } = crate::live::Audio::file(original, None) else {
+        unreachable!()
+    };
+    assert_eq!(wav.into_vec().capacity(), expected);
+}
+
+#[tokio::test]
+async fn file_terminal_waits_for_eof_and_can_be_cancelled() {
+    let (listener, profile) = live_fixture(false).await;
+    let op = Client::new()
+        .transcribe_file(profile, wav(), Default::default())
+        .await
+        .unwrap();
+    let mut events = op.events().unwrap();
+    let mut reply = upload(&listener).await;
+    reply.start_chunks().await;
+    reply.chunk(format!("{DELTA}{DONE}").as_bytes()).await;
+    while let Some(event) = events.recv().await {
+        if let Event::Text(text) = event {
+            assert_eq!(text, "café");
+            break;
+        }
+    }
+    assert!(
+        tokio::time::timeout(Duration::from_millis(30), op.result())
+            .await
+            .is_err()
+    );
+    assert_eq!(op.cancel().await.status, FinalStatus::Uncertain);
+    assert_eq!(op.result().await.text, "café");
 }

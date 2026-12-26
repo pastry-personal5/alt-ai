@@ -132,7 +132,7 @@ impl Connector for Peer {
     fn open(&self, work: Turn) -> Task<'_, Result<Box<dyn Exchange>, Diagnostic>> {
         Box::pin(async move {
             assert_eq!(work.profile.profile.config.connector(), self.id());
-            assert!(work.compact || work.live.is_some() || !work.request.messages.is_empty());
+            assert!(work.compact || work.audio.is_some() || !work.request.messages.is_empty());
             if let Some(id) = &work.native_session {
                 assert!(id.provider_id().is_some_and(|id| !id.is_empty()));
             }
@@ -790,6 +790,41 @@ async fn preserves_failure_after_partial_output() {
             output_tokens: Some(1)
         }
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn structured_result_limit_counts_serialized_bytes() {
+    let value = serde_json::json!("é");
+    let request = Request {
+        output: OutputMode::JsonSchema(serde_json::json!({"type":"string"})),
+        ..Request::text("fixture")
+    };
+    for limit in [4, 3] {
+        let (client, _) = client(
+            vec![Script::new(vec![
+                Frame::Structured(value.clone()),
+                completed(),
+            ])],
+            None,
+        );
+        let mut profile = profile();
+        profile.limits.result_bytes = limit;
+        let outcome = client
+            .run(profile, request.clone())
+            .await
+            .unwrap()
+            .result()
+            .await;
+        assert_eq!(outcome.provider_status, Some(FinalStatus::Completed));
+        if limit == 4 {
+            assert_eq!(outcome.status, FinalStatus::Completed);
+            assert_eq!(outcome.structured.as_ref(), Some(&value));
+        } else {
+            assert_eq!(outcome.status, FinalStatus::Failed);
+            assert_eq!(outcome.structured, None);
+            assert_eq!(outcome.diagnostics, [Diagnostic::ResultLimit]);
+        }
+    }
 }
 
 #[tokio::test(start_paused = true)]

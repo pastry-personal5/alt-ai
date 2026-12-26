@@ -241,14 +241,24 @@ pub(super) fn resolve_cli(cli: &mut CliConfig) -> Result<(), Error> {
     .ok_or(Error::InvalidProfile)?;
     cli.workspace = directory(&cli.workspace)?;
     cli.login_home = directory(&cli.login_home)?;
-    if cli.search_path.iter().any(|path| !path.is_absolute()) {
+    if cli.search_path.iter().any(|path| {
+        !path.is_absolute()
+            || path
+                .as_os_str()
+                .as_bytes()
+                .iter()
+                .any(|b| matches!(b, 0 | b':'))
+    }) {
         return Err(Error::InvalidProfile);
     }
     // A name like `NODE_OPTIONS=x` reaches the child as `NODE_OPTIONS`,
     // past every connector's exact-name and suffix checks.
-    if cli.environment.keys().any(|name| {
+    if cli.environment.iter().any(|(name, value)| {
         let name = name.as_bytes();
-        name.is_empty() || name.contains(&b'=') || name.contains(&0)
+        name.is_empty()
+            || name.contains(&b'=')
+            || name.contains(&0)
+            || value.as_bytes().contains(&0)
     }) {
         return Err(Error::InvalidProfile);
     }

@@ -954,6 +954,10 @@ impl ClaudeExchange {
             .filter(|reason| !reason.is_empty())
             .ok_or(Diagnostic::InvalidTerminal)?;
         let status = match (is_error, reason) {
+            // The entire prompt is the only frame sent to print mode.
+            (false, "completed") if self.pipe.last_record_checkpoint() == 0 => {
+                return Err(Diagnostic::TransportFailed);
+            }
             (false, "completed") => (FinalStatus::Completed, None),
             (true, "aborted_streaming") if self.stopping => (FinalStatus::Cancelled, None),
             (true, "api_error") => match frame["api_error_status"].as_u64() {
@@ -997,9 +1001,10 @@ impl ClaudeExchange {
                 {
                     self.push(ConnectorEventKind::Structured(value.clone()));
                 }
-            } else if !self.streamed_text
-                && let Some(text) = frame["result"].as_str()
-            {
+            } else if !self.streamed_text {
+                let text = frame["result"]
+                    .as_str()
+                    .ok_or(Diagnostic::InvalidTerminal)?;
                 self.push(ConnectorEventKind::Text(text.to_owned()));
             }
         }

@@ -97,6 +97,23 @@ fn profile(dirs: &FixtureDirs) -> crate::Profile {
 }
 
 #[tokio::test]
+async fn headless_rejects_success_before_the_prompt_is_written() {
+    let dirs = FixtureDirs::new();
+    let profile = profile(&dirs);
+    executable(&dirs, &SCRIPT.replace("cat > prompt", "exec 0<&-"));
+    replay(&dirs, &[INIT, TEXT_RESULT]);
+    let outcome = Client::new()
+        .run(profile, Request::text("x".repeat(1024 * 1024)))
+        .await
+        .unwrap()
+        .result()
+        .await;
+    assert_eq!(outcome.status, FinalStatus::Uncertain, "{outcome:?}");
+    assert!(outcome.diagnostics.contains(&Diagnostic::TransportFailed));
+    assert!(outcome.text.is_empty());
+}
+
+#[tokio::test]
 async fn text_reconciles_and_rejects_ordinary_tools() {
     let dirs = FixtureDirs::new();
     let profile = profile(&dirs);
@@ -136,6 +153,38 @@ async fn text_reconciles_and_rejects_ordinary_tools() {
         .await;
     assert!(outcome.diagnostics.contains(&Diagnostic::ToolViolation));
     assert_ne!(outcome.status, FinalStatus::Completed);
+}
+
+#[tokio::test]
+async fn contradictory_schema_results_cannot_confirm_success() {
+    let dirs = FixtureDirs::new();
+    let profile = profile(&dirs);
+    let request = Request {
+        output: OutputMode::JsonSchema(json!({"type":"integer"})),
+        ..Request::text("fixture")
+    };
+    let terminal = json!({
+        "type":"result","subtype":"success","session_id":"session","is_error":false,
+        "structured_result":42
+    })
+    .to_string();
+    let error = TOOL_RESULT.replace("false", "true");
+    let wrong_role = TOOL_RESULT.replace("\"user\"", "\"assistant\"");
+    for frames in [
+        vec![INIT, TOOL, &error, TOOL_RESULT, &terminal],
+        vec![INIT, TOOL, TOOL_RESULT, &error, &terminal],
+        vec![INIT, TOOL, &wrong_role, &terminal],
+    ] {
+        replay(&dirs, &frames);
+        let outcome = Client::new()
+            .run(profile.clone(), request.clone())
+            .await
+            .unwrap()
+            .result()
+            .await;
+        assert_ne!(outcome.status, FinalStatus::Completed, "{outcome:?}");
+        assert!(outcome.structured.is_none());
+    }
 }
 
 #[tokio::test]

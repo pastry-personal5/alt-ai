@@ -98,6 +98,31 @@ Health, version, model-list, and load replies have a fixed 1 MiB limit. `Limits:
 
 The public connector qualifies text on oMLX 0.8.5 and later `0.x` releases. It checks the serving version and selected model and disables tool use before sending chat. Image input is qualified from oMLX 0.8.5 within the same major version, with `Qwen4-35B-A3B-oQ6e-mtp` listed as `vlm`. Send one user message with a text part followed by one image built with `Part::png`, `Part::jpeg`, `Part::webp`, or `Part::heif`. `Part::heif` accepts only AV1 files with the `avif` brand; HEVC HEIC is rejected. Other models, versions, and layouts return `Error::CapabilityUnavailable`. One-shot `OutputMode::JsonSchema` is qualified on the same version and model, text only. The server constrains the reply to the schema, and alt-ai still validates it into `Outcome::structured`. A schema with an image returns `Error::CapabilityCombinationUnavailable`. A cancelled HTTP exchange can leave the provider outcome uncertain. [oMLX evidence and opt-in command](phase-1/evidence/README.md#omlx-reference-verification)
 
+## Transcribe a WAV with oMLX
+
+Use oMLX 0.8.9 or a later `0.x` release with a catalog entry of type `audio_stt`. The reference model is `Qwen3-ASR-1.7B-bf16`. Pass the complete WAV in memory. The client checks RIFF/WAVE lengths, chunk boundaries and padding, a format chunk of at least 16 bytes and a data chunk. The server decodes the samples.
+
+```rust,no_run
+use alt_ai::{Client, Error, Event, FileTranscriptionOptions, Outcome, Profile};
+
+async fn transcribe_file(client: &Client, profile: Profile, wav: Vec<u8>) -> Result<Outcome, Error> {
+    let mut options = FileTranscriptionOptions::default();
+    options.model = Some("Qwen3-ASR-1.7B-bf16".into());
+    let operation = client.transcribe_file(profile, wav, options).await?;
+    let mut events = operation.events().unwrap();
+    while let Some(event) = events.recv().await {
+        if let Event::Text(delta) = event {
+            print!("{delta}");
+        }
+    }
+    Ok(operation.result().await)
+}
+```
+
+Omit the model to use the profile default. Set `language` to a code such as `en` or omit it for detection. Files wait for a slot under `queue_wait`. The default 4 MiB request budget includes multipart framing, so allow room for metadata. Upload and model load count toward `no_progress`. The server can delay headers until the first token. The response counts toward `wire_bytes` and the final event repeats the transcript within `record_bytes`.
+
+Read the final outcome even after event overflow. A clean finish confirms that the deltas match the final text. The server supplies neither model attribution nor a truncation indicator. The reference model invented speech on silent WAVs. Verify accuracy before relying on the transcript. Cancellation closes the connection and an ongoing decode can continue on the server.
+
 ## Transcribe live audio with oMLX
 
 `Client::transcribe_live` turns microphone audio into text while the person is speaking. It needs oMLX 0.8.9 or a later `0.x` release and a speech model. It's qualified with `Qwen3-ASR-1.7B-bf16`.
@@ -227,7 +252,7 @@ Select `ConnectorConfig::OllamaLocal { endpoint }` for a server you control and 
 
 Call `client.run` with an empty message list and `ProviderOptions::OllamaWarmup(OllamaWarmupOptions::new(num_ctx, keep_alive))` to load the model. Publish readiness after the operation completes with a validated load acknowledgement. `client.check` performs observational probes and does not load the model.
 
-For generation, use `ProviderOptions::OllamaLocal(OllamaLocalOptions::new(num_ctx, keep_alive, think, prediction_limit, temperature))` and text output. Set `keep_alive` in signed seconds. Zero requests immediate unload and negative values request indefinite residency. The operation publishes final text only after validating the full JSON reply. Use the profile’s record and wire limits to bound the reply and the request limit to bound the serialized JSON.
+For generation, use `ProviderOptions::OllamaLocal(OllamaLocalOptions::new(num_ctx, keep_alive, think, prediction_limit, temperature))` and text output. Set `keep_alive` in signed seconds. Zero requests immediate unload and negative values request indefinite residency. The operation publishes text only after validating the full JSON reply. When Ollama returns `done_reason: "length"`, the outcome keeps the partial text and reported usage with `FinalStatus::Incomplete`. Use the profile’s record and wire limits to bound the reply and the request limit to bound the serialized JSON.
 
 For image input, send one user message with one text part followed by one image from `Part::jpeg`, `Part::png`, or `Part::webp`. JPEG, PNG, and simple opaque WebP stills (lossy VP8 and lossless VP8L) are qualified on both recorded model digests. The connector validates the container and encoded body size, then verifies Ollama 0.40.3 or a later `0.x` release, the selected `qwen3.6:35b-a3b` model, and the digest for the requested format before dispatch. [JPEG qualification](phase-1/milestone-10-bu-ollama-migration-overview.md#owner-decisions) · [PNG and WebP qualification](archive/phases/phase-5/milestone-01-heif-image-input-findings.md#public-local-ollama-image-input) · [PNG on `0ce5ff81…`](archive/phases/phase-5/milestone-09-ollama-png-digest-overview.md) · [WebP on every Ollama profile and Codex](archive/phases/phase-5/milestone-10-webp-input-overview.md)
 
@@ -301,6 +326,8 @@ The Qwen headless profile uses `ConnectorConfig::QwenHeadless` for isolated one-
 ```sh
 python3 scripts/build-qwen-literal.py /path/to/qwen-code-0.28.4 /path/to/new-qwen-literal
 ```
+
+The builder refuses symbolic links in the paths it writes, including the launcher, the patched bundle, and `alt-ai-build.json`. Use a fresh extraction with ordinary files and directories at those paths.
 
 The output directory must be new. Include `/usr/bin` and `/bin` in the captured search path so the launcher can find `sh` and standard utilities.
 
@@ -589,7 +616,7 @@ fn connector_label(id: ConnectorId) -> &'static str {
 
 - **Ollama traffic is plain HTTP.** Use loopback or another trusted deployment that you control. Prompts and responses to a non-loopback endpoint travel unencrypted. Bearer credentials go only to literal loopback IPs. The client disables redirects and environment proxies. A local endpoint can still forward or retain data, so verify where it sends requests before providing private content.
 - **CLI configuration runs with access to the CLI's own login.** Keep executable paths, search directories, provider state, and environment additions under application control. Leave CLI `credential` unset and keep secrets out of environment additions and prompts. Avoid letting an untrusted user or model choose profiles, endpoints, workspaces, or tool permissions.
-- **Keep CLI environment additions under application control.** alt-ai rejects variable names that are empty or contain `=` or a NUL byte, as well as known credential, policy, and code-loading names and `NODE_TLS_REJECT_UNAUTHORIZED`. The blocked names differ by connector. Other variables can still change where a CLI connects or which servers it trusts, such as proxy settings (`HTTPS_PROXY`), CA bundles (`NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`), and provider base-URL variables. Depending on the CLI, these can route prompts, output, and its login credentials through another server. Add only the variables you need, with values your application controls.
+- **Keep CLI environment additions under application control.** alt-ai rejects variable names that are empty or contain `=` or a NUL byte, as well as known credential, policy, and code-loading names and `NODE_TLS_REJECT_UNAUTHORIZED`. The blocked names differ by connector. Environment values and search directories must be free of NUL bytes. Each search directory must also be free of the `:` path separator. Other variables can still change where a CLI connects or which servers it trusts, such as proxy settings (`HTTPS_PROXY`), CA bundles (`NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`), and provider base-URL variables. Depending on the CLI, these can route prompts, output, and its login credentials through another server. Add only the variables you need, with values your application controls.
 - **Protect the CLI executables.** alt-ai rejects an executable that group or other users can write, judging a symlink by its target. This also applies to the Codex filesystem server. It doesn't check who owns the file or who can write to its directory. Anyone who can modify the executable, its directory, a directory in `search_path`, or the Codex filesystem server can run code with your application's account and the CLI's login. Keep these files and directories writable only by that account or an administrator. `scripts/build-qwen-literal.py` checks only the release manifest and the two files it patches, so download the Qwen Code distribution from a source you trust.
 - **Qwen Code can use its own tools even when alt-ai’s `allowed_tools` is empty.** Qwen’s default approval policy governs these calls. Qwen can read files outside the workspace without asking your application and may modify files, run commands, or access the network with the launching account’s permissions. The workspace sets the starting directory. Safe mode limits customizations. Use a dedicated low-privilege account or an isolated environment for untrusted inputs.
 - **Claude Code `managed_tools` opt-in.** When enabled, Claude Code's managed policy controls tools, permissions, and hooks. An empty alt-ai `allowed_tools` set in this mode places no additional limit on Claude's tools. The effective Claude policy may permit reads and writes outside the workspace, network access, and commands or hooks running with the launching account's access. Tool or hook activity can disclose data or change files before an operation completes. Cancellation cannot undo those effects. Enable this mode only with trusted Claude settings and hooks. Keep the default tools-off profile for untrusted inputs, or use an isolated, low-privilege account if the workload requires tools. `prompt_commands` additionally lets prompt text pull in files through `@` mentions and run slash commands. [P1-M14](phase-1/milestone-14-claude-managed-tools-overview.md).

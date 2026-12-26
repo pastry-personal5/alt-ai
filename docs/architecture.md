@@ -40,7 +40,7 @@ The runtime supervises operations. The connector owns profile, request, launch, 
 | [`src/profile.rs`](../src/profile.rs) | Shared profile validation, resolved profiles, and scope identity. |
 | [`src/runtime/`](../src/runtime) | Request preparation, admission, capability matching, support lookup, supervision, and final outcome publication. |
 | [`src/operation.rs`](../src/operation.rs) | Bounded provisional delivery, cancellation, and final outcome access. |
-| [`src/live.rs`](../src/live.rs) | Live transcription settings, bounded audio input, and cancellation on input drop. |
+| [`src/live.rs`](../src/live.rs) | File and live transcription settings, WAV validation, bounded microphone input, and cancellation on input drop. |
 | [`src/connector.rs`](../src/connector.rs), [`src/connector/`](../src/connector) | Crate-private connector and exchange contracts, built-in registration, configuration dispatch, connector modules, and shared CLI rules. |
 | [`src/transport/`](../src/transport) | Provider-neutral process launch and cleanup, pipes, wire record decoding, and bounded HTTP reads. |
 
@@ -57,6 +57,8 @@ impl Client {
     async fn capabilities(&self, profile: &Profile, model: Option<&str>)
         -> Result<CapabilityReport, Error>;
     async fn run(&self, profile: Profile, request: Request) -> Result<Operation, Error>;
+    async fn transcribe_file(&self, profile: Profile, wav: Vec<u8>, options: FileTranscriptionOptions)
+        -> Result<Operation, Error>;
     async fn transcribe_live(&self, profile: Profile, options: LiveTranscriptionOptions)
         -> Result<(AudioInput, Operation), Error>;
     async fn start_session(&self, profile: Profile, options: SessionOptions)
@@ -187,7 +189,7 @@ See the [connector security research](research/connector-security-research.md).
 | Claude Code | Print-mode `stream-json` | Reconcile the matching terminal result with process exit. The built-in connector confirmed a live text interrupt through `aborted_streaming`. A matching local unavailable-command record and zero-turn result can establish rejection for a slash prompt with `prompt_commands`. |
 | Codex | App Server over stdio | Record acceptance from `turn/start` and reconcile using `turn/completed` for the same thread and turn. |
 | Qwen Code headless | Patched headless CLI over stdio | Require the pinned literal build and reconcile its one-shot structured or text output. |
-| oMLX | Loopback HTTP and WebSocket | Check the visible model and tools-off server version before chat. Read health, catalog, version, and load replies under a fixed 1 MiB limit. Warm-up uses the model load route and sends no prompt. Correlate chat SSE chunks through the finish reason, `[DONE]`, and clean response end. [Live transcription](phase-6/milestone-03-omlx-live-transcription-architecture.md) streams audio over WebSocket. A local abort leaves provider state uncertain without server evidence. |
+| oMLX | Loopback HTTP and WebSocket | Check the visible model and tools-off server version before chat. Read health, catalog, version, and load replies under a fixed 1 MiB limit. Warm-up uses the model load route and sends no prompt. Correlate chat SSE chunks through the finish reason, `[DONE]`, and clean response end. [File transcription](phase-6/milestone-04-omlx-file-transcription-architecture.md) uploads a WAV as multipart and reads SSE. [Live transcription](phase-6/milestone-03-omlx-live-transcription-architecture.md) streams audio over WebSocket. A local abort leaves provider state uncertain without server evidence. |
 | Ollama chat | Native `/api/chat` over HTTP | Read NDJSON even when the caller skips the event stream. Check for a qualifying `done: true` record and errors after HTTP success. A local abort leaves provider state uncertain without server evidence. |
 | Ollama local-only | Native `/api/chat` over HTTP | Use non-streaming JSON for warm-up and generation. Validate the terminal, selected model, and local execution fields before completing. |
 

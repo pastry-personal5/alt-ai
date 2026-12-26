@@ -30,7 +30,7 @@ Add open product and architecture questions here.
 
 ## Environment and commands
 
-See the [contribution guide](docs/contribution-guide.md#setup-and-development) for the Rust toolchain, Cargo commands, and validation.
+See the [contribution guide](docs/contribution-guide.md#setup-and-development) for the Rust toolchain, Cargo commands, and [validation including the Qwen build script check](docs/contribution-guide.md#required-validation).
 
 ## Code conventions
 

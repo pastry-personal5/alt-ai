@@ -101,16 +101,6 @@ fn split_box(bytes: &[u8]) -> Option<(&[u8], &[u8], &[u8])> {
     Some((kind, body, &bytes[size..]))
 }
 
-/// Child boxes of a full box body, after its version and flags.
-fn children(body: &[u8], skip: usize) -> impl Iterator<Item = (&[u8], &[u8])> {
-    let mut rest = body.get(skip..);
-    std::iter::from_fn(move || {
-        let (kind, body, after) = split_box(rest?)?;
-        rest = Some(after);
-        Some((kind, body))
-    })
-}
-
 /// Checks an AVIF-branded, `mif1`-compatible HEIF whose primary item is AV1.
 pub(crate) fn is_heif(media_type: &str, bytes: &[u8]) -> bool {
     if media_type != "image/heif" {
@@ -138,45 +128,63 @@ pub(crate) fn is_heif(media_type: &str, bytes: &[u8]) -> bool {
         }
         rest = after;
     }
-    let Some(meta) = meta.filter(|_| mdat) else {
-        return false;
-    };
+    mdat && meta.and_then(primary_item_type) == Some(b"av01".as_slice())
+}
+
+/// Walk both boxes to the end, even when the primary entry appears first.
+fn primary_item_type(meta: &[u8]) -> Option<&[u8]> {
+    let mut rest = meta.get(4..)?;
     let mut primary = None;
     let mut items = None;
-    for (kind, body) in children(meta, 4) {
-        match (kind, body.first()) {
-            (b"pitm", Some(0)) => {
-                primary = body
-                    .get(4..6)
-                    .map(|id| u16::from_be_bytes([id[0], id[1]]) as u32)
+    while !rest.is_empty() {
+        let (kind, body, after) = split_box(rest)?;
+        rest = after;
+        match kind {
+            b"pitm" if primary.is_none() => {
+                primary = Some(match body.first()? {
+                    0 => u16::from_be_bytes(body.get(4..)?.try_into().ok()?) as u32,
+                    1 => u32::from_be_bytes(body.get(4..)?.try_into().ok()?),
+                    _ => return None,
+                });
             }
-            (b"pitm", Some(_)) => {
-                primary = body
-                    .get(4..8)
-                    .map(|id| u32::from_be_bytes(id.try_into().unwrap()))
-            }
-            (b"iinf", Some(0)) => items = Some(children(body, 6)),
-            (b"iinf", Some(_)) => items = Some(children(body, 8)),
+            b"iinf" if items.is_none() => items = Some(body),
+            b"pitm" | b"iinf" => return None,
             _ => {}
         }
     }
-    let (Some(primary), Some(mut items)) = (primary, items) else {
-        return false;
+    let primary = primary?;
+    let items = items?;
+    let (count, mut rest) = match items.first()? {
+        0 => (
+            u16::from_be_bytes(items.get(4..6)?.try_into().ok()?) as u32,
+            &items[6..],
+        ),
+        1 => (
+            u32::from_be_bytes(items.get(4..8)?.try_into().ok()?),
+            &items[8..],
+        ),
+        _ => return None,
     };
-    // Item info entries of version 2 and 3 carry the item type.
-    items.any(|(kind, infe)| {
-        let entry = match infe.first() {
-            Some(2) => infe
-                .get(4..6)
-                .map(|id| (u16::from_be_bytes([id[0], id[1]]) as u32, 8)),
-            Some(3) => infe
-                .get(4..8)
-                .map(|id| (u32::from_be_bytes(id.try_into().unwrap()), 10)),
-            _ => None,
+    let mut item_type = None;
+    for _ in 0..count {
+        let (b"infe", entry, after) = split_box(rest)? else {
+            return None;
         };
-        kind == b"infe"
-            && entry.is_some_and(|(id, at)| id == primary && infe.get(at..at + 4) == Some(b"av01"))
-    })
+        rest = after;
+        let (id, at) = match entry.first()? {
+            2 => (
+                u16::from_be_bytes(entry.get(4..6)?.try_into().ok()?) as u32,
+                8,
+            ),
+            3 => (u32::from_be_bytes(entry.get(4..8)?.try_into().ok()?), 10),
+            _ => continue,
+        };
+        let kind = entry.get(at..at + 4)?;
+        if id == primary && item_type.replace(kind).is_some() {
+            return None;
+        }
+    }
+    item_type.filter(|_| rest.is_empty())
 }
 
 pub(crate) fn base64(bytes: &[u8]) -> String {
@@ -327,6 +335,26 @@ mod tests {
         let mut alpha = PLACEHOLDER_WEBP.to_vec();
         alpha[24] = 0x10;
         assert!(!is_webp("image/webp", &alpha));
+    }
+
+    #[test]
+    fn heif_rejects_inconsistent_or_truncated_item_tables() {
+        let valid = PLACEHOLDER_HEIF;
+        let at = |kind: &[u8]| valid.windows(4).position(|bytes| bytes == kind).unwrap();
+        let mut wrong_count = valid.to_vec();
+        wrong_count[at(b"iinf") + 9] = 2;
+        assert!(!is_heif("image/heif", &wrong_count));
+
+        // The outer boxes still fit. The final child header does not.
+        for inside_table in [false, true] {
+            let mut truncated = valid.to_vec();
+            truncated[at(b"meta") - 1] += 1;
+            if inside_table {
+                truncated[at(b"iinf") - 1] += 1;
+            }
+            truncated.insert(at(b"mdat") - 4, 0);
+            assert!(!is_heif("image/heif", &truncated));
+        }
     }
 
     #[test]

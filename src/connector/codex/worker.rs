@@ -2,7 +2,7 @@ use super::catalog::Catalog;
 use crate::{Diagnostic, Limits, connector::cli::Version, transport::CliPipe};
 use serde_json::{Value, json};
 use std::{
-    collections::{HashSet, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     time::Duration,
 };
 
@@ -25,7 +25,8 @@ pub(super) enum Message {
 
 pub(super) struct Worker {
     pipe: CliPipe,
-    pending: HashSet<u64>,
+    /// Request ID to the write checkpoint required for its response.
+    pending: HashMap<u64, usize>,
     next_id: u64,
     pub(super) deferred: VecDeque<Message>,
     pub(super) version: Option<(String, Version)>,
@@ -40,7 +41,7 @@ impl Worker {
     pub(super) fn new(pipe: CliPipe, catalog: Option<Catalog>) -> Self {
         Self {
             pipe,
-            pending: HashSet::new(),
+            pending: HashMap::new(),
             next_id: 0,
             deferred: VecDeque::new(),
             version: None,
@@ -136,7 +137,7 @@ impl Worker {
         } else {
             self.pipe.queue_control(frame, method == "turn/interrupt")?;
         }
-        self.pending.insert(id);
+        self.pending.insert(id, self.pipe.write_checkpoint());
         Ok(id)
     }
 
@@ -194,7 +195,11 @@ impl Worker {
         let id = id
             .and_then(|id| id.as_u64())
             .ok_or(Diagnostic::InvalidTerminal)?;
-        if !self.pending.remove(&id) {
+        let sent = self
+            .pending
+            .remove(&id)
+            .ok_or(Diagnostic::InvalidTerminal)?;
+        if self.pipe.last_record_checkpoint() < sent {
             return Err(Diagnostic::InvalidTerminal);
         }
         let result = match (frame.remove("result"), frame.remove("error")) {

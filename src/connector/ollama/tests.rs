@@ -899,7 +899,7 @@ async fn unpolled_and_dropped_reads_resume_the_same_http_exchange() {
             operation_id: 37,
             native_session: None,
             compact: false,
-            live: None,
+            audio: None,
         };
         let mut exchange = connector.open(work).await.unwrap();
         drop(exchange.next());
@@ -1669,7 +1669,7 @@ async fn handles_client_construction_failure_without_dispatch() {
         operation_id: 0,
         native_session: None,
         compact: false,
-        live: None,
+        audio: None,
     };
     assert!(matches!(
         connector.open(work).await,
@@ -1799,7 +1799,7 @@ fn validates_ollama_image_layout_and_encoded_body() {
         operation_id: 1,
         native_session: None,
         compact: false,
-        live: None,
+        audio: None,
     };
     let image = image_input(&work.request).unwrap().unwrap();
     let body = chat_body(&work, Some(image)).unwrap();
@@ -2214,7 +2214,7 @@ async fn local_jpeg_rejects_wrong_media_truncation_and_oversized_encoded_request
         operation_id: 1,
         native_session: None,
         compact: false,
-        live: None,
+        audio: None,
     };
     let exact = local::local_body(&turn, LOCAL_MODEL, Some(LOCAL_JPEG)).len();
     profile.limits.request_bytes = exact - 1;
@@ -2256,6 +2256,55 @@ async fn local_jpeg_rejects_wrong_media_truncation_and_oversized_encoded_request
         .unwrap();
 }
 
+async fn local_chat_reply(status: u16, body: &str, record_limit: Option<usize>) -> crate::Outcome {
+    let (listener, mut profile) = local_peer().await;
+    if let Some(limit) = record_limit {
+        profile.limits.record_bytes = limit;
+    }
+    let server = async {
+        let mut socket = accept(&listener).await;
+        local_version(&mut socket, "fixture").await;
+        assert_eq!(socket.call().await.unwrap().line, "POST /api/chat HTTP/1.1");
+        socket.reply(status, body).await;
+    };
+    let ((), result) = timeout(TEST_TIMEOUT, async {
+        tokio::join!(server, local_outcome(profile, local_request()))
+    })
+    .await
+    .unwrap();
+    result
+}
+
+#[tokio::test]
+async fn ollama_rejects_unrequested_tool_calls() {
+    for (calls, expected) in [
+        (json!([]), None),
+        (
+            json!([{"function":{"name":"fixture"}}]),
+            Some(Diagnostic::ToolViolation),
+        ),
+        (json!("bad"), Some(Diagnostic::InvalidTerminal)),
+    ] {
+        let frame = json!({
+            "model": LOCAL_MODEL, "done": true, "done_reason": "stop",
+            "message":{"role":"assistant","content":"answer","tool_calls":calls}
+        })
+        .to_string();
+        let streaming = stream_result(&format!("{frame}\n")).await;
+        let local = local_chat_reply(200, &frame, None).await;
+        for result in [streaming, local] {
+            if let Some(diagnostic) = expected {
+                assert_ne!(result.status, FinalStatus::Completed, "{result:?}");
+                assert!(result.diagnostics.contains(&diagnostic));
+                assert!(result.text.is_empty());
+            } else {
+                assert_eq!(result.status, FinalStatus::Completed);
+                assert_eq!(result.text, "answer");
+            }
+        }
+    }
+}
+
 #[tokio::test]
 async fn local_http_and_terminal_diagnostics_are_typed() {
     let cases = [
@@ -2295,21 +2344,35 @@ async fn local_http_and_terminal_diagnostics_are_typed() {
         ),
     ];
     for (status, body, diagnostic) in cases {
-        let (listener, profile) = local_peer().await;
-        let server = async {
-            let mut socket = accept(&listener).await;
-            local_version(&mut socket, "fixture").await;
-            assert_eq!(socket.call().await.unwrap().line, "POST /api/chat HTTP/1.1");
-            socket.reply(status, body).await;
-        };
-        let consumer = async {
-            let result = local_outcome(profile, local_request()).await;
-            assert!(result.diagnostics.contains(&diagnostic), "{result:?}");
+        let result = local_chat_reply(status, body, None).await;
+        assert!(result.diagnostics.contains(&diagnostic), "{result:?}");
+        assert!(result.text.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn local_length_stop_keeps_partial_text_and_usage() {
+    let reply = json!({"model":LOCAL_MODEL, "done":true, "done_reason":"length",
+        "message":{"content":"partial"}, "eval_count":7});
+    let result = local_chat_reply(200, &reply.to_string(), None).await;
+    assert_eq!(result.status, FinalStatus::Incomplete);
+    assert_eq!(result.provider_status, Some(FinalStatus::Incomplete));
+    assert_eq!(result.usage.output_tokens, Some(7));
+    assert_eq!(result.text, "partial");
+}
+
+#[tokio::test]
+async fn local_reply_reports_the_tighter_record_limit() {
+    let body = json!({"model":LOCAL_MODEL,"done":true,"message":{"content":"ok"}}).to_string();
+    for excess in [false, true] {
+        let limit = body.len() - usize::from(excess);
+        let result = local_chat_reply(200, &body, Some(limit)).await;
+        if excess {
+            assert_eq!(result.diagnostics, [Diagnostic::RecordLimit]);
             assert!(result.text.is_empty());
-        };
-        timeout(TEST_TIMEOUT, async { tokio::join!(server, consumer) })
-            .await
-            .unwrap();
+        } else {
+            assert_eq!(result.status, FinalStatus::Completed);
+        }
     }
 }
 

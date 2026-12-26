@@ -28,6 +28,8 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
+The Qwen literal build script has a separate offline check. Run `python3 -B scripts/test-build-qwen-literal.py` after changing the script. It uses a temporary synthetic distribution.
+
 ## Live tests
 
 The default suite uses offline fixtures, including loopback HTTP servers. Live tests are ignored by default. See the [connector evidence](phase-1/evidence/README.md) for opt-in commands and required profiles.

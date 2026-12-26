@@ -578,9 +578,7 @@ impl OllamaExchange {
             ));
         } else {
             let message = &frame["message"];
-            if present(message).is_some_and(|value| !value.is_object()) {
-                return Err(Diagnostic::InvalidTerminal);
-            }
+            validate_reply_message(message)?;
             let model = field(&frame["model"], Value::as_str)?;
             let reason = field(&frame["done_reason"], Value::as_str)?;
             let done = field(&frame["done"], Value::as_bool)?.unwrap_or(false);
@@ -719,6 +717,19 @@ impl OllamaExchange {
             };
             return Ok(Some(ConnectorEvent { bytes: 0, kind }));
         }
+    }
+}
+
+/// Neither chat route supplies tools or can fulfill a tool call.
+fn validate_reply_message(message: &Value) -> Result<(), Diagnostic> {
+    if present(message).is_some_and(|value| !value.is_object()) {
+        return Err(Diagnostic::InvalidTerminal);
+    }
+    match &message["tool_calls"] {
+        Value::Null => Ok(()),
+        Value::Array(calls) if calls.is_empty() => Ok(()),
+        Value::Array(_) => Err(Diagnostic::ToolViolation),
+        _ => Err(Diagnostic::InvalidTerminal),
     }
 }
 
