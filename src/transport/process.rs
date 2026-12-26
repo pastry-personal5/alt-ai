@@ -20,7 +20,13 @@ pub(crate) struct ProcessLaunch<'a> {
     pub(crate) final_variable: Option<(&'a str, Option<&'a OsStr>)>,
 }
 
-pub(crate) struct ChildPeer {
+/// How long a dropped peer keeps killing processes that outlived the first signal.
+const DROP_BUDGET: Duration = Duration::from_secs(2);
+
+/// Owns a supervised CLI. It's empty only while being dropped.
+pub(crate) struct ChildPeer(Option<Supervised>);
+
+pub(crate) struct Supervised {
     child: Child,
     pub(super) group: i32,
     stderr: JoinHandle<io::Result<VecDeque<u8>>>,
@@ -66,7 +72,7 @@ impl ChildPeer {
             .and_then(|id| i32::try_from(id).ok())
             .ok_or_else(|| io::Error::other("unavailable child process group"))?;
         let stderr = child.stderr.take().expect("piped stderr");
-        Ok(Self {
+        Ok(Self(Some(Supervised {
             child,
             group,
             stderr: tokio::spawn(drain_tail(stderr, launch.limits.stderr_bytes)),
@@ -76,9 +82,25 @@ impl ChildPeer {
             exit: None,
             group_gone: false,
             cleaned: false,
-        })
+        })))
     }
+}
 
+impl std::ops::Deref for ChildPeer {
+    type Target = Supervised;
+
+    fn deref(&self) -> &Supervised {
+        self.0.as_ref().expect("peer is not being dropped")
+    }
+}
+
+impl std::ops::DerefMut for ChildPeer {
+    fn deref_mut(&mut self) -> &mut Supervised {
+        self.0.as_mut().expect("peer is not being dropped")
+    }
+}
+
+impl Supervised {
     pub(crate) fn take_stdout(&mut self) -> Option<tokio::process::ChildStdout> {
         self.child.stdout.take()
     }
@@ -115,12 +137,35 @@ impl ChildPeer {
             }
         }
         let inspector = &self.inspector;
-        self.known
-            .retain(|pid, start| match inspector.inspect(*pid) {
+        let mut groups = Vec::new();
+        self.known.retain(|pid, start| {
+            let current = inspector.inspect(*pid);
+            // A helper killed mid-fork leaves its child in the group it led.
+            if start.is_some()
+                && match &current {
+                    Ok(Some(process)) => Some(process.start) == *start && process.group == *pid,
+                    Ok(None) => true,
+                    Err(_) => false,
+                }
+            {
+                groups.push(*pid);
+            }
+            match current {
                 Ok(Some(process)) => start.is_none_or(|start| start == process.start),
                 Ok(None) => false,
                 Err(_) => true,
-            });
+            }
+        });
+        for group in groups {
+            match self.inspector.members(group) {
+                Ok(members) => {
+                    for pid in members {
+                        self.learn(pid, |process| process.group == group);
+                    }
+                }
+                Err(_) => self.unverified = true,
+            }
+        }
         parents.extend(self.known.keys().copied());
         let mut next = 0;
         while let Some(&parent) = parents.get(next) {
@@ -290,10 +335,28 @@ impl ChildPeer {
 
 impl Drop for ChildPeer {
     fn drop(&mut self) {
-        if !self.cleaned {
-            let _ = self.signal_owned(libc::SIGKILL);
+        let Some(mut peer) = self.0.take() else {
+            return;
+        };
+        peer.stderr.abort();
+        if peer.cleaned {
+            return;
         }
-        self.stderr.abort();
+        let _ = peer.signal_owned(libc::SIGKILL);
+        // A process caught mid-fork can add a child after the signal, so keep
+        // killing in the background. Drop can't wait.
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            runtime.spawn(async move {
+                let deadline = Instant::now() + DROP_BUDGET;
+                while let Ok(false) = peer
+                    .settle(Instant::now() + Duration::from_millis(50))
+                    .await
+                    && Instant::now() < deadline
+                {
+                    let _ = peer.signal_owned(libc::SIGKILL);
+                }
+            });
+        }
     }
 }
 

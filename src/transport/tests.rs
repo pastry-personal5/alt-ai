@@ -616,6 +616,8 @@ const FORKED: i32 = 999_998;
 #[derive(Clone, Default)]
 struct ForkingInspector {
     leader: i32,
+    /// The fork appears only after the helper's SIGKILL, orphaned in its group.
+    late: bool,
     signals: Arc<Mutex<Vec<(i32, i32)>>>,
 }
 
@@ -636,6 +638,7 @@ impl Inspector for ForkingInspector {
             vec![HELPER]
         } else if pid == HELPER
             && helper_alive
+            && !self.late
             && self.signaled()
             && !self.sent(FORKED, libc::SIGKILL)
         {
@@ -645,8 +648,9 @@ impl Inspector for ForkingInspector {
         })
     }
 
-    fn members(&self, _: i32) -> io::Result<Vec<i32>> {
-        Ok(Vec::new())
+    fn members(&self, group: i32) -> io::Result<Vec<i32>> {
+        let orphaned = self.late && group == HELPER && self.sent(HELPER, libc::SIGKILL);
+        Ok(if orphaned { vec![FORKED] } else { Vec::new() })
     }
 
     fn inspect(&self, pid: i32) -> io::Result<Option<Process>> {
@@ -658,6 +662,7 @@ impl Inspector for ForkingInspector {
         };
         Ok(match pid {
             HELPER if alive => Some(process(self.leader)),
+            FORKED if self.late => (alive && self.sent(HELPER, libc::SIGKILL)).then(|| process(1)),
             FORKED if alive && self.signaled() => {
                 let orphan = self.sent(HELPER, libc::SIGKILL);
                 Some(process(if orphan { 1 } else { HELPER }))
@@ -679,22 +684,30 @@ impl Inspector for ForkingInspector {
 async fn kill_includes_children_forked_after_the_snapshot() {
     let dirs = FixtureDirs::new();
     let profile = ResolvedProfile::resolve(&codex_profile(&dirs, None)).unwrap();
-    for dropped in [false, true] {
+    for (dropped, late) in [(false, false), (true, false), (false, true), (true, true)] {
         let mut child = spawn_child(&profile, &args(&["-c", "read line"]), &[]).unwrap();
         let inspector = ForkingInspector {
             leader: child.group,
+            late,
             ..Default::default()
         };
         child.inspector = Box::new(inspector.clone());
         child.observe();
         if dropped {
             drop(child);
+            // The first signal can't reach a late fork, so a background task must.
+            let _ = timeout(Duration::from_secs(2), async {
+                while late && !inspector.sent(FORKED, libc::SIGKILL) {
+                    sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await;
         } else {
             let report = child.shutdown(Duration::from_millis(400)).await.unwrap();
             assert!(report.clean && report.escalated);
         }
         for pid in [HELPER, FORKED] {
-            assert!(inspector.sent(pid, libc::SIGKILL), "{dropped} {pid}");
+            assert!(inspector.sent(pid, libc::SIGKILL), "{dropped} {late} {pid}");
         }
     }
 }
