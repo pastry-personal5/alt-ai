@@ -1093,6 +1093,47 @@ async fn warm(status: u16, body: &'static str) -> Outcome {
 }
 
 #[tokio::test]
+async fn stop_strings_are_private_and_count_toward_request_bytes() {
+    let (_listener, mut profile) = fixture(false).await;
+    let request = Request {
+        options: ProviderOptions::Omlx(OmlxOptions {
+            stop: vec!["private-stop".into(), "é".into()],
+            ..Default::default()
+        }),
+        ..Request::text("x")
+    };
+    assert!(!format!("{request:?}").contains("private-stop"));
+    profile.limits.request_bytes = "xprivate-stopé".len() - 1;
+    let client = crate::Client::new();
+    assert!(matches!(
+        client.run(profile.clone(), request.clone()).await,
+        Err(Error::InvalidRequest)
+    ));
+    profile.limits.request_bytes += 1;
+    let outcome = client.run(profile, request).await.unwrap().result().await;
+    assert_eq!(outcome.diagnostics, [Diagnostic::RequestLimit]);
+}
+
+#[tokio::test]
+async fn warmup_rejects_dot_segments_before_contacting_the_server() {
+    let (_listener, mut profile) = fixture(false).await;
+    let client = crate::Client::new();
+    for id in [".", ".."] {
+        let mut request = warmup();
+        request.model = Some(id.into());
+        assert!(matches!(
+            client.run(profile.clone(), request).await,
+            Err(Error::InvalidRequest)
+        ));
+        profile.model = id.into();
+        assert!(matches!(
+            client.run(profile.clone(), warmup()).await,
+            Err(Error::InvalidRequest)
+        ));
+    }
+}
+
+#[tokio::test]
 async fn warmup_loads_the_model_without_a_prompt() {
     for body in [
         r#"{"status":"ok","model_id":"vision:alias","message":"Loaded vision:alias"}"#,
@@ -1513,6 +1554,11 @@ async fn opt_in_allows_images_and_schema_on_a_listed_model_alias() {
             image_request(Part::png(crate::media::RED_PNG.to_vec()).unwrap())
         };
         let report = client.capabilities(&profile, None).await.unwrap();
+        assert!(
+            report
+                .conditions
+                .contains(&SubmissionCondition::SchemaCompiles)
+        );
         assert_eq!(report.support(&shape), Ok(Support::AllowedUnqualified));
         let outcome = client.run(profile, request).await.unwrap().result().await;
         assert_eq!(outcome.status, FinalStatus::Completed, "{outcome:?}");

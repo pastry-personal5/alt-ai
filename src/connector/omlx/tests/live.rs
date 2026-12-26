@@ -69,6 +69,43 @@ async fn ping(peer: &mut Peer) {
 }
 
 #[tokio::test]
+async fn encoded_start_must_fit_before_the_websocket_opens() {
+    let (listener, mut profile) = live_fixture(false).await;
+    profile.limits.request_bytes = 16;
+    let (_audio, operation) = Client::new()
+        .transcribe_live(profile, Default::default())
+        .await
+        .unwrap();
+    admit(&listener, false).await;
+    let outcome = timeout(Duration::from_secs(2), operation.result())
+        .await
+        .unwrap();
+    assert_eq!(outcome.status, FinalStatus::Rejected);
+    assert_eq!(outcome.diagnostics, [Diagnostic::RequestLimit]);
+}
+
+#[tokio::test]
+async fn control_payloads_share_the_live_wire_limit() {
+    let (listener, mut profile) = live_fixture(false).await;
+    profile.limits.wire_bytes = 5;
+    let (_audio, operation) = Client::new()
+        .transcribe_live(profile, Default::default())
+        .await
+        .unwrap();
+    admit(&listener, false).await;
+    let mut peer = accept(&listener).await;
+    receive_json(&mut peer).await;
+    ping(&mut peer).await;
+    peer.send(Message::Pong("x".into())).await.unwrap();
+    let outcome = timeout(Duration::from_secs(2), operation.result())
+        .await
+        .unwrap();
+    assert_eq!(outcome.status, FinalStatus::Uncertain);
+    assert_eq!(outcome.diagnostics, [Diagnostic::WireLimit]);
+    assert_eq!(operation.events().unwrap().recv().await, None);
+}
+
+#[tokio::test]
 async fn streams_text_before_the_recording_ends() {
     let (listener, profile) = live_fixture(true).await;
     let client = Client::with_credentials(Arc::new(Key(AtomicUsize::new(0))));

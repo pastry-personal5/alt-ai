@@ -160,7 +160,7 @@ pub enum ConnectorConfig {
     Codex(CodexConfig),
     /// Ollama native chat profile.
     Ollama(OllamaConfig),
-    /// oMLX loopback Chat Completions profile.
+    /// oMLX loopback profile for chat, warm-up, or live transcription.
     Omlx(OmlxConfig),
     /// Bounded non-streaming native chat on an approved local-only Ollama server.
     OllamaLocal {
@@ -223,10 +223,12 @@ impl TimeBudget {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Limits {
     /// Maximum request content bytes, including the full encoded payload for optional modes.
+    /// Includes oMLX stop strings or the live start message. Excludes audio chunks.
     pub request_bytes: usize,
     /// Maximum bytes in one wire record.
     pub record_bytes: usize,
-    /// Maximum cumulative wire bytes.
+    /// Maximum cumulative wire bytes. Live transcription counts incoming message
+    /// payloads, including pings and pongs, and excludes outgoing audio.
     pub wire_bytes: usize,
     /// Maximum bytes in accumulated result text or the serialized structured value.
     pub result_bytes: usize,

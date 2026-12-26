@@ -94,7 +94,7 @@ let request = Request {
 
 The operation completes when the server confirms the load. `Limits::no_progress`, 90 seconds by default, bounds the wait, so raise it for a slower load. Use the model's own ID, because the load route rejects aliases. If `Client::list_models` shows an alias in place of that ID, the model can't be warmed up. An ID that contains `/` can't be loaded either. The load route needs the server's API key even if the server allows inference without one. Cancelling leaves the outcome `Uncertain`, and the server may finish loading. Context length, pinning, and idle unloading are server settings.
 
-Health, version, model-list, and load replies have a fixed 1 MiB limit. `Limits::wire_bytes` bounds only the chat stream.
+Health, version, model-list, and load replies have a fixed 1 MiB limit. `Limits::wire_bytes` bounds incoming chat and live transcription streams. Chat requests count stop strings toward `Limits::request_bytes` along with message content and any schema. Warm-up rejects the exact model IDs `.` and `..` because they change the load URL.
 
 The public connector qualifies text on oMLX 0.8.5 and later `0.x` releases. It checks the serving version and selected model and disables tool use before sending chat. Image input is qualified from oMLX 0.8.5 within the same major version, with `Qwen4-35B-A3B-oQ6e-mtp` listed as `vlm`. Send one user message with a text part followed by one image built with `Part::png`, `Part::jpeg`, `Part::webp`, or `Part::heif`. `Part::heif` accepts only AV1 files with the `avif` brand; HEVC HEIC is rejected. Other models, versions, and layouts return `Error::CapabilityUnavailable`. One-shot `OutputMode::JsonSchema` is qualified on the same version and model, text only. The server constrains the reply to the schema, and alt-ai still validates it into `Outcome::structured`. A schema with an image returns `Error::CapabilityCombinationUnavailable`. A cancelled HTTP exchange can leave the provider outcome uncertain. [oMLX evidence and opt-in command](phase-1/evidence/README.md#omlx-reference-verification)
 
@@ -105,7 +105,7 @@ The public connector qualifies text on oMLX 0.8.5 and later `0.x` releases. It c
 Your application records the audio and converts it to 16 kHz mono 16-bit samples.
 
 ```rust,no_run
-use alt_ai::{Client, Error, Event, LiveTranscriptionOptions, Profile};
+use alt_ai::{Client, Error, Event, LiveTranscriptionOptions, Outcome, Profile};
 use std::time::Duration;
 use tokio::sync::mpsc;
 
@@ -113,7 +113,7 @@ async fn transcribe(
     client: &Client,
     mut profile: Profile,
     mut microphone: mpsc::Receiver<Vec<i16>>,
-) -> Result<String, Error> {
+) -> Result<Outcome, Error> {
     // The defaults stop a session after 5 minutes.
     profile.limits.wall_time.default = Duration::from_secs(4 * 3600);
     profile.limits.wall_time.ceiling = Duration::from_secs(4 * 3600);
@@ -125,11 +125,10 @@ async fn transcribe(
     let mut events = operation.events().expect("first claim");
     let recorder = async {
         while let Some(samples) = microphone.recv().await {
-            if audio.send(samples).await.is_err() {
-                return;
-            }
+            audio.send(samples).await?;
         }
         audio.finish();
+        Ok::<(), Error>(())
     };
     let reader = async {
         while let Some(event) = events.recv().await {
@@ -140,17 +139,22 @@ async fn transcribe(
             }
         }
     };
-    // Events end with the operation, which can fail before the microphone starts.
-    tokio::pin!(reader);
-    tokio::select! {
-        () = &mut reader => {}
-        () = recorder => reader.await,
-    }
-    Ok(operation.result().await.text)
+    // The server can reject the session before the microphone starts.
+    let recording = async {
+        tokio::select! {
+            outcome = operation.result() => Ok(outcome),
+            sent = recorder => match sent {
+                Ok(()) | Err(Error::AudioInputClosed) => Ok(operation.result().await),
+                Err(error) => Err(error),
+            },
+        }
+    };
+    let ((), result) = tokio::join!(reader, recording);
+    result
 }
 ```
 
-Check `Outcome::status` before you treat the text as complete.
+Check `Outcome::status` before you treat the text as complete. If the event buffer overflows, the reader ends early. Recording can continue and the final outcome still carries the transcript.
 
 - **Model.** Set the profile's model to the exact ID in oMLX's `/v1/models`, without the `mlx-community/` prefix. `Client::list_models`, `check`, and `capabilities` cover chat only, so they leave out speech models or report them as unavailable.
 - **Start.** The first `Event::Progress` means that the server has loaded the model. Start recording then, or buffer the audio yourself. `AudioInput::send` takes up to one second at a time and waits while 16 chunks are buffered. An audio callback can't wait, so pass its samples to an async task through a channel.
@@ -161,6 +165,7 @@ Check `Outcome::status` before you treat the text as complete.
 - **End.** `AudioInput::finish` transcribes the remaining audio. Dropping the input without it cancels the operation, which ends as `Uncertain` and keeps the text received so far.
 - **One session per model.** A second session on the same model ends as `Rejected` with `ProviderReplyError`. After a cancel, the model stays busy until its current decode ends, so retry a few times with a short delay. `Error::QueueFull` means that the profile or endpoint has no free slot.
 - **Long sessions.** A session holds one of the profile's active slots until it ends. The final message repeats the whole transcript, so `Limits::record_bytes` limits its size to about 1 MiB by default.
+- **Byte limits.** The encoded start message, including the model, language and any key, must fit `Limits::request_bytes`. Incoming ping and pong payloads count toward `Limits::wire_bytes`. Outgoing audio uses a separate 16-chunk buffer.
 - **Logging.** The WebSocket library writes audio and transcripts to trace-level log records. Keep the `tungstenite` log target at `info` or higher. The API key isn't logged.
 
 [Live evidence](phase-1/evidence/README.md#omlx-live-transcription)
@@ -377,7 +382,7 @@ Two calls tell an app what a profile can do. Neither sends user content.
 - **`Profile::access`** describes configured file, command, search and hook access, who enforces each limit, when alt-ai can check it, and who holds the conversation history. It reads the filesystem to check the profile's paths and starts nothing.
 - **`Client::capabilities`** inspects one model within the startup limit. It can start the CLI or contact the endpoint. `None` selects the profile default.
 
-Describe the request with a `RequestShape`, which holds no text, bytes or schema, and ask the report about it.
+Describe the request with a `RequestShape` and ask the report about it. Omit message text, image bytes and the schema itself. Include any provider settings, such as oMLX stop strings.
 
 ```rust
 use alt_ai::{

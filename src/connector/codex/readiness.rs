@@ -53,6 +53,7 @@ pub(super) fn optional_evidence(
             )],
             schema: true,
             codex_effort: Some(ReasoningEffort::Low),
+            qwen_effort: None,
         }),
         ..CapabilityEvidence::verified(
             profile,

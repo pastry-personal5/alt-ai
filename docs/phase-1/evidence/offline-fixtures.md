@@ -130,6 +130,8 @@ Readiness fixtures exercise a stalled health route, an unavailable inference cre
 
 ### oMLX live transcription
 
+The fixtures check start message size, fresh client masks, ping and pong payload accounting, and the capacity of queued sample vectors. [Supervisor tests](../../../src/runtime/supervisor.rs) distinguish the WebSocket transport from HTTP in operation traces.
+
 A loopback WebSocket peer exercises `Client::transcribe_live`. The fixtures cover the start message, text before the recording ends, pings while loading, silent, and finishing, failures before and after the connection, refused upgrades, and a dropped input. One test blocks the client's writes, drops the read future repeatedly, and checks that 400 chunks arrive once and in order. The peer also pings during that block. Another test captures the WebSocket library's trace logs and checks that they don't contain the key. [Fixtures](../../../src/connector/omlx/tests/live.rs) · [Runtime tests](../../../src/runtime/tests/live.rs)
 
 ### Local Ollama images

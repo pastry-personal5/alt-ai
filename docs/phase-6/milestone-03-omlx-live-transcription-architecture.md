@@ -66,7 +66,7 @@ Rules for the socket:
 - **Survive a dropped `next()`.** Keep the outgoing frame until the socket is ready, pass it to `start_send`, then remember that a flush is due. Don't use `SinkExt::send` inside `next()`, because dropping it can lose the frame.
 - **Flush each chunk.** The library otherwise buffers 128 KiB, about 4 seconds of audio.
 
-Audio frames are little-endian whatever the host order. Incoming messages are bounded by `Limits::record_bytes` and `wire_bytes`. Outgoing audio doesn't count against `request_bytes` or `wire_bytes`, since an hour is about 115 MB. The chunk buffer bounds its memory at about 512 KB.
+Audio frames are little-endian whatever the host order. The encoded start message must fit `Limits::request_bytes`. Incoming message payloads, including pings and pongs, count toward `record_bytes` and `wire_bytes`. Heartbeats don't reset the progress deadline. Outgoing audio doesn't count against either byte budget, since an hour is about 115 MB. Trimming excess allocation before enqueueing keeps the 16 buffered chunks within 512 KB of sample storage.
 
 ## When text arrives
 

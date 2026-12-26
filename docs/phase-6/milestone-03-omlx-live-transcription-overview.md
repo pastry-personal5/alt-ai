@@ -53,6 +53,17 @@ Decided by the project owner on 2026-12-26.
 - [x] The user guide, troubleshooting guide, support matrix, and product scope match the code.
 - [x] The standard Cargo gate passes.
 
+## Phase 6 review follow-up
+
+Recheck live transcription and the shared request controls and runtime used by Phase 6 applications.
+
+- [x] Offline tests check live request and receive limits, audio buffer retention, and fresh WebSocket masks.
+- [x] Regression tests check transport reporting and capability inspection against connector behavior.
+- [x] The live example preserves the final outcome when event delivery ends early.
+- [x] Formatting and Clippy passed. The full suite passed with loopback access, with 304 tests passing and 54 ignored. The review used offline fixtures only.
+
+Eight regression checks failed before the fixes and passed afterward. The [oMLX tests](../../src/connector/omlx/tests.rs) also cover stop string privacy, request sizes and warm-up routing. The [Qwen headless fixture](../../src/connector/qwen/headless/tests.rs) compares support with and without explicit reasoning on both literal builds. The revised [live example](../user-guide.md#transcribe-live-audio-with-omlx) compiled in a separate offline crate.
+
 ## Verification record
 
 Recorded on 2026-12-26 with oMLX 0.8.9 and `Qwen3-ASR-1.7B-bf16`.

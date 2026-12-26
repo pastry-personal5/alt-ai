@@ -615,16 +615,26 @@ fn valid_settings(options: &OmlxOptions) -> bool {
 
 /// Rejects invalid generation settings, warm-ups with content, and image parts
 /// whose container doesn't match a qualified format.
-pub(super) fn validate_request(request: &Request) -> Result<(), Error> {
+pub(super) fn validate_request(
+    request: &Request,
+    mut size: usize,
+    limit: usize,
+) -> Result<usize, Error> {
     if request.options == ProviderOptions::OmlxWarmup
         && (!request.messages.is_empty() || request.output != OutputMode::Text)
     {
         return Err(Error::InvalidRequest);
     }
-    if let ProviderOptions::Omlx(options) = &request.options
-        && !valid_settings(options)
-    {
-        return Err(Error::InvalidRequest);
+    if let ProviderOptions::Omlx(options) = &request.options {
+        if !valid_settings(options) {
+            return Err(Error::InvalidRequest);
+        }
+        for stop in &options.stop {
+            size = size
+                .checked_add(stop.len())
+                .filter(|&total| total <= limit)
+                .ok_or(Error::InvalidRequest)?;
+        }
     }
     let valid = |media_type: &str, bytes: &[u8]| match media_type {
         "image/png" => crate::media::is_png(media_type, bytes),
@@ -642,7 +652,7 @@ pub(super) fn validate_request(request: &Request) -> Result<(), Error> {
             Part::Image { media_type, bytes } => valid(media_type, bytes),
         });
     if all_valid {
-        Ok(())
+        Ok(size)
     } else {
         Err(Error::InvalidRequest)
     }

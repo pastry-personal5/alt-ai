@@ -45,6 +45,7 @@ impl Drop for Publication {
 
 pub(super) struct Supervisor {
     runtime_id: u64,
+    transport: &'static str,
     delivery: Arc<Delivery>,
     profile: ResolvedProfile,
     prepared: Prepared,
@@ -76,6 +77,7 @@ impl Supervisor {
         let profile = &work.profile.profile;
         Self {
             runtime_id,
+            transport: transport_name(profile.config.connector(), work.live.is_some()),
             delivery,
             profile: work.profile.clone(),
             prepared,
@@ -565,12 +567,7 @@ impl Supervisor {
             attempt_id = self.dispatched.map(|_| 1_u64),
             connector = ?self.outcome.connector,
             provider = ?self.outcome.provider,
-            transport = match self.outcome.connector {
-                ConnectorId::OllamaChat => "http",
-                #[cfg(test)]
-                ConnectorId::Echo => "in-process",
-                _ => "stdio",
-            },
+            transport = self.transport,
             status = ?self.outcome.status,
             accepted = self.accepted,
             library_total_ms = millis(timings.total),
@@ -594,6 +591,25 @@ impl Supervisor {
         );
         self.outcome
     }
+}
+
+fn transport_name(connector: ConnectorId, live: bool) -> &'static str {
+    match connector {
+        ConnectorId::OmlxChat if live => "websocket",
+        ConnectorId::OllamaChat | ConnectorId::OmlxChat => "http",
+        ConnectorId::QwenAcp
+        | ConnectorId::QwenHeadless
+        | ConnectorId::ClaudePrint
+        | ConnectorId::CodexAppServer => "stdio",
+        #[cfg(test)]
+        ConnectorId::Echo => "in-process",
+    }
+}
+
+#[test]
+fn omlx_transport_matches_the_operation() {
+    assert_eq!(transport_name(ConnectorId::OmlxChat, true), "websocket");
+    assert_eq!(transport_name(ConnectorId::OmlxChat, false), "http");
 }
 
 enum Flow {

@@ -32,7 +32,7 @@ pub enum ConnectorId {
     CodexAppServer,
     /// Native HTTP chat.
     OllamaChat,
-    /// oMLX Chat Completions over loopback HTTP.
+    /// oMLX over loopback HTTP or WebSocket.
     OmlxChat,
     #[cfg(test)]
     Echo,
@@ -293,7 +293,7 @@ pub enum OmlxReasoningEffort {
 }
 
 /// Generation settings for oMLX Chat Completions.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Default, PartialEq)]
 #[non_exhaustive]
 pub struct OmlxOptions {
     /// Set to `Some(true)` to enable thinking for this turn without a named level.
@@ -334,6 +334,26 @@ pub struct OmlxOptions {
     pub thinking_budget: Option<u32>,
     /// Nonempty strings that end the reply. An empty list sets none.
     pub stop: Vec<String>,
+}
+
+impl fmt::Debug for OmlxOptions {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OmlxOptions")
+            .field("enable_thinking", &self.enable_thinking)
+            .field("reasoning_effort", &self.reasoning_effort)
+            .field("temperature", &self.temperature)
+            .field("max_tokens", &self.max_tokens)
+            .field("top_p", &self.top_p)
+            .field("top_k", &self.top_k)
+            .field("min_p", &self.min_p)
+            .field("repetition_penalty", &self.repetition_penalty)
+            .field("presence_penalty", &self.presence_penalty)
+            .field("frequency_penalty", &self.frequency_penalty)
+            .field("seed", &self.seed)
+            .field("thinking_budget", &self.thinking_budget)
+            .field("stop_count", &self.stop.len())
+            .finish()
+    }
 }
 
 /// Generation settings for a local-only Ollama profile.

@@ -48,8 +48,14 @@ async fn live_transcription_validates_its_profile_and_language() {
         );
     }
     for value in ["en", "zh-CN", "Korean"] {
-        assert!(language(value).valid(), "{value}");
+        assert!(language(value).valid(value.len()), "{value}");
     }
+    let mut limited = live_profile();
+    limited.limits.request_bytes = 1;
+    assert!(matches!(
+        client.transcribe_live(limited, language("en")).await,
+        Err(Error::InvalidRequest)
+    ));
     assert_eq!(peer.dispatches.load(Ordering::Relaxed), 0);
 }
 
@@ -66,6 +72,12 @@ async fn audio_input_bounds_chunks_and_waits_when_full() {
         stop: operation.stop.clone(),
         finished: false,
     };
+    let mut oversized = Vec::with_capacity(100_000);
+    oversized.push(42);
+    input.send(oversized).await.unwrap();
+    let chunk = receiver.recv().await.unwrap();
+    assert_eq!(chunk, [42]);
+    assert!(chunk.capacity() <= 16_000);
     for _ in 0..BUFFERED_CHUNKS {
         input.send(vec![1; 16_000]).await.unwrap();
     }

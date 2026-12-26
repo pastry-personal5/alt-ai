@@ -6,6 +6,8 @@ Records owner decisions and plan changes for Phase 6.
 
 ## Entries
 
+- 2026-12-26 — Reopened P6-M3 for the requested code review and returned it to `Done` after correcting live limits, request validation, capability reports and transport traces. Phase 6 stays `Active`. [Review verification](milestone-03-omlx-live-transcription-overview.md#phase-6-review-follow-up)
+
 - 2026-12-26 — P6-M3 is `Done`. Phase 6 stays `Active`, and releasing `6.3.0` awaits the owner's direction. [Verification record](milestone-03-omlx-live-transcription-overview.md#verification-record)
 
 - 2026-12-26 — The project owner approved the P6-M3 plan, including version `6.3.0` and the `Client::transcribe_live` API, and directed that work start. [P6-M3](milestone-03-omlx-live-transcription-overview.md#owner-decisions)

@@ -197,7 +197,9 @@ impl Client {
     ) -> Result<(AudioInput, Operation), Error> {
         let received = Instant::now();
         let profile = self.resolve(&profile)?;
-        if !matches!(profile.profile.config, ConnectorConfig::Omlx(_)) || !options.valid() {
+        if !matches!(profile.profile.config, ConnectorConfig::Omlx(_))
+            || !options.valid(profile.profile.limits.request_bytes)
+        {
             return Err(Error::InvalidRequest);
         }
         let (samples, receiver) = mpsc::channel(BUFFERED_CHUNKS);

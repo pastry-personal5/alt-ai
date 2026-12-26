@@ -47,7 +47,8 @@ pub(crate) fn headless_restriction(shape: &TurnShape, report: &CheckReport) -> O
         return Some(Support::Unsupported(UnsupportedReason::NoConnectorPath));
     }
     match report.provider_version.as_deref() {
-        Some(BUILD_VERSION | REASONING_BUILD_VERSION) => None,
+        Some(REASONING_BUILD_VERSION) => None,
+        Some(BUILD_VERSION) if shape.qwen_effort.is_none() => None,
         Some(_) => Some(Support::Unsupported(UnsupportedReason::ProviderVersion)),
         None => Some(Support::Unknown(UnknownReason::ObservationFailed)),
     }

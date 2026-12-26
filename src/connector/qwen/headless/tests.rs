@@ -38,6 +38,30 @@ async fn headless_sends_reasoning_only_to_the_build_that_applies_it() {
             }),
             ..Request::text("fixture")
         };
+        let report = Client::new().capabilities(&profile, None).await.unwrap();
+        for schema in [false, true] {
+            let mut shape = crate::RequestShape::new(
+                crate::OperationShape::OneShot,
+                vec![crate::MessageShape::new(
+                    crate::Role::User,
+                    vec![crate::PartShape::Text],
+                )],
+            );
+            shape.json_schema = schema;
+            let supported = if schema {
+                Support::Verified
+            } else {
+                Support::Baseline
+            };
+            assert_eq!(report.support(&shape), Ok(supported));
+            shape.options = request.options.clone();
+            let expected = if version == REASONING_BUILD_VERSION {
+                supported
+            } else {
+                Support::Unsupported(UnsupportedReason::ProviderVersion)
+            };
+            assert_eq!(report.support(&shape), Ok(expected));
+        }
         let outcome = Client::new()
             .run(profile, request)
             .await

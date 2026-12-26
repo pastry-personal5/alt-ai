@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use std::{
     collections::VecDeque,
     future::poll_fn,
+    io::Read,
     net::SocketAddr,
     pin::Pin,
     task::{Context, Poll},
@@ -75,7 +76,7 @@ impl Live {
         if let Some(language) = live.language {
             start["language"] = language.into();
         }
-        let start = start_frame(&start)?;
+        let start = start_frame(&start, turn.profile.profile.limits.request_bytes)?;
         let limit = turn.profile.profile.limits.record_bytes;
         Ok(Self {
             state: State::Connecting(Box::pin(connect(address, start, limit))),
@@ -108,8 +109,15 @@ impl Live {
         use Diagnostic::InvalidTerminal;
         let text = match message {
             Message::Text(text) => text.as_str(),
+            // Charge the payload without counting a heartbeat as speech progress.
             // The library answers pings on the next read.
-            Message::Ping(_) | Message::Pong(_) => return Ok(()),
+            Message::Ping(data) | Message::Pong(data) => {
+                self.records.push_back(ConnectorEvent {
+                    bytes: data.len(),
+                    kind: Kind::Other,
+                });
+                return Ok(());
+            }
             Message::Close(_) => return Err(Diagnostic::TransportFailed),
             _ => return Err(InvalidTerminal),
         };
@@ -241,19 +249,31 @@ impl Live {
 
 /// Encodes the message that carries the key. The library logs every message
 /// sent through its own API at trace level, including the content.
-fn start_frame(start: &Value) -> Result<Vec<u8>, Diagnostic> {
-    let mut frame = Frame::message(
-        start.to_string().into_bytes(),
-        OpCode::Data(Data::Text),
-        true,
-    );
-    // Clients must mask. A fixed mask is enough on a direct loopback socket.
-    frame.header_mut().mask = Some([0x5a, 0xa5, 0x3c, 0xc3]);
+fn start_frame(start: &Value, limit: usize) -> Result<Vec<u8>, Diagnostic> {
+    let payload = start.to_string().into_bytes();
+    if payload.len() > limit {
+        return Err(Diagnostic::RequestLimit);
+    }
+    let mut frame = Frame::message(payload, OpCode::Data(Data::Text), true);
+    // The raw write bypasses the WebSocket client's automatic masking.
+    let mut mask = [0; 4];
+    std::fs::File::open("/dev/urandom")
+        .and_then(|mut source| source.read_exact(&mut mask))
+        .map_err(|_| Diagnostic::TransportFailed)?;
+    frame.header_mut().mask = Some(mask);
     let mut bytes = Vec::new();
     frame
         .format(&mut bytes)
         .map_err(|_| Diagnostic::TransportFailed)?;
     Ok(bytes)
+}
+
+#[test]
+fn start_frames_use_fresh_masks() {
+    let start = json!({"type":"start"});
+    let frames = [(); 4].map(|_| start_frame(&start, 128).unwrap());
+    assert!(frames.iter().all(|frame| frame[1] & 0x80 != 0));
+    assert!(frames.windows(2).any(|pair| pair[0][2..6] != pair[1][2..6]));
 }
 
 async fn connect(

@@ -25,6 +25,7 @@ pub(crate) struct TurnShape {
     pub(crate) messages: Vec<MessageShape>,
     pub(crate) schema: bool,
     pub(crate) codex_effort: Option<ReasoningEffort>,
+    pub(crate) qwen_effort: Option<QwenReasoningEffort>,
 }
 
 impl TurnShape {
@@ -62,6 +63,10 @@ impl TurnShape {
             schema: matches!(request.output, OutputMode::JsonSchema(_)),
             codex_effort: match &request.options {
                 ProviderOptions::Codex(options) => options.reasoning_effort,
+                _ => None,
+            },
+            qwen_effort: match &request.options {
+                ProviderOptions::Qwen(options) => options.reasoning_effort,
                 _ => None,
             },
         }
@@ -143,6 +148,8 @@ impl Prepared {
             ProviderOptions::OllamaWarmup(_) | ProviderOptions::OmlxWarmup
         );
         if !valid_model_id(model)
+            // The load URL builder removes dot segments instead of encoding them.
+            || (request.options == ProviderOptions::OmlxWarmup && matches!(model, "." | ".."))
             || local != local_options
             || (local && request.model.is_some())
             || (request.messages.is_empty() && !allow_empty && !warmup)

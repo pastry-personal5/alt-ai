@@ -226,7 +226,7 @@ pub(crate) fn conditions(config: &ConnectorConfig) -> Vec<SubmissionCondition> {
             NoLeadingSlash,
         ],
         ConnectorConfig::Ollama(_) | ConnectorConfig::OllamaLocal { .. } => vec![ImageContainer],
-        ConnectorConfig::Omlx(_) => vec![ImageContainer],
+        ConnectorConfig::Omlx(_) => vec![ImageContainer, SchemaCompiles],
         #[cfg(test)]
         ConnectorConfig::Echo => Vec::new(),
     });
@@ -303,7 +303,7 @@ pub(crate) fn validate_request(
             ollama::validate_local_request(request).map(|()| size)
         }
         ConnectorConfig::Ollama(_) => ollama::validate_chat_request(request).map(|()| size),
-        ConnectorConfig::Omlx(_) => omlx::validate_request(request).map(|()| size),
+        ConnectorConfig::Omlx(_) => omlx::validate_request(request, size, limit),
         ConnectorConfig::Codex(_) => Ok(size),
         #[cfg(test)]
         ConnectorConfig::Echo => Ok(size),

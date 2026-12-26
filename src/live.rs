@@ -24,9 +24,10 @@ pub struct LiveTranscriptionOptions {
 }
 
 impl LiveTranscriptionOptions {
-    pub(crate) fn valid(&self) -> bool {
+    pub(crate) fn valid(&self, request_bytes: usize) -> bool {
         self.language.as_ref().is_none_or(|language| {
-            language.starts_with(|first: char| first.is_ascii_alphabetic())
+            language.len() <= request_bytes
+                && language.starts_with(|first: char| first.is_ascii_alphabetic())
                 && language
                     .bytes()
                     .all(|byte| byte.is_ascii_alphabetic() || byte == b'-')
@@ -56,6 +57,12 @@ impl AudioInput {
         if samples.is_empty() || samples.len() > SAMPLE_RATE {
             return Err(Error::InvalidRequest);
         }
+        // A recorder may truncate a much larger allocation before sending it.
+        let samples = if samples.capacity() > SAMPLE_RATE {
+            samples.into_boxed_slice().into_vec()
+        } else {
+            samples
+        };
         self.samples
             .send(samples)
             .await

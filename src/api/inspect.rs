@@ -5,14 +5,14 @@ use super::{
 /// How one request would use a connector, without its content.
 ///
 /// Pass it to [`CapabilityReport::support`](crate::CapabilityReport::support).
-/// It holds no text, image bytes, or schema. The report supplies the model and
-/// policy.
+/// It omits message text, image bytes, and the schema. Generation settings
+/// can include stop strings. The report supplies the model and policy.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct RequestShape {
     /// Operation the request belongs to.
     pub operation: OperationShape,
-    /// Ordered messages. Leave empty for compaction and local Ollama warm-up.
+    /// Ordered messages. Leave empty for compaction or warm-up.
     pub messages: Vec<MessageShape>,
     /// Whether the request asks for JSON validated against a schema.
     pub json_schema: bool,

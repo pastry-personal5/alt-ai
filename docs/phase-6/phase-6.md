@@ -2,7 +2,7 @@
 
 Status: Active
 
-Phase 6 adds per-request controls across backends and prepares connectors for the applications that use them. P6-M1 shipped in `6.1.0`, and P6-M2 in `6.2.0`. The phase stays open for further milestones after P6-M2.
+Phase 6 adds per-request controls across backends and prepares connectors for the applications that use them. P6-M1 shipped in `6.1.0`, and P6-M2 in `6.2.0`. P6-M3 is complete and awaits release. The phase stays open.
 
 ## Exit criteria
 
