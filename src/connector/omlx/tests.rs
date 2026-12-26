@@ -140,6 +140,16 @@ async fn fixture(credentialed: bool) -> (TcpListener, Profile) {
     (listener, profile)
 }
 
+/// Closes the listener and waits until its port refuses connections. A child
+/// process that another test is starting holds a copy of it until `exec`.
+async fn refuse(listener: TcpListener) {
+    let address = listener.local_addr().unwrap();
+    drop(listener);
+    while TcpStream::connect(address).await.is_ok() {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
 async fn catalog(listener: &TcpListener, credentialed: bool, body: &str) {
     receive(listener, "GET /v1/models", credentialed)
         .await
@@ -895,7 +905,7 @@ async fn control_failures_report_their_cause_and_send_no_prompt() {
 #[tokio::test]
 async fn refused_connections_are_reported() {
     let (listener, profile) = fixture(false).await;
-    drop(listener);
+    refuse(listener).await;
     let client = crate::Client::new();
     assert_eq!(
         client.list_models(&profile).await,

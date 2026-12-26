@@ -76,6 +76,7 @@ async fn streams_text_before_the_recording_ends() {
         language: Some("en".into()),
         ..Default::default()
     };
+    let silence_checked = tokio::sync::Notify::new();
     let server = async {
         admit(&listener, true).await;
         let mut peer = accept(&listener).await;
@@ -87,6 +88,7 @@ async fn streams_text_before_the_recording_ends() {
         ping(&mut peer).await;
         send_json(&mut peer, json!({"type": "ready"})).await;
         ping(&mut peer).await;
+        silence_checked.notify_one();
         assert_eq!(
             message(&mut peer).await,
             Message::Binary(vec![1, 0, 0xfe, 0xff, 0x00, 0x80].into())
@@ -106,6 +108,7 @@ async fn streams_text_before_the_recording_ends() {
         let (audio, operation) = client.transcribe_live(profile, options).await.unwrap();
         let mut events = operation.events().unwrap();
         assert_eq!(events.recv().await, Some(Event::Progress));
+        silence_checked.notified().await;
         audio.send(vec![1, -2, i16::MIN]).await.unwrap();
         assert_eq!(events.recv().await, Some(Event::Text("Hello.".into())));
         audio.send(vec![7]).await.unwrap();
@@ -125,8 +128,8 @@ async fn streams_text_before_the_recording_ends() {
 #[tokio::test]
 async fn failures_before_dispatch_send_no_audio() {
     use Diagnostic::*;
-    let (closed, profile) = live_fixture(false).await;
-    drop(closed);
+    let (listener, profile) = live_fixture(false).await;
+    refuse(listener).await;
     let run = async |profile: Profile| {
         let (audio, operation) = Client::new()
             .transcribe_live(profile, LiveTranscriptionOptions::default())
@@ -159,6 +162,70 @@ async fn failures_before_dispatch_send_no_audio() {
         assert_eq!(outcome.status, FinalStatus::Rejected, "{model}");
         assert_eq!(outcome.diagnostics, [diagnostic], "{model}");
     }
+}
+
+#[tokio::test]
+async fn interrupted_checks_never_open_the_connection() {
+    // Without a resolver, the credential fails before any request.
+    let (listener, profile) = live_fixture(true).await;
+    let (_audio, operation) = Client::new()
+        .transcribe_live(profile, LiveTranscriptionOptions::default())
+        .await
+        .unwrap();
+    let outcome = operation.result().await;
+    assert_eq!(outcome.status, FinalStatus::Rejected);
+    assert_eq!(outcome.diagnostics, [Diagnostic::CredentialUnavailable]);
+    let accepted = timeout(Duration::from_millis(50), listener.accept()).await;
+    assert!(accepted.is_err());
+
+    for (drop_input, status, diagnostics) in [
+        (true, FinalStatus::Cancelled, vec![]),
+        (
+            false,
+            FinalStatus::Rejected,
+            vec![Diagnostic::StartupDeadline],
+        ),
+    ] {
+        let (listener, mut profile) = live_fixture(false).await;
+        profile.limits.startup = Duration::from_millis(300);
+        let (audio, operation) = Client::new()
+            .transcribe_live(profile, LiveTranscriptionOptions::default())
+            .await
+            .unwrap();
+        // The model list never answers.
+        let _catalog = receive(&listener, "GET /v1/models", false).await;
+        let _audio = if drop_input {
+            drop(audio);
+            None
+        } else {
+            Some(audio)
+        };
+        let outcome = operation.result().await;
+        assert_eq!(outcome.status, status);
+        assert_eq!(outcome.diagnostics, diagnostics);
+    }
+}
+
+#[tokio::test]
+async fn a_server_that_stops_after_the_checks_is_uncertain() {
+    let (listener, profile) = live_fixture(false).await;
+    let server = async {
+        let catalog = receive(&listener, "GET /v1/models", false).await;
+        catalog.respond(200, "", CATALOG).await;
+        let version = receive(&listener, "GET /openapi.json", false).await;
+        refuse(listener).await;
+        version.respond(200, "", LIVE_VERSION).await;
+    };
+    let caller = async {
+        let (_audio, operation) = Client::new()
+            .transcribe_live(profile, LiveTranscriptionOptions::default())
+            .await
+            .unwrap();
+        operation.result().await
+    };
+    let ((), outcome) = tokio::join!(server, caller);
+    assert_eq!(outcome.status, FinalStatus::Uncertain);
+    assert_eq!(outcome.diagnostics, [Diagnostic::ConnectionFailed]);
 }
 
 #[tokio::test]
@@ -310,14 +377,23 @@ async fn blocked_writes_keep_reading_and_lose_no_audio() {
         // Stop reading until the client's writes block, then send text.
         tokio::time::sleep(Duration::from_millis(300)).await;
         delta(&mut peer, "early").await;
+        peer.send(Message::Ping("blocked".into())).await.unwrap();
         tokio::time::sleep(Duration::from_millis(200)).await;
+        let mut pong_before = None;
         for chunk in 0..CHUNKS {
             let expected: Vec<u8> = [chunk; 16_000]
                 .iter()
                 .flat_map(|sample| sample.to_le_bytes())
                 .collect();
-            assert!(message(&mut peer).await == Message::Binary(expected.into()));
+            let mut next = message(&mut peer).await;
+            if next == Message::Pong("blocked".into()) {
+                assert_eq!(pong_before.replace(chunk), None);
+                next = message(&mut peer).await;
+            }
+            assert!(next == Message::Binary(expected.into()), "{chunk}");
         }
+        // The answer doesn't wait for the rest of the recording.
+        assert!(pong_before.unwrap() < CHUNKS / 2, "{pong_before:?}");
         assert_eq!(receive_json(&mut peer).await["type"], "stop");
         send_json(
             &mut peer,
