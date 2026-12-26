@@ -57,3 +57,8 @@ The ignored `reference_omlx_file_transcription` test in `tests/omlx_live.rs` use
 The [loopback tests](../../src/connector/omlx/tests/live.rs) cover validation, queueing, multipart boundaries, failure, interruption, overflow and cancellation. The queue stores a boxed byte slice. The retained-capacity case checks the allocation and the queued upload case compares the bytes at the peer. The guide example compiled against the local crate with rustc. The final reference rerun saw the first delta at 114 ms and completion at 193 ms.
 
 The formatting check, Clippy across all targets with warnings denied, `cargo test` (314 unit tests and three integration tests passed, 55 ignored), and `cargo doc --no-deps` passed. The reference file test ran separately. The fixture verifies the no-progress deadline against a stalled response. The probe established a successful 3.84 MB upload, leaving the server's maximum upload size and internal stall timeout unmeasured.
+
+## v6.4.0 release
+
+- [ ] Verify formatting, Clippy, offline tests and the packaged crate.
+- [ ] Verify the GitHub tag, release and downloadable crate against the release commit.
