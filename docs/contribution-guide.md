@@ -42,8 +42,11 @@ Load it only for the command that needs it:
 
 ```sh
 OMLX_API_KEY="$(sed -nE 's/^ *api_key: *"?([^" ]+)"? *$/\1/p' config/global_config.yaml)" \
-  cargo test --test omlx_live -- --ignored
+  ALT_AI_OMLX_MODEL=Qwen4-35B-A3B-oQ6e-mtp \
+  cargo test --test omlx_live -- --ignored --skip reference_omlx_long_live_transcription
 ```
+
+Run the skipped 31-minute test [by itself](phase-1/evidence/README.md#omlx-live-transcription).
 
 The command expects exactly one `api_key` in the file. Adjust it if you add another.
 

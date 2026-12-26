@@ -60,7 +60,7 @@ On 2026-12-17, the server at `http://127.0.0.1:8196` advertised oMLX 0.8.5 throu
 With the inference key supplied in `OMLX_API_KEY` when required by the server, run:
 
 ```sh
-ALT_AI_OMLX_MODEL=Qwen4-35B-A3B-oQ6e-mtp cargo test --locked --offline --test omlx_live -- --ignored --nocapture
+ALT_AI_OMLX_MODEL=Qwen4-35B-A3B-oQ6e-mtp cargo test --locked --offline --test omlx_live -- --ignored --skip reference_omlx_long_live_transcription --nocapture
 ```
 
 Optional `ALT_AI_OMLX_ENDPOINT` selects another plain HTTP loopback origin. The command also tests default, unset, explicit off, and opt-in thinking against `Qwen4-35B-A3B-oQ6e-mtp`. The P5-M14 live test returned the correct final answer in all four cases and emitted reasoning progress only with explicit opt-in. [P5-M14 verification](../../archive/phases/phase-5/milestone-14-omlx-thinking-overview.md#verification-record)
@@ -90,7 +90,7 @@ With the inference key in `OMLX_API_KEY`, run the short test on macOS:
 cargo test --locked --offline --test omlx_live reference_omlx_live_transcription -- --ignored --exact --nocapture
 ```
 
-The long test, `reference_omlx_long_live_transcription`, takes 31 minutes and needs the server's process ID in `ALT_AI_OMLX_PID`. The general oMLX command above runs every ignored test, including both of these.
+The long test, `reference_omlx_long_live_transcription`, takes 31 minutes and needs the server's process ID in `ALT_AI_OMLX_PID`. Run it by itself, because the server allows one live session per model. The general oMLX command above skips it.
 
 ## Direct image format probes
 

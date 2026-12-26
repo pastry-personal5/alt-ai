@@ -140,7 +140,12 @@ async fn transcribe(
             }
         }
     };
-    tokio::join!(recorder, reader);
+    // Events end with the operation, which can fail before the microphone starts.
+    tokio::pin!(reader);
+    tokio::select! {
+        () = &mut reader => {}
+        () = recorder => reader.await,
+    }
     Ok(operation.result().await.text)
 }
 ```
