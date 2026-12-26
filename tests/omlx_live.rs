@@ -528,3 +528,158 @@ async fn reference_omlx_thinking_budget() {
     }
     assert!(reasoning[1] < reasoning[0], "{reasoning:?}");
 }
+
+const SPEECH_MODEL: &str = "Qwen3-ASR-1.7B-bf16";
+const FOX: &str = "The quick brown fox jumps over the lazy dog.";
+const MEETING: &str = "Please schedule the meeting for Thursday afternoon.";
+const SAMPLE_RATE: usize = 16_000;
+
+/// Speaks a sentence with the macOS synthesizer as 16 kHz mono PCM.
+fn speech(name: &str, text: &str) -> Vec<i16> {
+    let path = std::env::temp_dir().join(format!("alt-ai-{}-{name}.wav", std::process::id()));
+    let status = std::process::Command::new("/usr/bin/say")
+        .args(["-v", "Samantha", "--data-format=LEI16@16000", "-o"])
+        .arg(&path)
+        .arg(text)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let wav = std::fs::read(&path).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    let data = wav.windows(4).position(|tag| tag == b"data").unwrap() + 8;
+    wav[data..]
+        .as_chunks()
+        .0
+        .iter()
+        .map(|sample| i16::from_le_bytes(*sample))
+        .collect()
+}
+
+fn silence(seconds: usize) -> Vec<i16> {
+    vec![0; seconds * SAMPLE_RATE]
+}
+
+/// Sends audio in 100 ms chunks at the speed of a microphone.
+async fn record(audio: &alt_ai::AudioInput, samples: &[i16]) {
+    let mut clock = tokio::time::interval(Duration::from_millis(100));
+    for chunk in samples.chunks(SAMPLE_RATE / 10) {
+        clock.tick().await;
+        audio.send(chunk.to_vec()).await.unwrap();
+    }
+}
+
+/// Resident memory in MiB.
+fn memory(pid: u64) -> u64 {
+    let output = std::process::Command::new("/bin/ps")
+        .args(["-o", "rss=", "-p", &pid.to_string()])
+        .output()
+        .unwrap();
+    let kib: u64 = String::from_utf8(output.stdout)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    kib / 1024
+}
+
+#[tokio::test]
+#[ignore = "requires a caller-managed oMLX server with Qwen3-ASR and macOS speech"]
+async fn reference_omlx_live_transcription() {
+    let client = Client::with_credentials(Arc::new(InferenceKey));
+    let profile = reference_profile(SPEECH_MODEL.into());
+    let (audio, operation) = client
+        .transcribe_live(profile.clone(), Default::default())
+        .await
+        .unwrap();
+    let mut events = operation.events().unwrap();
+    assert_eq!(events.recv().await, Some(Event::Progress));
+    record(&audio, &[speech("fox", FOX), silence(2)].concat()).await;
+    // The recording is still open when the first phrase arrives.
+    let first = tokio::time::timeout(Duration::from_secs(5), events.recv())
+        .await
+        .unwrap();
+    assert_eq!(first, Some(Event::Text(FOX.into())));
+    record(&audio, &speech("meeting", MEETING)).await;
+    audio.finish();
+    let outcome = operation.result().await;
+    assert_eq!(outcome.status, FinalStatus::Completed, "{outcome:?}");
+    assert_eq!(outcome.text, format!("{FOX} {MEETING}"));
+    assert!(outcome.diagnostics.is_empty());
+
+    // Cancel in the middle of a phrase, then start again.
+    let (audio, operation) = client
+        .transcribe_live(profile.clone(), Default::default())
+        .await
+        .unwrap();
+    record(&audio, &speech("cancelled", MEETING)).await;
+    assert_eq!(operation.cancel().await.status, FinalStatus::Uncertain);
+    assert!(audio.send(vec![0]).await.is_err());
+    let mut attempts = 0;
+    let outcome = loop {
+        attempts += 1;
+        let (audio, operation) = client
+            .transcribe_live(profile.clone(), Default::default())
+            .await
+            .unwrap();
+        audio.finish();
+        let outcome = operation.result().await;
+        // The server frees the model once its current decode ends.
+        if outcome.status != FinalStatus::Rejected || attempts == 10 {
+            break outcome;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    };
+    assert_eq!(outcome.status, FinalStatus::Completed, "{outcome:?}");
+    println!("restarted after a cancel on attempt {attempts}");
+}
+
+#[tokio::test]
+#[ignore = "records for 31 minutes on a caller-managed oMLX server with Qwen3-ASR"]
+async fn reference_omlx_long_live_transcription() {
+    let server: u64 = std::env::var("ALT_AI_OMLX_PID")
+        .expect("set ALT_AI_OMLX_PID to the server process")
+        .parse()
+        .unwrap();
+    let client = Client::with_credentials(Arc::new(InferenceKey));
+    let mut profile = reference_profile(SPEECH_MODEL.into());
+    profile.limits.wall_time.default = Duration::from_secs(4 * 3600);
+    profile.limits.wall_time.ceiling = Duration::from_secs(4 * 3600);
+    let (audio, operation) = client
+        .transcribe_live(profile, Default::default())
+        .await
+        .unwrap();
+    let round = [
+        speech("fox", FOX),
+        silence(12),
+        speech("meeting", MEETING),
+        silence(3),
+    ]
+    .concat();
+    let usage = || (memory(std::process::id().into()), memory(server));
+    let started = std::time::Instant::now();
+    let mut rounds = 0;
+    while started.elapsed() < Duration::from_secs(31 * 60) {
+        record(&audio, &round).await;
+        rounds += 1;
+        if rounds == 1 || rounds % 20 == 0 {
+            let (client, server) = usage();
+            let minutes = started.elapsed().as_secs() / 60;
+            println!("minute {minutes}: client {client} MiB, server {server} MiB");
+        }
+    }
+    let finished = std::time::Instant::now();
+    audio.finish();
+    let outcome = operation.result().await;
+    let (client, server) = usage();
+    println!(
+        "{rounds} rounds in {:?}, {:?} from finish to result, client {client} MiB, server {server} MiB",
+        outcome.timings.total,
+        finished.elapsed(),
+    );
+    assert_eq!(outcome.status, FinalStatus::Completed, "{outcome:?}");
+    assert!(outcome.diagnostics.is_empty(), "{outcome:?}");
+    assert!(outcome.timings.total > Duration::from_secs(30 * 60));
+    let heard = [FOX, MEETING].map(|phrase| outcome.text.matches(phrase).count());
+    println!("exact phrases heard: {heard:?} of {rounds}");
+    assert!(heard.iter().all(|heard| heard * 10 >= rounds * 9));
+}
