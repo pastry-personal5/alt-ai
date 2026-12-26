@@ -6,6 +6,14 @@ Records owner decisions and plan changes for Phase 6.
 
 ## Entries
 
+- 2026-12-26 — The project owner approved the P6-M3 plan, including version `6.3.0` and the `Client::transcribe_live` API, and directed that work start. [P6-M3](milestone-03-omlx-live-transcription-overview.md#owner-decisions)
+
+- 2026-12-26 — P6-M3 plan reviewed against the oMLX 0.8.9 source and the alt-ai runtime, at the owner's request. The plan now keeps the API key out of library logs, signals readiness, refuses to queue live audio, separates sent audio from public events, and documents the server's speech thresholds. Runtime support now comes before the WebSocket exchange. [Architecture](milestone-03-omlx-live-transcription-architecture.md)
+
+- 2026-12-26 — The project owner added oMLX file transcription as the milestone after P6-M3, which reverses the earlier decision to drop it. Detailed planning waits. [P6-M4](phase-6.md#p6-m4-omlx-file-transcription)
+
+- 2026-12-26 — The project owner requested P6-M3 for live microphone transcription on oMLX and dropped file streaming. The owner approved adding a dependency, chose `mlx-community/Qwen3-ASR-1.7B-bf16` as the first model, and accepted text after each speech pause. Sessions usually last over 30 minutes, and applications convert their own audio. The version target and API shape await confirmation. [P6-M3](milestone-03-omlx-live-transcription-overview.md#owner-decisions)
+
 - 2026-12-25 — The project owner directed the `6.2.0` release, which ships P6-M2. Phase 6 stays `Active`. [Release notes](../releases/v6.2.0.md)
 
 - 2026-12-25 — The project owner kept the warm-up limit for models listed only by an alias, so warm-up runs the same model-list check as chat. P6-M2 is `Done` again, and Phase 6 stays `Active`. [Owner decisions](milestone-02-omlx-app-readiness-overview.md#owner-decisions)

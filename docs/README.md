@@ -49,6 +49,7 @@ Find current support, architecture, and implementation plans here. See [AGENTS.m
 | [P5-M1 HEIF image input architecture](archive/milestone-01-heif-image-input-architecture.md) | Delivery options, runtime admission, capability inspection, and verification. |
 | [P5-M1 image format findings](archive/phases/phase-5/milestone-01-heif-image-input-findings.md) | JPEG, HEIF, and HEIC disposition and qualification evidence by backend. |
 | [oMLX features and connections](research/omlx-features-and-connections.md) | Versioned P5-M2 research snapshot and connector implications. |
+| [oMLX speech transcription](research/omlx-speech-transcription.md) | Transcription routes in oMLX 0.8.9, streaming behavior, and alt-ai gaps. |
 | [P5-M2 oMLX connector overview](archive/milestone-02-omlx-connector-overview.md) | Local endpoint, connector scope, and completion checklist. |
 | [P5-M2 oMLX connector architecture](archive/milestone-02-omlx-connector-architecture.md) | Model discovery, chat protocol, admission, and qualification. |
 | [P5-M4 oMLX image input overview](archive/phases/phase-5/milestone-04-omlx-image-input-overview.md) | Qualified oMLX image formats, layout, and completion checklist. |
@@ -74,6 +75,9 @@ Find current support, architecture, and implementation plans here. See [AGENTS.m
 | [P6-M2 oMLX application readiness overview](phase-6/milestone-02-omlx-app-readiness-overview.md) | Findings, scope, owner decisions, and completion checklist. |
 | [P6-M2 oMLX application readiness architecture](phase-6/milestone-02-omlx-app-readiness-architecture.md) | Control replies, diagnostics, generation settings, warm-up, and buddi handoff. |
 | [P6-M2 oMLX application readiness execution plan](phase-6/milestone-02-omlx-app-readiness-execution-plan.md) | Ordered test-first tasks and stop conditions. |
+| [P6-M3 oMLX live transcription overview](phase-6/milestone-03-omlx-live-transcription-overview.md) | Scope, owner decisions, and completion checklist. |
+| [P6-M3 oMLX live transcription architecture](phase-6/milestone-03-omlx-live-transcription-architecture.md) | Public API, WebSocket exchange, long sessions, and outcomes. |
+| [P6-M3 oMLX live transcription execution plan](phase-6/milestone-03-omlx-live-transcription-execution-plan.md) | Server probe, ordered test-first tasks, and live checks. |
 | [Development process](development-process.md) | Phase and milestone status, plan formats, and completion criteria. |
 | [Contribution guide](contribution-guide.md) | Rust setup, Cargo validation, and commit conventions. |
 

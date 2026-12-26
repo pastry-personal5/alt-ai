@@ -8,6 +8,7 @@ Phase 6 adds per-request controls across backends and prepares connectors for th
 
 - Applications can select a model's supported reasoning settings per request, including Off where supported.
 - Applications can move local Ollama caption and script requests to oMLX with their temperature, output limit, warm-up, and error reporting intact.
+- Applications can stream microphone audio to an oMLX speech model and receive its text during the session.
 - Complete the approved milestones and meet the defined exit criteria under the [definition of done](../development-process.md#definition-of-done).
 - Keep Phase 6 `Active` when P6-M1 and P6-M2 are both done. Finishing every listed milestone doesn't close the phase.
 - Obtain explicit project owner approval to close Phase 6 and record that decision in the [Phase 6 changelog](changelog.md) before marking the phase `Done` here or in the [roadmap](../roadmap.md).
@@ -25,3 +26,15 @@ Expose per-request reasoning controls across backends. See the [overview](milest
 Status: Done
 
 Prepare the oMLX connector for applications moving from local Ollama. The [owner decisions](milestone-02-omlx-app-readiness-overview.md#owner-decisions) are recorded, and the live cold-load test is exempted. See the [overview](milestone-02-omlx-app-readiness-overview.md), [architecture](milestone-02-omlx-app-readiness-architecture.md), and [execution plan](milestone-02-omlx-app-readiness-execution-plan.md).
+
+### P6-M3 oMLX live transcription
+
+Status: Active
+
+Stream microphone audio to oMLX and receive text while the person is speaking. See the [overview](milestone-03-omlx-live-transcription-overview.md), [architecture](milestone-03-omlx-live-transcription-architecture.md), and [execution plan](milestone-03-omlx-live-transcription-execution-plan.md).
+
+### P6-M4 oMLX file transcription
+
+Status: Planned
+
+Transcribe a complete audio file through oMLX, with streamed text. This is a note only: plan it after P6-M3. Start from the [file streaming findings](../research/omlx-speech-transcription.md#file-streaming).

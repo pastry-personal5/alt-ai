@@ -1,0 +1,56 @@
+# P6-M3 oMLX live transcription
+
+Status: Active
+
+Let an application stream microphone audio to oMLX and receive text while the person is still speaking. Sessions can run for hours. This milestone adds one new client method and a WebSocket exchange.
+
+## Why
+
+alt-ai 6.2.0 has no speech transcription API. oMLX 0.8.9 serves live transcription at `/v1/audio/transcriptions/realtime`. The [research](../research/omlx-speech-transcription.md) records its behavior.
+
+## Scope
+
+**In:** live transcription on `ConnectorConfig::Omlx` over literal loopback, for models that the catalog lists as `audio_stt`. Offline fixtures, live checks, and user documentation.
+
+**Out, with the reason:**
+
+- **File transcription.** Moved to [P6-M4](phase-6.md#p6-m4-omlx-file-transcription).
+- **Microphone capture and resampling.** The application supplies 16 kHz mono 16-bit PCM.
+- **Whisper and other models.** Only Qwen3-ASR is qualified here. Others might work through the same route.
+- **Reconnecting.** A lost connection ends the operation. The application decides whether to start another.
+- **Prompt, word timestamps, and speaker labels.** The live route has none of them.
+
+## Owner decisions
+
+Decided by the project owner on 2026-12-26.
+
+1. **Input.** Live microphone first. File transcription follows in P6-M4.
+2. **Dependency.** Adding one is approved. The plan uses `tokio-tungstenite`. [Details](milestone-03-omlx-live-transcription-architecture.md#dependencies)
+3. **Reference model.** `mlx-community/Qwen3-ASR-1.7B-bf16` first. oMLX lists it as `Qwen3-ASR-1.7B-bf16`.
+4. **Text timing.** Text after each speech pause is good enough.
+5. **Session length.** Sessions usually last over 30 minutes.
+6. **Audio conversion.** The application converts its audio.
+7. **Version target.** `6.3.0`. The API additions are source-compatible.
+8. **API shape.** `Client::transcribe_live`, described in the [architecture](milestone-03-omlx-live-transcription-architecture.md#public-api).
+
+## Completion checklist
+
+- [x] The owner decisions above are recorded in the [changelog](changelog.md).
+- [ ] A live probe confirms the message sequence, pause timing, speech thresholds, and disconnect behavior on the installed server.
+- [ ] Text reaches `Event::Text` after a pause, before the application finishes the recording.
+- [ ] `finish` returns `Completed` with all text the server returned, including the segment it decodes after `finish`.
+- [ ] The first `Event::Progress` marks the server as ready, and sent audio publishes no events. More than 128 phrases with no event reader cause no `EventOverflow` within `event_bytes`.
+- [ ] A lost connection or missing `transcript.done` never returns `Completed`, and text already received is kept.
+- [ ] Silence longer than `no_progress` doesn't end a session while audio is still being sent.
+- [ ] A full audio buffer makes `send` wait. No accepted audio is dropped during a healthy session.
+- [ ] Cancelling, or dropping the audio input without `finish`, closes the connection. The server accepts a new session once its current load or decode finishes.
+- [ ] A profile with no free slot returns `Error::QueueFull` instead of queueing live audio.
+- [ ] The connection answers server pings while loading, during silence, while a write is blocked, and after `finish`.
+- [ ] A busy model, a rejected key, and an unsupported model each fail without sending audio.
+- [ ] Chat requests and `Client::list_models` still exclude speech models.
+- [ ] The API key appears in no log record at any level, including the WebSocket library's. alt-ai's own logs and `Debug` output contain no audio or transcript, and the user guide warns about the library's trace logs.
+- [ ] A live session longer than 30 minutes completes on the reference model, with the time from `finish` to the result and the memory use of both processes recorded.
+- [ ] The user guide, troubleshooting guide, support matrix, and product scope match the code.
+- [ ] The standard Cargo gate passes.
+
+See the [architecture](milestone-03-omlx-live-transcription-architecture.md) and [execution plan](milestone-03-omlx-live-transcription-execution-plan.md).
