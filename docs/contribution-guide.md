@@ -34,6 +34,21 @@ The default suite uses offline fixtures, including loopback HTTP servers. Live t
 
 Where possible, run live tests with GPT-5.6-Luna or Sonnet 4.6. Use the one the connector can serve, such as GPT-5.6-Luna for Codex and Sonnet 4.6 for Claude Code. If a connector can serve neither, record the model you used in the test's evidence.
 
+### oMLX key
+
+On the reference system, the oMLX inference key is in `config/global_config.yaml` under `config.ai_backend.omlx.api_key`. Git ignores `config/`. The project owner approved using this key, including by coding agents, when a test needs a direct oMLX connection.
+
+Load it only for the command that needs it:
+
+```sh
+OMLX_API_KEY="$(sed -nE 's/^ *api_key: *"?([^" ]+)"? *$/\1/p' config/global_config.yaml)" \
+  cargo test --test omlx_live -- --ignored
+```
+
+The command expects exactly one `api_key` in the file. Adjust it if you add another.
+
+Never print the key, commit it, put it in a command argument, or copy it into docs, fixtures, or logs. Send it only to the loopback oMLX server. Don't read keys from oMLX's own settings files.
+
 ## Adding a connector
 
 The built-in registry supplies the connectors used by `Client::new()` and `Client::with_credentials()`. The [test-only Echo connector](../src/connector/echo/mod.rs) exercises that path with one-shot and streaming requests.
