@@ -6,6 +6,8 @@ Records owner decisions and plan changes for Phase 6.
 
 ## Entries
 
+- 2026-12-26 — P6-M3 is `Done`. Phase 6 stays `Active`, and releasing `6.3.0` awaits the owner's direction. [Verification record](milestone-03-omlx-live-transcription-overview.md#verification-record)
+
 - 2026-12-26 — The project owner approved the P6-M3 plan, including version `6.3.0` and the `Client::transcribe_live` API, and directed that work start. [P6-M3](milestone-03-omlx-live-transcription-overview.md#owner-decisions)
 
 - 2026-12-26 — P6-M3 plan reviewed against the oMLX 0.8.9 source and the alt-ai runtime, at the owner's request. The plan now keeps the API key out of library logs, signals readiness, refuses to queue live audio, separates sent audio from public events, and documents the server's speech thresholds. Runtime support now comes before the WebSocket exchange. [Architecture](milestone-03-omlx-live-transcription-architecture.md)

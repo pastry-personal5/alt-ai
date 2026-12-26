@@ -98,6 +98,68 @@ Health, version, model-list, and load replies have a fixed 1 MiB limit. `Limits:
 
 The public connector qualifies text on oMLX 0.8.5 and later `0.x` releases. It checks the serving version and selected model and disables tool use before sending chat. Image input is qualified from oMLX 0.8.5 within the same major version, with `Qwen4-35B-A3B-oQ6e-mtp` listed as `vlm`. Send one user message with a text part followed by one image built with `Part::png`, `Part::jpeg`, `Part::webp`, or `Part::heif`. `Part::heif` accepts only AV1 files with the `avif` brand; HEVC HEIC is rejected. Other models, versions, and layouts return `Error::CapabilityUnavailable`. One-shot `OutputMode::JsonSchema` is qualified on the same version and model, text only. The server constrains the reply to the schema, and alt-ai still validates it into `Outcome::structured`. A schema with an image returns `Error::CapabilityCombinationUnavailable`. A cancelled HTTP exchange can leave the provider outcome uncertain. [oMLX evidence and opt-in command](phase-1/evidence/README.md#omlx-reference-verification)
 
+## Transcribe live audio with oMLX
+
+`Client::transcribe_live` turns microphone audio into text while the person is speaking. It needs oMLX 0.8.9 or a later `0.x` release and a speech model. It's qualified with `Qwen3-ASR-1.7B-bf16`.
+
+Your application records the audio and converts it to 16 kHz mono 16-bit samples.
+
+```rust,no_run
+use alt_ai::{Client, Error, Event, LiveTranscriptionOptions, Profile};
+use std::time::Duration;
+use tokio::sync::mpsc;
+
+async fn transcribe(
+    client: &Client,
+    mut profile: Profile,
+    mut microphone: mpsc::Receiver<Vec<i16>>,
+) -> Result<String, Error> {
+    // The defaults stop a session after 5 minutes.
+    profile.limits.wall_time.default = Duration::from_secs(4 * 3600);
+    profile.limits.wall_time.ceiling = Duration::from_secs(4 * 3600);
+    profile.limits.no_progress = Duration::from_secs(300);
+
+    let (audio, operation) = client
+        .transcribe_live(profile, LiveTranscriptionOptions::default())
+        .await?;
+    let mut events = operation.events().expect("first claim");
+    let recorder = async {
+        while let Some(samples) = microphone.recv().await {
+            if audio.send(samples).await.is_err() {
+                return;
+            }
+        }
+        audio.finish();
+    };
+    let reader = async {
+        while let Some(event) = events.recv().await {
+            match event {
+                Event::Progress => println!("ready, start speaking"),
+                Event::Text(text) => print!("{text}"),
+                _ => {}
+            }
+        }
+    };
+    tokio::join!(recorder, reader);
+    Ok(operation.result().await.text)
+}
+```
+
+Check `Outcome::status` before you treat the text as complete.
+
+- **Model.** Set the profile's model to the exact ID in oMLX's `/v1/models`, without the `mlx-community/` prefix. `Client::list_models`, `check`, and `capabilities` cover chat only, so they leave out speech models or report them as unavailable.
+- **Start.** The first `Event::Progress` means that the server has loaded the model. Start recording then, or buffer the audio yourself. `AudioInput::send` takes up to one second at a time and waits while 16 chunks are buffered. An audio callback can't wait, so pass its samples to an async task through a channel.
+- **When text arrives.** Qwen3-ASR returns text after about 0.7 seconds of quiet, or after 30 seconds of continuous sound. Steady background noise hides the pauses and delays the text.
+- **Silence.** Keep sending audio while nobody speaks. The server measures pauses in the audio it receives, and the operation ends after `Limits::no_progress` without any.
+- **Input level.** The server ignores sound below about -40 dBFS and isolated sounds shorter than 0.3 seconds. A quiet microphone can produce `Completed` with missing or empty text, and alt-ai can't detect that.
+- **Language.** Omit `LiveTranscriptionOptions::language` for automatic detection. Otherwise use an ISO code or English name, such as `ko` or `Korean`. The server doesn't reject an unknown language.
+- **End.** `AudioInput::finish` transcribes the remaining audio. Dropping the input without it cancels the operation, which ends as `Uncertain` and keeps the text received so far.
+- **One session per model.** A second session on the same model ends as `Rejected` with `ProviderReplyError`. After a cancel, the model stays busy until its current decode ends, so retry a few times with a short delay. `Error::QueueFull` means that the profile or endpoint has no free slot.
+- **Long sessions.** A session holds one of the profile's active slots until it ends. The final message repeats the whole transcript, so `Limits::record_bytes` limits its size to about 1 MiB by default.
+- **Logging.** The WebSocket library writes audio and transcripts to trace-level log records. Keep the `tungstenite` log target at `info` or higher. The API key isn't logged.
+
+[Live evidence](phase-1/evidence/README.md#omlx-live-transcription)
+
 ## Run an Ollama request
 
 Have an Ollama endpoint running and make the selected model available on it. This example assumes a local endpoint on port 11434. Adjust the endpoint and model to match your installation.
@@ -369,6 +431,10 @@ Use `Client::check`, [`Client::capabilities`](#inspect-before-sending) and the [
 
 ## API migration
 
+### To 6.3.0
+
+Existing Rust code remains source-compatible. `Client::transcribe_live` and `Error::AudioInputClosed` are new.
+
 ### To 6.2.0
 
 Existing Rust code remains source-compatible. These oMLX results changed:
@@ -519,6 +585,7 @@ fn connector_label(id: ConnectorId) -> &'static str {
 - **Claude Code `managed_tools` opt-in.** When enabled, Claude Code's managed policy controls tools, permissions, and hooks. An empty alt-ai `allowed_tools` set in this mode places no additional limit on Claude's tools. The effective Claude policy may permit reads and writes outside the workspace, network access, and commands or hooks running with the launching account's access. Tool or hook activity can disclose data or change files before an operation completes. Cancellation cannot undo those effects. Enable this mode only with trusted Claude settings and hooks. Keep the default tools-off profile for untrusted inputs, or use an isolated, low-privilege account if the workload requires tools. `prompt_commands` additionally lets prompt text pull in files through `@` mentions and run slash commands. [P1-M14](phase-1/milestone-14-claude-managed-tools-overview.md).
 - **Codex read-only access can disclose data.** The filesystem helper can read files in the workspace and explicitly listed folders and send their contents to the model service. Keep these roots narrow. Avoid exposing your home directory, `/`, login files, or secrets. Web queries can also reveal private content even in cached mode. Keep search off for profiles that can read private files. MCP resource reads may occur without corresponding tool events.
 - **Prompts, file contents, tool results, and model output are untrusted.** Indirect prompt injection can steer a model toward reading or disclosing data it can access. Validate output before your application acts on it. Cancellation or a tool-policy violation can leave effects that already occurred.
+- **WebSocket trace logs contain private speech.** During live transcription, the `tungstenite` log target writes audio and transcripts at trace level. Keep it at `info` or higher.
 - **Keep private data out of support logs.** Log statuses, diagnostic names, and timings. Review any shared profile details, paths, output, and raw provider logs for secrets and user content. Use synthetic prompts and files to reproduce issues.
 
 For setup failures, policy errors, and incomplete results, see the [troubleshooting guide](troubleshooting-guide.md).

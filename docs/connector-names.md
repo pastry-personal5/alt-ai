@@ -11,7 +11,7 @@ This reference lists the built-in connectors and the Rust identifiers used to co
 | Claude Code print mode | `ConnectorId::ClaudePrint` | `ConnectorConfig::Claude` | Print-mode JSON stream |
 | Codex App Server | `ConnectorId::CodexAppServer` | `ConnectorConfig::Codex` | App Server over stdio |
 | Ollama native chat | `ConnectorId::OllamaChat` | `ConnectorConfig::Ollama`, `ConnectorConfig::OllamaLocal` | HTTP `POST /api/chat` |
-| oMLX Chat Completions | `ConnectorId::OmlxChat` | `ConnectorConfig::Omlx` | Loopback HTTP `POST /v1/chat/completions` |
+| oMLX Chat Completions | `ConnectorId::OmlxChat` | `ConnectorConfig::Omlx` | Loopback HTTP `POST /v1/chat/completions`, and WebSocket `/v1/audio/transcriptions/realtime` for live transcription |
 
 Call `ConnectorConfig::connector()` to get the typed connector identity. The Qwen Code configurations select distinct connectors. Both Ollama configurations select `ConnectorId::OllamaChat`, including the local-only configuration. [Connector ID definitions](../src/api/request.rs) · [Configuration mapping](../src/api/profile.rs)
 

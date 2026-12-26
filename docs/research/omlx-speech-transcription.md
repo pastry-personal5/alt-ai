@@ -2,7 +2,7 @@
 
 Status: Active
 
-alt-ai 6.2.0 has no speech transcription API. The oMLX server already offers one, including streamed text, and its text fits the existing `Operation` and `Event::Text` contract. This snapshot is dated 2026-12-26 and comes from reading the installed oMLX 0.8.9 source. No live transcription was run.
+alt-ai 6.2.0 has no speech transcription API. The oMLX server already offers one, including streamed text, and its text fits the existing `Operation` and `Event::Text` contract. This snapshot is dated 2026-12-26 and comes from reading the installed oMLX 0.8.9 source. A live probe on the same day confirmed the realtime route.
 
 ## What oMLX 0.8.9 offers
 
@@ -66,9 +66,30 @@ When text arrives depends on the model:
 | Whisper | About every second, after the first two seconds |
 | Voxtral Realtime | As the model decodes |
 
-It needs three things alt-ai lacks: a WebSocket dependency, a public way to push audio into a running operation, and backpressure rules. The server also allows one realtime session per loaded model. OpenAPI does not list the route.
+It needed three things alt-ai lacked: a WebSocket dependency, a public way to push audio into a running operation, and backpressure rules. The server also allows one realtime session per loaded model. OpenAPI does not list the route.
+
+### Probe results
+
+Run on 2026-12-26 against oMLX 0.8.9 with `Qwen3-ASR-1.7B-bf16` and synthetic English speech sent at real-time speed.
+
+| Case | Result |
+|---|---|
+| First session | `ready` after 0.49 seconds. Later sessions were ready within 0.01 seconds. |
+| A phrase followed by a pause | Text about 0.65 seconds after the phrase ended |
+| Speech still pending at `stop` | Remaining text and `transcript.done` after 0.16 seconds |
+| Speech at RMS 0.005 | Empty transcript, normal end |
+| "Yes" on its own (0.65 seconds) | Transcribed |
+| Speech over steady noise at RMS 0.02 | Both phrases transcribed, but only after `stop` |
+| Two minutes of silence, then speech | Transcribed |
+| Language `auto` and `en` | Both transcribed the English phrase correctly |
+| Bad key, chat model, or second session | `error`, then close code 1008. The busy message includes the model's local path. |
+| Disconnect with audio pending, then a new session | Accepted on the first try |
+
+The probe didn't measure a cold load from disk or a word shorter than 0.3 seconds.
 
 ## Gaps in alt-ai
+
+These apply to alt-ai 6.2.0, before P6-M3.
 
 | Area | Current state |
 |---|---|
@@ -84,7 +105,7 @@ On 2026-12-26 the project owner chose live microphone transcription first, in [P
 
 ## Not verified
 
-- Live behavior, latency, and accuracy. No transcription was run.
+- File transcription behavior, latency, and accuracy.
 - Which models outside Whisper and Qwen3-ASR stream natively from a file.
 
 On 2026-12-26 the reference server's catalog listed `Qwen3-ASR-1.7B-bf16`, `Qwen3-ASR-1.7B-8bit`, and `whisper-large-v3-turbo-asr-fp16` as `audio_stt`.

@@ -28,6 +28,12 @@ Start with `client.check(&profile).await`. Read the stages separately. `Unknown`
 - For `ToolUnavailable` or `Unsupported(ProviderVersion)`, check that the server advertises oMLX 0.8.5 or a later `0.x` version in `GET /openapi.json`. `ModelMismatch` means oMLX reported an unexpected serving model. [Reference verification](phase-1/evidence/README.md#omlx-reference-verification)
 - `ConnectionFailed` means nothing accepted the connection, so check that the server is running. `InvalidProtocol` means the reply wasn't a valid oMLX reply, so check whether another program uses the port. `HttpStatus` gives the server's own error code. `WireLimit` before any text means that a version or model-list reply exceeded the fixed 1 MiB limit.
 - For a failed warm-up, `HttpStatus(404)` usually means that the ID is an alias. Use the model's own ID if `Client::list_models` shows it. If the list shows only the alias, the own ID returns `ModelUnavailable`, so remove the alias on the server or skip the warm-up. `HttpStatus(405)` means that the ID contains `/`. `HttpStatus(409)` means that the model is loading, busy, or unavailable, and `HttpStatus(507)` that the server lacks memory for it.
+- For [live transcription](user-guide.md#transcribe-live-audio-with-omlx), check these first:
+  - `ModelUnavailable` means that `/v1/models` doesn't list the exact ID as `audio_stt`. `ToolUnavailable` means that the server is older than 0.8.9.
+  - `Rejected` with `ProviderReplyError` usually means that the model already has a live session or couldn't be loaded. After a cancel, wait briefly and retry. The server log has the cause.
+  - `NoProgressDeadline` means that the model took too long to load, the application stopped sending audio, or the last decode was too slow. `WallDeadline` means that the session reached its time limit, 5 minutes by default.
+  - `Completed` with missing or empty text usually means that the input level is too low.
+  - `Uncertain` without a diagnostic means that the operation was cancelled or the `AudioInput` was dropped without `finish`.
 - If provisional text arrives and the final result is `Uncertain`, check whether the server sent a valid finish reason, `[DONE]`, and a clean end to the HTTP response.
 
 ### Inspection answers

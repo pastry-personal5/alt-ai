@@ -29,7 +29,7 @@ Prepare the oMLX connector for applications moving from local Ollama. The [owner
 
 ### P6-M3 oMLX live transcription
 
-Status: Active
+Status: Done
 
 Stream microphone audio to oMLX and receive text while the person is speaking. See the [overview](milestone-03-omlx-live-transcription-overview.md), [architecture](milestone-03-omlx-live-transcription-architecture.md), and [execution plan](milestone-03-omlx-live-transcription-execution-plan.md).
 

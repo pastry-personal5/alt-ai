@@ -10,7 +10,7 @@ See [P1-M8 release qualification](../milestone-08-release-qualification-overview
 
 | Provider | Connector protocol | Baseline qualification | Cancellation |
 |---|---|---|---|
-| [oMLX](#omlx-reference-verification) | Chat Completions over loopback HTTP | oMLX `0.8.5` at port 8196 with `Qwen4-35B-A3B-oQ6e-mtp`. Authenticated discovery, text with caller history, and provisional streaming with tools disabled. | Local abort. Provider outcome remains uncertain without a terminal. |
+| [oMLX](#omlx-reference-verification) | Chat Completions over loopback HTTP | oMLX `0.8.5` at port 8196 with `Qwen4-35B-A3B-oQ6e-mtp`. Authenticated discovery, text with caller history, and provisional streaming with tools disabled. [Live transcription](#omlx-live-transcription) on `0.8.9` with `Qwen3-ASR-1.7B-bf16`. | Local abort. Provider outcome remains uncertain without a terminal. |
 | [Ollama](ollama.md#p1-m4-connector-verification) | Native HTTP chat | Ollama `0.40.3`, reference loopback endpoint, `qwen3.6:35b-a3b`. Readiness, one-shot text, and streaming. | Local abort. Provider outcome remains uncertain without a terminal. |
 | [Codex](codex.md#p1-m6-connector-qualification) | App Server over stdio | Codex `0.172.0` with `gpt-5.6-luna`. Readiness, one-shot text, streaming, cached web search, and opt-in read-only filesystem MCP. | Provider-confirmed in the live checks. |
 | [Claude Code](claude-code.md#p1-m14-managed-tools-qualification) | Print-mode stream JSON | Claude Code `2.1.334` with `claude-sonnet-4-6`. Readiness, one-shot text, and streaming with tools off. | Provider-confirmed in the live text check. |
@@ -79,6 +79,18 @@ On 2026-12-25 all nine live tests passed at least once on oMLX `0.8.9` with `Qwe
 - **Application workload.** With `wire_bytes` of 1 MiB, a JPEG caption took 0.36 seconds (4 output tokens) and a Korean two-speaker script with a JSON Schema took 0.83 seconds (82 output tokens). The caption prompt asked for Korean, but the model answered in Chinese and called the red circle the Japanese flag. The test checks completion, not language or accuracy.
 
 On 2026-12-17 the reference oMLX server had these custom size settings: `max_image_upload_size` 50MB, `max_image_side_length` 8192, `max_request_body_size` 512MB, and `max_audio_upload_size` 100MB. These are server settings and alt-ai did not test them at their limits. At the default 4 MiB `Limits::request_bytes`, alt-ai rejects any image above about 3 MiB before oMLX can apply its own limits. With these settings, a 5712×3213 lossy WebP photo (873 KB, converted from an iPhone HEIC without resizing) was accepted and described correctly through the public client. Images above 8192 pixels on a side are not covered by tests. [Image size](../../user-guide.md#optional-capabilities)
+
+### oMLX live transcription
+
+On 2026-12-26 `Client::transcribe_live` passed on oMLX `0.8.9` with `Qwen3-ASR-1.7B-bf16`, listed as `audio_stt`. The tests send synthetic English speech at real-time speed. A 31-minute session transcribed all 186 phrases exactly. Real microphones and other languages weren't tested. [Results](../../phase-6/milestone-03-omlx-live-transcription-overview.md#verification-record) · [Live tests](../../../tests/omlx_live.rs)
+
+With the inference key in `OMLX_API_KEY`, run the short test on macOS:
+
+```sh
+cargo test --locked --offline --test omlx_live reference_omlx_live_transcription -- --ignored --exact --nocapture
+```
+
+The long test, `reference_omlx_long_live_transcription`, takes 31 minutes and needs the server's process ID in `ALT_AI_OMLX_PID`. The general oMLX command above runs every ignored test, including both of these.
 
 ## Direct image format probes
 

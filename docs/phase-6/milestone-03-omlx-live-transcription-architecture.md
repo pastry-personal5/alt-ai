@@ -1,6 +1,6 @@
 # P6-M3 oMLX live transcription architecture
 
-Status: Active
+Status: Done
 
 Add a push-audio input beside the existing `Operation` and reuse its events, result, cancellation, and deadlines. The [overview](milestone-03-omlx-live-transcription-overview.md) has the scope and owner decisions.
 
@@ -42,7 +42,7 @@ Invalid chunk sizes, an invalid language, and a profile that isn't oMLX return `
 |---|---|
 | `Cargo.toml` | The [dependencies](#dependencies) below |
 | `src/live.rs` (new), `src/lib.rs` | `AudioInput` and `LiveTranscriptionOptions` |
-| `src/client.rs`, `src/runtime/mod.rs` | `transcribe_live`, submission without queueing |
+| `src/client.rs`, `src/runtime/mod.rs` | `transcribe_live`, and submission without queueing |
 | `src/api/error.rs` | `Error::AudioInputClosed` |
 | `src/runtime/request.rs` | Validation that allows no messages for live audio |
 | `src/connector.rs` | Optional audio receiver on `Turn`, and a record kind for sent audio |
@@ -137,7 +137,8 @@ oMLX runs one live session per loaded model. After a cancel or disconnect, it fr
 |---|---|
 | `tokio-tungstenite` 0.30 | WebSocket client. MIT. Default features off, `handshake` on, so no TLS. |
 | `futures-util` 0.3 | `Sink` and `Stream` support for the socket. Already in the lockfile. |
-| `tokio` | Add the `net` feature, now enabled only for tests. |
+| `tokio` | Adds the `net` feature, previously enabled only for tests. |
+| `log` 0.4 | Test-only. Captures the WebSocket library's records. |
 
 Connect a `TcpStream` directly and pass it to `client_async_with_config`. That keeps the no-proxy, no-redirect behavior of the HTTP client. Recheck licenses in the lockfile diff.
 
@@ -145,6 +146,6 @@ Connect a `TcpStream` directly and pass it to `client_async_with_config`. That k
 
 This route takes the API key inside the `start` message instead of a header. `tungstenite` logs every frame it sends or receives at trace level through the `log` crate, including the content.
 
-- **API key.** Don't send `start` through the library's message API. Build a masked text `Frame`, encode it with `Frame::format`, which doesn't log, and write the bytes to the stream from `get_mut()`. Do this right after the handshake, before any other write. Keep the encoded bytes and write position in the exchange, so a dropped `next()` can't truncate the frame.
+- **API key.** Don't send `start` through the library's message API. Build a masked text `Frame`, encode it with `Frame::format`, which doesn't log, and write the bytes to the stream from `get_mut()`. Do this right after the handshake, before any other write. The exchange owns the future that connects and writes, so a dropped `next()` can't truncate the frame.
 - **Audio and transcript.** The library's trace records still contain them. alt-ai can't turn that off without changing the whole application's logging. The user guide must tell applications to keep the `tungstenite` log target at `info` or higher.
 - **alt-ai itself.** Its records, errors, and `Debug` output for `AudioInput` and the options contain no audio, transcript, or key.

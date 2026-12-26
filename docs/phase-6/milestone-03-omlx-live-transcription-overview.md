@@ -1,6 +1,6 @@
 # P6-M3 oMLX live transcription
 
-Status: Active
+Status: Done
 
 Let an application stream microphone audio to oMLX and receive text while the person is still speaking. Sessions can run for hours. This milestone adds one new client method and a WebSocket exchange.
 
@@ -36,21 +36,33 @@ Decided by the project owner on 2026-12-26.
 ## Completion checklist
 
 - [x] The owner decisions above are recorded in the [changelog](changelog.md).
-- [ ] A live probe confirms the message sequence, pause timing, speech thresholds, and disconnect behavior on the installed server.
-- [ ] Text reaches `Event::Text` after a pause, before the application finishes the recording.
-- [ ] `finish` returns `Completed` with all text the server returned, including the segment it decodes after `finish`.
-- [ ] The first `Event::Progress` marks the server as ready, and sent audio publishes no events. More than 128 phrases with no event reader cause no `EventOverflow` within `event_bytes`.
-- [ ] A lost connection or missing `transcript.done` never returns `Completed`, and text already received is kept.
-- [ ] Silence longer than `no_progress` doesn't end a session while audio is still being sent.
-- [ ] A full audio buffer makes `send` wait. No accepted audio is dropped during a healthy session.
-- [ ] Cancelling, or dropping the audio input without `finish`, closes the connection. The server accepts a new session once its current load or decode finishes.
-- [ ] A profile with no free slot returns `Error::QueueFull` instead of queueing live audio.
-- [ ] The connection answers server pings while loading, during silence, while a write is blocked, and after `finish`.
-- [ ] A busy model, a rejected key, and an unsupported model each fail without sending audio.
-- [ ] Chat requests and `Client::list_models` still exclude speech models.
-- [ ] The API key appears in no log record at any level, including the WebSocket library's. alt-ai's own logs and `Debug` output contain no audio or transcript, and the user guide warns about the library's trace logs.
-- [ ] A live session longer than 30 minutes completes on the reference model, with the time from `finish` to the result and the memory use of both processes recorded.
-- [ ] The user guide, troubleshooting guide, support matrix, and product scope match the code.
-- [ ] The standard Cargo gate passes.
+- [x] A live probe confirms the message sequence, pause timing, speech thresholds, and disconnect behavior on the installed server.
+- [x] Text reaches `Event::Text` after a pause, before the application finishes the recording.
+- [x] `finish` returns `Completed` with all text the server returned, including the segment it decodes after `finish`.
+- [x] The first `Event::Progress` marks the server as ready, and sent audio publishes no events. More than 128 phrases with no event reader cause no `EventOverflow` within `event_bytes`.
+- [x] A lost connection or missing `transcript.done` never returns `Completed`, and text already received is kept.
+- [x] Silence longer than `no_progress` doesn't end a session while audio is still being sent.
+- [x] A full audio buffer makes `send` wait. No accepted audio is dropped during a healthy session.
+- [x] Cancelling, or dropping the audio input without `finish`, closes the connection. The server accepts a new session once its current load or decode finishes.
+- [x] A profile with no free slot returns `Error::QueueFull` instead of queueing live audio.
+- [x] The connection answers server pings while loading, during silence, while a write is blocked, and after `finish`.
+- [x] A busy model, a rejected key, and an unsupported model each fail without sending audio.
+- [x] Chat requests and `Client::list_models` still exclude speech models.
+- [x] The API key appears in no log record at any level, including the WebSocket library's. alt-ai's own logs and `Debug` output contain no audio or transcript, and the user guide warns about the library's trace logs.
+- [x] A live session longer than 30 minutes completes on the reference model, with the time from `finish` to the result and the memory use of both processes recorded.
+- [x] The user guide, troubleshooting guide, support matrix, and product scope match the code.
+- [x] The standard Cargo gate passes.
+
+## Verification record
+
+Recorded on 2026-12-26 with oMLX 0.8.9 and `Qwen3-ASR-1.7B-bf16`.
+
+- **Server probe.** Message sequence, timing, thresholds, and disconnects are in the [research](../research/omlx-speech-transcription.md#probe-results).
+- **Offline.** The [WebSocket fixtures](../../src/connector/omlx/tests/live.rs) and [runtime tests](../../src/runtime/tests/live.rs) cover the outcomes tables, pings, blocked writes, buffering, limits, and the key check on library logs.
+- **Short live test.** Passed in three of three runs. The first phrase arrived while the recording was open, speech pending at `finish` was transcribed, and a new session started on the first try after a cancel.
+- **Long live test.** One 31-minute session completed. All 186 phrases were transcribed exactly. The result arrived 7 ms after `finish`, with no speech left to decode. Client memory was 13 MiB in the first minute and 8 MiB at the end. Server memory was 32,867 MiB and 32,858 MiB, including its other loaded models.
+- **Gate.** Formatting, Clippy, and all 297 offline tests pass.
+
+Not tested: a real microphone, natural or non-English speech, a cold model load from disk, and sessions longer than 31 minutes.
 
 See the [architecture](milestone-03-omlx-live-transcription-architecture.md) and [execution plan](milestone-03-omlx-live-transcription-execution-plan.md).
