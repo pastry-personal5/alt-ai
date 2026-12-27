@@ -132,6 +132,8 @@ Readiness fixtures exercise a stalled health route, an unavailable inference cre
 
 The file cases in `src/connector/omlx/tests/live.rs` exercise RIFF validation, admission, encoded limits, authenticated upload, cancellation, HTTP failures, split UTF-8, transcript consistency, usage and event overflow. [Verification](../../phase-6/milestone-04-omlx-file-transcription-overview.md#verification)
 
+Prompt cases cover exact Unicode multipart text, omission, debug redaction, encoded size boundaries, and rejection before upload for bad inputs or unqualified deployments. [P6-M5 verification](../../phase-6/milestone-05-transcription-context-overview.md#completion-checklist)
+
 ### oMLX live transcription
 
 The fixtures check start message size, fresh client masks, ping and pong payload accounting, and the capacity of queued sample vectors. [Supervisor tests](../../../src/runtime/supervisor.rs) distinguish the WebSocket transport from HTTP in operation traces.

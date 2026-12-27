@@ -6,6 +6,8 @@ Records owner decisions and plan changes for Phase 6.
 
 ## Entries
 
+- 2026-12-27 — The owner requested a [transcription context milestone](milestone-05-transcription-context-overview.md), design, and implementation.
+
 - 2026-12-27 — The owner approved fixing the Qwen literal build script and testing it with an isolated fixture.
 
 - 2026-12-27 — Reopened P6-M4 for the requested [code review and fixes](milestone-04-omlx-file-transcription-overview.md#code-review-follow-up) and returned it to `Done` after the offline checks passed. Phase 6 stays `Active`.

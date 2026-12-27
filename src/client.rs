@@ -6,7 +6,7 @@ use crate::{
     },
     live::{
         Audio, AudioInput, BUFFERED_CHUNKS, FileTranscriptionOptions, LiveAudio,
-        LiveTranscriptionOptions, validate_wav,
+        LiveTranscriptionOptions, valid_language, validate_wav,
     },
     operation::Operation,
     profile::ResolvedProfile,
@@ -191,8 +191,10 @@ impl Client {
     /// truncation remains undetectable.
     ///
     /// Returns [`Error::InvalidRequest`] for a non-oMLX profile, malformed
-    /// RIFF framing, invalid language syntax, or oversized WAV. Multipart
-    /// overhead can cause [`crate::Diagnostic::RequestLimit`] after admission.
+    /// RIFF framing, invalid language syntax, a blank prompt, or a WAV and
+    /// prompt larger than the request budget. Multipart overhead can cause
+    /// [`crate::Diagnostic::RequestLimit`] after admission. A prompt with an
+    /// unqualified speech model yields [`crate::Diagnostic::CapabilityUnverified`].
     pub async fn transcribe_file(
         &self,
         profile: Profile,
@@ -202,22 +204,21 @@ impl Client {
         let received = Instant::now();
         let profile = self.resolve(&profile)?;
         let budget = profile.profile.limits.request_bytes;
-        let settings = LiveTranscriptionOptions {
-            model: options.model,
-            language: options.language,
-            limits: options.limits,
-        };
         if !matches!(profile.profile.config, ConnectorConfig::Omlx(_))
             || wav.len() > budget
-            || !settings.valid(budget)
+            || !valid_language(options.language.as_deref(), budget)
+            || options
+                .prompt
+                .as_ref()
+                .is_some_and(|prompt| prompt.len() > budget - wav.len() || prompt.trim().is_empty())
         {
             return Err(Error::InvalidRequest);
         }
         validate_wav(&wav)?;
-        let audio = Audio::file(wav, settings.language);
+        let audio = Audio::file(wav, options.language, options.prompt);
         let request = Request {
-            model: settings.model,
-            limits: settings.limits,
+            model: options.model,
+            limits: options.limits,
             ..Request::default()
         };
         self.submit(profile, request, None, false, Some(audio), received)

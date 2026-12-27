@@ -1,7 +1,7 @@
 use alt_ai::{
     Client, ConnectorConfig, CredentialError, CredentialRef, CredentialResolver, Event,
-    FinalStatus, Limits, Message, OmlxConfig, OmlxOptions, OmlxReasoningEffort, Part, Profile,
-    ProviderOptions, Request, Role, Secret, StageStatus,
+    FileTranscriptionOptions, FinalStatus, Limits, Message, OmlxConfig, OmlxOptions,
+    OmlxReasoningEffort, Part, Profile, ProviderOptions, Request, Role, Secret, StageStatus,
 };
 use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
 
@@ -716,4 +716,26 @@ async fn reference_omlx_file_transcription() {
     assert_eq!(text, FOX);
     assert_eq!(outcome.text, FOX);
     assert!(outcome.effective_model.is_none());
+}
+
+#[tokio::test]
+#[ignore = "requires loopback oMLX with Qwen3-ASR and macOS speech"]
+async fn reference_omlx_file_transcription_prompt() {
+    let client = Client::with_credentials(Arc::new(InferenceKey));
+    let profile = reference_profile(SPEECH_MODEL.into());
+    let wav = speech_wav(
+        "file-prompt",
+        "Martin Odegaard sends the ball to Dominik Szoboszlai before Arsenal attack.",
+    );
+    let mut options = FileTranscriptionOptions::default();
+    options.language = Some("en".into());
+    for prompt in [None, Some("Football commentary. Arsenal vs. Liverpool. Players: Martin Ødegaard, Dominik Szoboszlai.".into())] {
+        let prompted = prompt.is_some();
+        options.prompt = prompt;
+        let operation = client.transcribe_file(profile.clone(), wav.clone(), options.clone()).await.unwrap();
+        let outcome = operation.result().await;
+        assert_eq!(outcome.status, FinalStatus::Completed, "{outcome:?}");
+        assert!(!outcome.text.trim().is_empty());
+        eprintln!("prompted={prompted} transcript={}", outcome.text);
+    }
 }

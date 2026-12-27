@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    Client, LiveTranscriptionOptions,
+    Client, FileTranscriptionOptions, LiveTranscriptionOptions,
     connector::{ConnectorEventKind as Kind, Exchange},
     live::LiveAudio,
     testing::run_isolated_test,
@@ -788,6 +788,12 @@ async fn file_exact_encoded_limit_and_queued_bytes() {
         .await
         .unwrap();
     let response = upload(&listener).await;
+    assert!(
+        !response
+            .body
+            .windows(13)
+            .any(|bytes| bytes == b"name=\"prompt\"")
+    );
     let length = response.body.len();
     profile.limits.request_bytes = length;
     let queued = client
@@ -821,6 +827,110 @@ async fn file_exact_encoded_limit_and_queued_bytes() {
             .await,
         Err(Error::InvalidRequest)
     ));
+}
+
+#[tokio::test]
+async fn file_prompt_is_verbatim_and_counts_toward_encoded_limit() {
+    let (listener, mut profile) = live_fixture(false).await;
+    profile.model = FILE_PROMPT_MODEL.into();
+    let prompt = " Football commentary\nPlayers: Martin Ødegaard, Dominik Szoboszlai. ";
+    let options = FileTranscriptionOptions {
+        prompt: Some(prompt.into()),
+        language: Some("en".into()),
+        ..Default::default()
+    };
+    assert!(!format!("{options:?}").contains("Ødegaard"));
+    let client = Client::new();
+    let mut encoded_bytes = 0;
+    for attempt in 0..3 {
+        let operation = client
+            .transcribe_file(profile.clone(), wav(), options.clone())
+            .await
+            .unwrap();
+        catalog(
+            &listener,
+            false,
+            &CATALOG.replace(r#""audio""#, &format!("\"{FILE_PROMPT_MODEL}\"")),
+        )
+        .await;
+        version(&listener, LIVE_VERSION).await;
+        if attempt == 2 {
+            assert_eq!(
+                operation.result().await.diagnostics,
+                [Diagnostic::RequestLimit]
+            );
+            assert!(
+                timeout(Duration::from_millis(30), listener.accept())
+                    .await
+                    .is_err()
+            );
+            break;
+        }
+        let upload = receive(&listener, "POST /v1/audio/transcriptions", false).await;
+        let field = format!("name=\"prompt\"\r\n\r\n{prompt}\r\n");
+        assert!(
+            upload
+                .body
+                .windows(field.len())
+                .any(|bytes| bytes == field.as_bytes())
+        );
+        if attempt == 0 {
+            encoded_bytes = upload.body.len();
+            profile.limits.request_bytes = encoded_bytes;
+        } else {
+            assert_eq!(upload.body.len(), encoded_bytes);
+            profile.limits.request_bytes -= 1;
+        }
+        upload
+            .respond(
+                200,
+                "Content-Type: text/event-stream\r\n",
+                &format!("{DELTA}{DONE}"),
+            )
+            .await;
+        assert_eq!(operation.result().await.status, FinalStatus::Completed);
+    }
+}
+
+#[tokio::test]
+async fn file_prompt_rejects_invalid_input_and_unqualified_targets_before_upload() {
+    let (listener, mut profile) = live_fixture(false).await;
+    profile.limits.request_bytes = 256;
+    let client = Client::new();
+    let mut options = FileTranscriptionOptions::default();
+    for prompt in [" \n\t".into(), "Ø".repeat((256 - wav().len()) / 2 + 1)] {
+        options.prompt = Some(prompt);
+        assert!(matches!(
+            client
+                .transcribe_file(profile.clone(), wav(), options.clone())
+                .await,
+            Err(Error::InvalidRequest)
+        ));
+    }
+    options.prompt = Some("Ødegaard".into());
+    for (model, observed_version, expected) in [
+        (SPEECH, LIVE_VERSION, Diagnostic::CapabilityUnverified),
+        (FILE_PROMPT_MODEL, VERSION, Diagnostic::ToolUnavailable),
+    ] {
+        profile.model = model.into();
+        let operation = client
+            .transcribe_file(profile.clone(), wav(), options.clone())
+            .await
+            .unwrap();
+        catalog(
+            &listener,
+            false,
+            &CATALOG.replace(r#""audio""#, &format!("\"{model}\"")),
+        )
+        .await;
+        version(&listener, observed_version).await;
+        assert_eq!(operation.result().await.diagnostics, [expected]);
+        assert!(
+            timeout(Duration::from_millis(30), listener.accept())
+                .await
+                .is_err()
+        );
+    }
 }
 
 #[tokio::test]
@@ -928,7 +1038,8 @@ fn retained_upload_discards_spare_capacity() {
     let original = wav();
     assert!(original.capacity() > 2048);
     let expected = original.len();
-    let crate::live::Audio::File { wav, .. } = crate::live::Audio::file(original, None) else {
+    let crate::live::Audio::File { wav, .. } = crate::live::Audio::file(original, None, None)
+    else {
         unreachable!()
     };
     assert_eq!(wav.into_vec().capacity(), expected);

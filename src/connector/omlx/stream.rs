@@ -72,6 +72,7 @@ impl Stream {
         limits: &Limits,
         wav: Box<[u8]>,
         language: Option<String>,
+        prompt: Option<String>,
     ) -> Result<Self, Diagnostic> {
         use reqwest::multipart::{Form, Part};
         let file = Part::bytes(wav.into_vec())
@@ -84,6 +85,9 @@ impl Stream {
             .text("stream", "true");
         if let Some(language) = language {
             form = form.text("language", language);
+        }
+        if let Some(prompt) = prompt {
+            form = form.text("prompt", prompt);
         }
         let (client, request) = request.multipart(form).build_split();
         let request = request.map_err(super::send_error)?;

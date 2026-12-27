@@ -39,3 +39,9 @@ Stream microphone audio to oMLX and receive text while the person is speaking. S
 Status: Done
 
 Transcribe a complete WAV through oMLX and stream the resulting text. See the [overview](milestone-04-omlx-file-transcription-overview.md) and [architecture](milestone-04-omlx-file-transcription-architecture.md).
+
+### P6-M5 Transcription context
+
+Status: Active
+
+Pass vocabulary hints to the oMLX file route and design session-wide hints for realtime. See the [overview](milestone-05-transcription-context-overview.md) and [architecture](milestone-05-transcription-context-architecture.md).

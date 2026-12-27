@@ -24,7 +24,7 @@ pub struct LiveTranscriptionOptions {
 }
 
 /// Settings for one WAV upload. See [`crate::Client::transcribe_file`].
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Default, PartialEq)]
 #[non_exhaustive]
 pub struct FileTranscriptionOptions {
     /// Speech model ID. Defaults to the profile model.
@@ -32,8 +32,23 @@ pub struct FileTranscriptionOptions {
     /// Language code or English name using ASCII letters and hyphens.
     /// Omit for automatic detection.
     pub language: Option<String>,
+    /// Optional recording context and expected spellings, such as player names.
+    /// Qualified for `Qwen3-ASR-1.7B-bf16` on oMLX 0.8.9 and later `0.x`
+    /// releases. The model uses this text as a hint during recognition.
+    pub prompt: Option<String>,
     /// Per-operation limits after admission. The profile sets the queue wait.
     pub limits: RequestLimits,
+}
+
+impl fmt::Debug for FileTranscriptionOptions {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FileTranscriptionOptions")
+            .field("model", &self.model)
+            .field("language", &self.language)
+            .field("prompt", &self.prompt.as_ref().map(|_| "[redacted]"))
+            .field("limits", &self.limits)
+            .finish()
+    }
 }
 
 pub(crate) enum Audio {
@@ -41,15 +56,17 @@ pub(crate) enum Audio {
     File {
         wav: Box<[u8]>,
         language: Option<String>,
+        prompt: Option<Box<str>>,
     },
 }
 
 impl Audio {
-    pub(crate) fn file(wav: Vec<u8>, language: Option<String>) -> Self {
-        // The admission queue owns only the file, even for a preallocated buffer.
+    pub(crate) fn file(wav: Vec<u8>, language: Option<String>, prompt: Option<String>) -> Self {
+        // Release spare file and prompt capacity before the operation queues.
         Self::File {
             wav: wav.into_boxed_slice(),
             language,
+            prompt: prompt.map(String::into_boxed_str),
         }
     }
 }
@@ -87,15 +104,19 @@ pub(crate) fn validate_wav(wav: &[u8]) -> Result<(), Error> {
 
 impl LiveTranscriptionOptions {
     pub(crate) fn valid(&self, request_bytes: usize) -> bool {
-        self.language.as_ref().is_none_or(|language| {
-            language.len() <= request_bytes
-                && language.starts_with(|first: char| first.is_ascii_alphabetic())
-                && language
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphabetic() || byte == b'-')
-                && !language.eq_ignore_ascii_case("auto")
-        })
+        valid_language(self.language.as_deref(), request_bytes)
     }
+}
+
+pub(crate) fn valid_language(language: Option<&str>, request_bytes: usize) -> bool {
+    language.is_none_or(|language| {
+        language.len() <= request_bytes
+            && language.starts_with(|first: char| first.is_ascii_alphabetic())
+            && language
+                .bytes()
+                .all(|byte| byte.is_ascii_alphabetic() || byte == b'-')
+            && !language.eq_ignore_ascii_case("auto")
+    })
 }
 
 /// Audio side of a live transcription.

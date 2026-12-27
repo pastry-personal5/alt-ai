@@ -108,6 +108,7 @@ use alt_ai::{Client, Error, Event, FileTranscriptionOptions, Outcome, Profile};
 async fn transcribe_file(client: &Client, profile: Profile, wav: Vec<u8>) -> Result<Outcome, Error> {
     let mut options = FileTranscriptionOptions::default();
     options.model = Some("Qwen3-ASR-1.7B-bf16".into());
+    options.prompt = Some("Football commentary for Arsenal vs. Liverpool. Expected names include Bukayo Saka and Dominik Szoboszlai.".into());
     let operation = client.transcribe_file(profile, wav, options).await?;
     let mut events = operation.events().unwrap();
     while let Some(event) = events.recv().await {
@@ -121,11 +122,15 @@ async fn transcribe_file(client: &Client, profile: Profile, wav: Vec<u8>) -> Res
 
 Omit the model to use the profile default. Set `language` to a code such as `en` or omit it for detection. Files wait for a slot under `queue_wait`. The default 4 MiB request budget includes multipart framing, so allow room for metadata. Upload and model load count toward `no_progress`. The server can delay headers until the first token. The response counts toward `wire_bytes` and the final event repeats the transcript within `record_bytes`.
 
+Omit `prompt` when there are no vocabulary hints. Prompted file transcription is qualified with `Qwen3-ASR-1.7B-bf16`. A short, recording-specific prompt can help with names and acronyms, and its UTF-8 bytes count toward `request_bytes`. An unqualified speech model yields `Diagnostic::CapabilityUnverified` before upload. The model can still mishear a name or insert a listed name it did not hear. [Transcription prompt research](research/transcription-context.md)
+
 Read the final outcome even after event overflow. A clean finish confirms that the deltas match the final text. The server supplies neither model attribution nor a truncation indicator. The reference model invented speech on silent WAVs. Verify accuracy before relying on the transcript. Cancellation closes the connection and an ongoing decode can continue on the server.
 
 ## Transcribe live audio with oMLX
 
 `Client::transcribe_live` turns microphone audio into text while the person is speaking. It needs oMLX 0.8.9 or a later `0.x` release and a speech model. It's qualified with `Qwen3-ASR-1.7B-bf16`.
+
+Vocabulary prompts are available on the file route. The oMLX 0.8.9 live route has no prompt field. [Realtime prompt design](phase-6/milestone-05-transcription-context-architecture.md#realtime-transcription)
 
 Your application records the audio and converts it to 16 kHz mono 16-bit samples.
 

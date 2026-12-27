@@ -24,6 +24,8 @@ const QUALIFIED_VERSION: &str = "0.8.5";
 /// Independently qualified file and microphone routes.
 const FILE_VERSION: &str = "0.8.9";
 const LIVE_VERSION: &str = "0.8.9";
+/// The speech model qualified for vocabulary prompts on the file route.
+const FILE_PROMPT_MODEL: &str = "Qwen3-ASR-1.7B-bf16";
 /// The model whose image input and schema output were probed on the qualified version.
 const QUALIFIED_MODEL: &str = "Qwen4-35B-A3B-oQ6e-mtp";
 /// Bounds health, catalog, version, and load replies. The chat stream uses `Limits::wire_bytes`.
@@ -102,7 +104,14 @@ impl Omlx {
                 turn,
                 live,
             )?)),
-            Audio::File { wav, language } => {
+            Audio::File {
+                wav,
+                language,
+                prompt,
+            } => {
+                if prompt.is_some() && turn.model != FILE_PROMPT_MODEL {
+                    return Err(Diagnostic::CapabilityUnverified);
+                }
                 let request = authorize(
                     endpoint
                         .client
@@ -116,6 +125,7 @@ impl Omlx {
                     &turn.profile.profile.limits,
                     wav,
                     language,
+                    prompt.map(String::from),
                 )?))
             }
         }
