@@ -24,6 +24,7 @@ Find current support, architecture, and implementation plans here. See [AGENTS.m
 | [v6.1.0 release notes](releases/v6.1.0.md) | Per-request reasoning controls and installation. |
 | [v6.2.0 release notes](releases/v6.2.0.md) | oMLX generation settings, warm-up, typed failures, and installation. |
 | [v6.4.0 release notes](releases/v6.4.0.md) | Live and WAV transcription, connector fixes and installation. |
+| [v6.5.0 release notes](releases/v6.5.0.md) | File transcription prompts and installation. |
 | [v5.3.0 release notes](releases/v5.3.0.md) | Still WebP input on Codex and Ollama, and installation. |
 
 ## Project and contributing

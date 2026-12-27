@@ -6,6 +6,8 @@ Records owner decisions and plan changes for Phase 6.
 
 ## Entries
 
+- 2026-12-28 — The owner requested the next minor release. `6.5.0` ships the [P6-M5 file prompt](milestone-05-transcription-context-overview.md#v650-release), and realtime prompts stay open.
+
 - 2026-12-27 — The owner requested a [transcription context milestone](milestone-05-transcription-context-overview.md), design, and implementation.
 
 - 2026-12-27 — The owner approved fixing the Qwen literal build script and testing it with an isolated fixture.

@@ -35,3 +35,10 @@ The result establishes the file behavior on the reference model and one syntheti
 ## Realtime prerequisite
 
 oMLX 0.8.9 accepts only model, authentication, and language settings for its realtime transcription startup. The server needs to apply vocabulary hints in its decoder before alt-ai can qualify the feature. The milestone stays active while this prerequisite is open. [Server route](https://github.com/jundot/omlx/blob/v0.8.9/omlx/api/audio_routes.py)
+
+## v6.5.0 release
+
+This release ships the file prompt. The realtime item above stays open.
+
+- [ ] Verify formatting, Clippy, offline tests and the packaged crate.
+- [ ] Verify the GitHub tag, release and downloadable crate against the release commit.
