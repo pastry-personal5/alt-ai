@@ -40,5 +40,7 @@ oMLX 0.8.9 accepts only model, authentication, and language settings for its rea
 
 This release ships the file prompt. The realtime item above stays open.
 
-- [ ] Verify formatting, Clippy, offline tests and the packaged crate.
-- [ ] Verify the GitHub tag, release and downloadable crate against the release commit.
+- [x] Verify formatting, Clippy, offline tests and the packaged crate.
+- [x] Verify the GitHub tag, release and downloadable crate against the release commit.
+
+The [v6.5.0 release](https://github.com/pastry-personal5/alt-ai/releases/tag/v6.5.0) tag and packaged Git metadata match `db89d31cd493ccc0dfecceb15ac5d11aa0f07489`. Formatting, Clippy, 334 Rust tests and four script tests passed. Cargo verified 234 packaged files by compiling the crate. The local and downloaded archives share SHA-256 `c2618a73698dc193bf8cbb3308a0f09edfaabcd3e42a0d1cba31b52168d24c5f`.
